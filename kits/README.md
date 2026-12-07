@@ -1,0 +1,35 @@
+# Kits
+
+A kit is what an agent needs to write one language well, and what a person needs to trust the result: the rules, the stack, and the proof that both hold. An [atlas](../atlases/README.md) records what public projects do. A kit decides, and cites the atlas.
+
+| Kit | State |
+| --- | --- |
+| [Go](go/README.md) | linters, stack, profiles and fixtures |
+
+## What every kit holds
+
+1. **An atlas.** No kit is written before its atlas.
+2. **Decisions.** Every rule of every linter is on or off, with a one-sentence reason. Nothing is left at a default.
+3. **A stack.** One pick per job. What the pick replaces is banned, and the ban's message names the pick.
+4. **Layers.** Small sets of rules that a project combines, such as a role or a runtime.
+5. **Fixtures.** Code that must be flagged and code that must pass, for every rule that is on and every pick.
+6. **Security checks.** Static analysis of the project's own code (SAST) and a scan of its dependencies for known vulnerabilities (SCA).
+7. **The same commands** in every language: check, check everything, fix.
+
+## How a kit decides
+
+- **Newest release only.** A kit targets the newest stable release of its language and tools, and uses everything that release has. It does not support older ones.
+- **A rule is on when it is nearly always right.** What it reports is a bug, a security hole, a leak, unfinished work, or a break of something the kit's tools rely on. A rule that is often wrong teaches people and agents to suppress it, and suppressions get copied.
+- **Formatting belongs to the formatter.** Layout and naming taste are not lint rules.
+- **One owner per finding.** When two linters report the same lines, one is on.
+- **One library per job.** An agent with two ways to do something uses both. The kit picks one, bans the rest, and says what to use in the message.
+- **Every message says what to do instead.**
+- **A reason is a fact.** It names what goes wrong, what was observed with the pinned tool, or what surveyed projects say. The reasons are written down next to the rule, and a rule without one does not load.
+- **An upgrade is decided.** When a linter gains a rule, the kit's tests fail until that rule is on or off with a reason.
+- **A project may add, not remove.** A project that differs from the kit says where and why, in one reviewed place.
+
+## When a rule is wrong or missing
+
+- A rule fires on correct code: add the code to the fixtures that must pass, and change the rule until the tests pass. Do not suppress it.
+- A mistake gets past the kit twice: add a check, on the strongest layer that can hold it: a type, then a linter setting or a ban, then a custom rule, then a test, then prose.
+- A check costs more than the mistakes it stops: turn it off, with the reason.

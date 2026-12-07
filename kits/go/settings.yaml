@@ -1,0 +1,81 @@
+# Settings shared by every profile. depguard and forbidigo are generated from picks.yaml.
+# Option names and defaults: golangci-lint v2.15.0, .golangci.reference.yml.
+formatters: [gofumpt, goimports]
+settings:
+  errcheck:
+    # An error dropped on purpose is written `_ = f()` with a //nolint:errcheck and its reason.
+    check-blank: true
+    # forcetypeassert owns unchecked type assertions: its message says what is wrong.
+    check-type-assertions: false
+  exhaustive:
+    # golangci-lint's reference file still writes `map`; v2.15.0 itself wants `mapliteral` and warns about `map`.
+    check: [switch, mapliteral]
+    # A default branch does not excuse a missing case.
+    default-signifies-exhaustive: false
+  gocognit:
+    # The default is 30; golangci-lint's reference recommends 10 to 20.
+    min-complexity: 20
+  gocritic:
+    # Bugs only. The style, performance and opinionated tags stay off.
+    enabled-tags: [diagnostic]
+  gosec:
+    # errcheck owns unchecked errors; G104 reports the same lines.
+    excludes: [G104]
+  govet:
+    enable-all: true
+    # fieldalignment reorders struct fields to save bytes: a layout optimization, not a bug.
+    disable: [fieldalignment]
+  modernize:
+    # Replacing omitempty with omitzero changes the JSON a program writes.
+    disable: [omitzero]
+  musttag:
+    # musttag knows encoding/json v1. These are the functions of the kit's pick, encoding/json/v2.
+    functions:
+      - { name: encoding/json/v2.Marshal, tag: json, arg-pos: 0 }
+      - { name: encoding/json/v2.MarshalWrite, tag: json, arg-pos: 1 }
+      - { name: encoding/json/v2.MarshalEncode, tag: json, arg-pos: 1 }
+      - { name: encoding/json/v2.Unmarshal, tag: json, arg-pos: 1 }
+      - { name: encoding/json/v2.UnmarshalRead, tag: json, arg-pos: 1 }
+      - { name: encoding/json/v2.UnmarshalDecode, tag: json, arg-pos: 1 }
+  nestif:
+    min-complexity: 5
+  nolintlint:
+    allow-unused: false
+    require-explanation: true
+    require-specific: true
+  reassign:
+    # Every variable of another package, not only errors (the default is EOF and Err*).
+    patterns: [".*"]
+  revive:
+    # Naming a rule turns revive's default rules off. Each of these reports a bug no other linter here reports.
+    rules:
+      - name: datarace
+      - name: defer
+        arguments: [[return, immediate-recover]]
+      - name: forbidden-call-in-wg-go
+  sloglint:
+    # slog.Info and friends use the process-wide logger.
+    no-global: all
+    # With a context in scope, InfoContext carries its trace and request values.
+    context: scope
+    # A message built at run time cannot be grouped or searched.
+    static-msg: true
+    key-naming-case: snake
+  staticcheck:
+    # ST is naming and comment style. QF1001, QF1003 and QF1008 rewrite code that is a matter of taste.
+    checks: [all, -ST*, -QF1001, -QF1003, -QF1008]
+  usetesting:
+    context-background: true
+    context-todo: true
+    os-chdir: true
+    os-create-temp: true
+    os-mkdir-temp: true
+    os-setenv: true
+    os-temp-dir: true
+exclusions:
+  # Tests branch on many cases and build insecure fixtures on purpose.
+  - path: _test\.go$
+    linters: [gocognit, gosec]
+  # Setting flag.Usage is how the flag package documents changing a command's help text.
+  - linters: [reassign]
+    text: reassigning variable Usage in other package flag

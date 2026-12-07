@@ -1,0 +1,51 @@
+name: Go kit
+
+on:
+  pull_request:
+    paths:
+      - kits/go/**
+      - atlases/go-lint/linters.md
+      - .github/workflows/go-kit.yml
+  push:
+    branches: [main]
+    paths:
+      - kits/go/**
+      - atlases/go-lint/linters.md
+      - .github/workflows/go-kit.yml
+
+permissions:
+  contents: read
+
+concurrency:
+  group: go-kit-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  test:
+    name: Test
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    defaults:
+      run:
+        working-directory: kits/go
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version: "1.27"
+          check-latest: true
+          cache-dependency-path: kits/go/go.sum
+      # The version is the one decisions.yaml pins; TestToolsArePinned fails when they differ.
+      - uses: golangci/golangci-lint-action@ba0d7d2ec06a0ea1cb5fa41b2e4a3ab91d21278a # v9.3.0
+        with:
+          version: v2.15.0
+          install-only: true
+      - name: Test
+        run: go test -count=1 ./...
+        env:
+          KIT_ONLINE: "1"
+      # SCA: known vulnerabilities that the kit's own code can reach.
+      - name: Scan dependencies
+        run: go run golang.org/x/vuln/cmd/govulncheck@v1.10.0 ./...

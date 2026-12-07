@@ -1,0 +1,338 @@
+# The kit's stack: one pick per job, and what the pick replaces.
+#
+# A pick bans imports (depguard) or one call pattern (forbidigo). The linter's message is
+# "use <use>. <why>", so whoever breaks a pick is told what to write instead.
+#
+#   job       what the pick is for.
+#   use       the pick. The message names it.
+#   why       one sentence of fact.
+#   imports   banned import paths. A path bans the package and everything under it;
+#             a path that ends with $ bans that package only. depguard matches a pattern as a
+#             string prefix (a ban on a/b also bans a/bc), so the kit renders each path as two
+#             exact rules: the package itself, and everything under it.
+#   covers    import paths under a banned path. A generated fixture proves each is banned.
+#   keep      import paths that must stay allowed: the pick itself and paths that only look
+#             like a banned one. A generated fixture proves each passes.
+#   call      a pattern for forbidigo over the full name of what is called or read.
+#   allow-in  a path pattern where a call ban does not apply.
+#   only-in   a path pattern outside which a call ban does not apply.
+#   layers    the profiles a call ban is in: service, library, cli. Default: all.
+#   seen      surveyed projects that ban the same thing (atlases/go-lint/lint-patterns.md).
+#
+# The kit targets the newest Go release and nothing older, so a pick uses whatever the standard
+# library has today. Facts about packages (maintainer, latest release, archived or not) are in
+# atlases/go-lint/toolchain.md, and were checked again on 2026-12-07.
+picks:
+  # The standard library first. A package the standard library itself marks as deprecated, such as
+  # io/ioutil, needs no pick: staticcheck reports it (SA1019).
+  - id: errors
+    job: Wrap, join and match errors
+    use: errors and fmt.Errorf with %w
+    why: The standard library wraps with %w, joins with errors.Join and matches with errors.Is and errors.AsType.
+    imports:
+      - github.com/pkg/errors
+      - golang.org/x/xerrors
+      - github.com/hashicorp/go-multierror
+      - go.uber.org/multierr
+      - github.com/cockroachdb/errors
+    seen: [helm/helm, traefik/traefik, open-telemetry/opentelemetry-collector, golangci/golangci-lint, caarlos0/env]
+  - id: collections
+    job: Work with slices and maps
+    use: slices, maps and cmp
+    why: The standard library has these packages.
+    imports:
+      - golang.org/x/exp/slices
+      - golang.org/x/exp/maps
+      - github.com/samber/lo
+      - github.com/thoas/go-funk
+    keep: [golang.org/x/exp/constraints]
+    seen: [aquasecurity/trivy, docker/compose]
+  - id: random
+    job: Random numbers
+    use: math/rand/v2, or crypto/rand for anything secret
+    why: math/rand/v2 replaces math/rand.
+    imports: [math/rand$]
+    keep: [math/rand/v2]
+    seen: [vitessio/vitess, cilium/cilium, mattermost/mattermost, caarlos0/env, tikv/pd]
+  - id: context
+    job: Cancellation and deadlines
+    use: context
+    why: context is in the standard library.
+    imports: [golang.org/x/net/context]
+    keep: [golang.org/x/net/http2]
+    seen: [dapr/dapr, hyperledger/fabric, grafana/dskit]
+  - id: logging
+    job: Logging
+    use: log/slog, with the *slog.Logger passed in
+    why: log/slog is the standard library's structured logger.
+    imports:
+      - log$
+      - golang.org/x/exp/slog
+      - github.com/sirupsen/logrus
+      - go.uber.org/zap
+      - github.com/rs/zerolog
+      - github.com/go-kit/log
+      - github.com/go-kit/kit/log
+      - github.com/apex/log
+      - github.com/golang/glog
+    covers: [go.uber.org/zap/zapcore]
+    keep: [log/slog]
+    seen: [SigNoz/signoz, derailed/k9s, gofiber/fiber, DataDog/dd-trace-go, influxdata/telegraf]
+  - id: uuid
+    job: Unique identifiers
+    use: uuid from the standard library (uuid.New, or uuid.NewV7 for identifiers that sort by time)
+    why: The standard library has a uuid package since Go 1.27.
+    imports:
+      - github.com/google/uuid
+      - github.com/gofrs/uuid
+      - github.com/satori/go.uuid
+      - github.com/pborman/uuid
+      - github.com/oklog/ulid
+      - github.com/segmentio/ksuid
+      - github.com/rs/xid
+    covers: [github.com/gofrs/uuid/v5]
+    seen: [cashapp/hermit, temporalio/temporal, smartcontractkit/chainlink]
+  - id: json
+    job: JSON
+    use: encoding/json/v2
+    why: encoding/json/v2 is in the standard library since Go 1.27; unlike v1 it rejects duplicate names and invalid UTF-8 and matches names by exact case.
+    imports:
+      - encoding/json$
+      - github.com/json-iterator/go
+      - github.com/goccy/go-json
+      - github.com/bytedance/sonic
+      - github.com/mailru/easyjson
+      - github.com/segmentio/encoding
+    keep: [encoding/json/v2, encoding/json/jsontext]
+    seen: [go-gitea/gitea, microsoft/typescript-go]
+  - id: yaml
+    job: YAML
+    use: go.yaml.in/yaml/v4
+    why: gopkg.in/yaml.v3 is archived; go.yaml.in/yaml is the YAML organization's fork, and v4 is the major it develops.
+    imports:
+      - gopkg.in/yaml.v2
+      - gopkg.in/yaml.v3
+      - github.com/ghodss/yaml
+      - go.yaml.in/yaml/v2
+      - go.yaml.in/yaml/v3
+    keep: [go.yaml.in/yaml/v4]
+    seen: [anchore/syft, authzed/spicedb, canonical/lxd, open-telemetry/opentelemetry-collector, karmada-io/karmada]
+  - id: crypto
+    job: SHA-3, HKDF and PBKDF2
+    use: crypto/sha3, crypto/hkdf and crypto/pbkdf2
+    why: The standard library has these packages.
+    imports:
+      - golang.org/x/crypto/sha3
+      - golang.org/x/crypto/hkdf
+      - golang.org/x/crypto/pbkdf2
+    keep: [golang.org/x/crypto/argon2]
+  - id: atomic
+    job: Atomic values
+    use: the typed values of sync/atomic, such as atomic.Int64 and atomic.Pointer[T]
+    why: sync/atomic has typed values.
+    imports: [go.uber.org/atomic]
+    seen: [open-telemetry/opentelemetry-collector, tikv/pd, dapr/dapr]
+  - id: maxprocs
+    job: Size GOMAXPROCS in a container
+    use: the Go runtime's default
+    why: Since Go 1.25 the runtime sets GOMAXPROCS from the container's CPU limit.
+    imports: [go.uber.org/automaxprocs]
+
+  # One library per job.
+  - id: protobuf
+    job: Protocol Buffers
+    use: google.golang.org/protobuf
+    why: github.com/golang/protobuf is deprecated in favor of google.golang.org/protobuf, and gogo/protobuf is archived.
+    imports:
+      - github.com/golang/protobuf
+      - github.com/gogo/protobuf
+    covers: [github.com/golang/protobuf/proto]
+    keep: [google.golang.org/protobuf/proto]
+    seen: [pulumi/pulumi, hashicorp/consul, cashapp/hermit, istio/istio]
+  - id: aws
+    job: AWS SDK
+    use: github.com/aws/aws-sdk-go-v2
+    why: Version 1 of the SDK is archived.
+    imports: [github.com/aws/aws-sdk-go]
+    covers: [github.com/aws/aws-sdk-go/aws/session]
+    keep: [github.com/aws/aws-sdk-go-v2/aws]
+  - id: router
+    job: HTTP routing
+    use: net/http, with method and wildcard patterns on http.ServeMux
+    why: http.ServeMux matches methods and path wildcards.
+    imports:
+      - github.com/go-chi/chi
+      - github.com/gorilla/mux
+      - github.com/julienschmidt/httprouter
+      - github.com/gin-gonic/gin
+      - github.com/labstack/echo
+      - github.com/gofiber/fiber
+      - github.com/valyala/fasthttp
+    covers: [github.com/go-chi/chi/v5, github.com/labstack/echo/v4]
+  - id: rpc
+    job: RPC
+    use: connectrpc.com/connect/v2
+    why: One net/http handler from connect serves the Connect, gRPC and gRPC-Web protocols.
+    imports:
+      - google.golang.org/grpc
+      - github.com/twitchtv/twirp
+      - github.com/bufbuild/connect-go
+      - connectrpc.com/connect$
+    covers: [google.golang.org/grpc/codes]
+    keep: [connectrpc.com/connect/v2]
+  - id: sql
+    job: Query PostgreSQL
+    use: github.com/jackc/pgx/v5, with queries written in SQL and compiled by sqlc
+    why: sqlc checks each query against the schema when it generates code, and the code it generates imports only pgx; an ORM or a query builder finds the same mistakes at run time.
+    imports:
+      - github.com/lib/pq
+      - github.com/jackc/pgx$
+      - github.com/jackc/pgx/v4
+      - github.com/go-pg/pg
+      - github.com/jmoiron/sqlx
+      - github.com/Masterminds/squirrel
+      - github.com/doug-martin/goqu
+      - gorm.io/gorm
+      - entgo.io/ent
+      - github.com/uptrace/bun
+      - xorm.io/xorm
+      - github.com/volatiletech/sqlboiler
+      - github.com/aarondl/sqlboiler
+    covers: [gorm.io/gorm/clause, github.com/jackc/pgx/v4/pgxpool]
+    keep: [github.com/jackc/pgx/v5, github.com/jackc/pgx/v5/pgxpool]
+  - id: migrations
+    job: Database migrations
+    use: github.com/pressly/goose/v3, with migrations written in SQL
+    why: A schema has one migration history, so a project has one migration tool; goose runs plain SQL files in order.
+    imports:
+      - github.com/golang-migrate/migrate
+      - ariga.io/atlas
+      - github.com/rubenv/sql-migrate
+    covers: [github.com/golang-migrate/migrate/v4]
+    keep: [github.com/pressly/goose/v3]
+  - id: sql-tests
+    job: Test code that uses a database
+    use: a real PostgreSQL, started by github.com/testcontainers/testcontainers-go
+    why: A mocked database accepts SQL that PostgreSQL rejects, so the test says nothing about the query.
+    imports:
+      - github.com/DATA-DOG/go-sqlmock
+      - github.com/pashagolub/pgxmock
+    keep: [github.com/testcontainers/testcontainers-go]
+  - id: kafka
+    job: Kafka client
+    use: github.com/twmb/franz-go
+    why: A codebase has one Kafka client; franz-go is pure Go, and confluent-kafka-go needs cgo.
+    imports:
+      - github.com/IBM/sarama
+      - github.com/Shopify/sarama
+      - github.com/segmentio/kafka-go
+      - github.com/confluentinc/confluent-kafka-go
+    covers: [github.com/confluentinc/confluent-kafka-go/v2/kafka]
+    keep: [github.com/twmb/franz-go/pkg/kgo]
+  - id: valkey
+    job: Valkey and Redis client
+    use: github.com/valkey-io/valkey-go
+    why: valkey-go is the Valkey project's own pure-Go client; go-redis lists only Redis versions as supported, and valkey-glide needs cgo.
+    imports:
+      - github.com/redis/go-redis
+      - github.com/go-redis/redis
+      - github.com/redis/rueidis
+      - github.com/gomodule/redigo
+      - github.com/valkey-io/valkey-glide
+    covers: [github.com/redis/go-redis/v9]
+    keep: [github.com/valkey-io/valkey-go]
+  - id: wiring
+    job: Wire dependencies
+    use: constructors called from main
+    why: The compiler checks a constructor call; dig and fx resolve dependencies by reflection at run time, and wire is archived.
+    imports:
+      - go.uber.org/fx
+      - go.uber.org/dig
+      - github.com/google/wire
+  - id: jwt
+    job: JSON Web Tokens
+    use: github.com/golang-jwt/jwt/v5
+    why: dgrijalva/jwt-go and form3tech-oss/jwt-go are archived; golang-jwt/jwt is maintained, and v5 is its current major.
+    imports:
+      - github.com/dgrijalva/jwt-go
+      - github.com/form3tech-oss/jwt-go
+      - github.com/golang-jwt/jwt$
+      - github.com/golang-jwt/jwt/v4
+    keep: [github.com/golang-jwt/jwt/v5]
+  - id: assertions
+    job: Test assertions
+    use: the testing package with github.com/stretchr/testify
+    why: A codebase has one assertion library; testify is the one most surveyed projects use (272 of 431), and testifylint checks how it is called.
+    imports:
+      - github.com/onsi/ginkgo
+      - github.com/onsi/gomega
+      - github.com/smartystreets/goconvey
+      - gotest.tools
+    covers: [github.com/onsi/ginkgo/v2, gotest.tools/v3/assert]
+    seen: [nektos/act]
+  - id: mocks
+    job: Generated mocks
+    use: go.uber.org/mock
+    why: github.com/golang/mock is archived; go.uber.org/mock is its maintained fork.
+    imports: [github.com/golang/mock]
+    covers: [github.com/golang/mock/gomock]
+    keep: [go.uber.org/mock/gomock]
+    seen: [ava-labs/avalanchego, DataDog/datadog-agent]
+
+  # Calls.
+  - id: print-builtin
+    job: Write output
+    use: a *slog.Logger, or fmt.Fprint to a writer the caller passes
+    why: The builtins print and println write to standard error, and the language specification does not promise to keep them.
+    call: ^print(ln)?$
+    seen: [bufbuild/buf, connectrpc/connect-go, hashicorp/vault]
+  - id: fmt-print
+    job: Write output from a service or a library
+    use: a *slog.Logger, or return the value
+    why: A service writes structured logs, and a library does not write to standard output.
+    call: ^fmt\.Print(f|ln)?$
+    layers: [service, library]
+    seen: [bufbuild/buf, cert-manager/cert-manager, go-gitea/gitea]
+  - id: default-logger
+    job: Get a logger
+    use: the *slog.Logger passed to the constructor
+    why: The default logger is a process-wide variable, so a test cannot capture what one component logs.
+    call: ^slog\.Default$
+    allow-in: (^|/)main\.go$
+  - id: panic
+    job: Report a failure
+    use: a returned error
+    why: A panic takes the whole process down; an error lets the caller decide.
+    call: ^panic$
+    seen: [moov-io/infra, connectrpc/connect-go, grafana/loki]
+  - id: os-exit
+    job: End the process
+    use: a returned error; only main decides to exit
+    why: os.Exit skips every deferred call.
+    call: ^os\.Exit$
+    allow-in: (^|/)main\.go$
+    seen: [ghostunnel/ghostunnel, pulumi/pulumi]
+  - id: root-context
+    job: Get a context
+    use: the caller's context, or context.WithoutCancel when work must outlive the caller
+    why: A new root context drops the caller's deadline, cancellation and trace.
+    call: ^context\.(Background|TODO)$
+    allow-in: (^|/)main\.go$|_test\.go$
+  - id: default-http-client
+    job: Send an HTTP request
+    use: an http.Client with a Timeout, passed in
+    why: http.DefaultClient has no timeout, and it is one variable shared by the whole process.
+    call: ^http\.DefaultClient$
+  - id: local-time
+    job: Time zones in a service
+    use: time.UTC, or a zone loaded by name with time.LoadLocation
+    why: time.Local is whatever zone the host is set to, so the same code gives different results on different machines.
+    call: ^time\.Local$
+    layers: [service]
+  - id: sleep-in-tests
+    job: Wait in a test
+    use: testing/synctest, or a wait on a channel with a deadline
+    why: A test that sleeps is slow when it passes and flaky when the machine is busy.
+    call: ^time\.Sleep$
+    only-in: _test\.go$
+    seen: [ethereum-optimism/optimism, temporalio/temporal]

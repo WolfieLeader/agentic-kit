@@ -3,3 +3,7 @@
 A framework for coding agents: the instructions, checks, tooling and reference material that let agents build projects to a high standard, and let people trust what they ship.
 
 This repository is being rebuilt from scratch. The earlier Claude Code plugin (skills, agents, hooks and design docs) was removed and remains in the git history.
+
+## Contents
+
+- [atlases/](atlases/README.md): research catalogs on what public projects and companies do, with sources. Facts only.

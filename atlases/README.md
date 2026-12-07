@@ -1,0 +1,16 @@
+# Atlases
+
+An atlas is a research catalog on one topic: what public projects and companies do about it, with sources.
+
+An atlas holds facts only. It makes no recommendation and records no decision.
+
+| Atlas | Topic | Snapshot |
+| --- | --- | --- |
+| [go-lint](go-lint/README.md) | Linting, static analysis and code-quality practice in Go | 2026-11-03 |
+
+## Conventions
+
+- One folder per atlas. Its `README.md` gives the scope, the snapshot date, the method, the files and the coverage limits.
+- Every fact names its source, or sits in a file whose introduction names the source for all of it.
+- Quotes are verbatim. A count says what was counted and how.
+- A snapshot is dated: its facts are true as of that date. A fact read later carries its own date.

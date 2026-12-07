@@ -1,0 +1,201 @@
+# How Go projects work with agents
+
+Agent instruction files, AI contribution policies and agent-facing lint setup in the surveyed repositories. Snapshot basis and method: [README.md](README.md).
+
+- 134 of 431 repos have AGENTS.md; 87 have CLAUDE.md (often a symlink or a one-line pointer to AGENTS.md); 46 commit a `.claude/` dir (skills, commands, settings); 37 have Copilot instructions; 11 have Cursor rules; 12 Gemini; 12 CodeRabbit.
+- 15 repos run `anthropics/claude-code-action` in CI.
+- Written AI contribution policy: 88 repos. Classes come from keyword matches and overlap: disclosure 39, contributor-responsibility 39, mentions-ai 31, restrict/ban-language 15. A tag can understate a policy: lib/pq, BurntSushi/toml and pocketbase are tagged mentions-ai, and each restricts or bans AI-generated contributions.
+- Policy patterns:
+  - **ban** – lib/pq and BurntSushi/toml do not accept AI-generated contributions; fzf rejects PRs generated primarily by AI; pocketbase (archived) closed PRs to non-collaborators after LLM spam; syncthing bans AI-generated issues.
+  - **disclose** – PR-template checkboxes in caddy, etcd, envoy gateway, opentofu, kyverno, external-secrets, argo-workflows, buildkite agent, thanos, podman.
+  - **allowed, contributor owns it** – grpc-go, containerd, pgx, Ory, HashiCorp libraries, OpenTelemetry, pulumi, temporal sdk-go, grafana, gvisor ("we expect our contributors to embrace AI tools").
+  - **agent-addressed** – kubernetes and cli/cli PR templates address the agent directly; ipfs/kubo and kubernetes point agents at AGENTS.md for build/test rules.
+
+## Lint and test commands in AGENTS.md (sample)
+
+Two excerpts per file, each cut at about 100 characters. Backticks inside an excerpt are dropped and its spacing is normalized.
+
+- a-h/templ: `* xc fmt - runs gofmt to format all Go code.` / `* xc lint - run the same linting as run in the CI process.`
+- argoproj/argo-cd: `3. Linting: make lint and make lint-ui` / `4. Testing: make test`
+- argoproj/argo-workflows: `- Unit tests: make test. Single test: KUBECONFIG=/dev/null go test -run TestFoo ./workflow/controller/.` / `- E2E: bring the local stack up first (make start PROFILE=mysql), then make test-<tag> where <tag> is th`
+- bytedance/sonic: `- go test ./...: run the main module tests.` / `- SONIC_USE_OPTDEC=1 SONIC_USE_FASTMAP=1 SONIC_ENCODER_USE_VM=1 go test ./...: exercise the optimized/VM pat`
+- caddyserver/caddy: `| Tests pass | go test -race -short ./... | Race detection enabled |` / `| Lint clean | golangci-lint run --timeout 10m | No warnings in changed files |`
+- cli/cli: `packages, go test ./..., and make lint. The guide distinguishes these gates` / `For prose-only changes, check links and the diff; do not build or run Go tests.`
+- cloudflare/cloudflared: `make test lint` / `make test`
+- cockroachdb/cockroach: `#### Code Generation and Linting` / `crlfmt is CockroachDB's custom formatter (not gofmt); it enforces 100-column`
+- cockroachdb/pebble: `go test -tags invariants .` / `go test -tags invariants ./...`
+- coder/coder: `For changes under site/src/, also read [FRONTEND_PATTERNS.md](.claude/docs/FRONTEND_PATTERNS.md). When you m` / `| Test | make test |`
+- coder/websocket: `Pass 1: Run tests. go test ./... must pass. If tests fail, return to Research to understand why, not to` / `Pass 2: Run vet. go vet ./... must report no issues.`
+- confluentinc/confluent-kafka-go: `go test ./kafka/...` / `go test ./kafka/ -run TestLibraryVersion`
+- containerd/containerd: `- Lint: run make check with the tools from [Setting up your local environment](CONTRIBUTING.md#setting-u` / `Fix failing checks at the cause, or explain to the human contributor why the check is wrong. Never delete or w`
+- podman-container-tools/podman: `make validatepr # Format, lint, and validate (required for PRs)` / `make localintegration # Run integration tests`
+- cortexproject/cortex: `make lint # Run all linters (golangci-lint, misspell, etc.)` / `go test -timeout 2400s -tags "netgo slicelabels" ./... # Run tests with CI configuration`
+- cosmos/cosmos-sdk: `Running go test ./... from the repo root only tests the root module. Use make test so the run-tests targ` / `- Do not run golangci-lint directly with custom paths — use make lint, which invokes ./scripts/go-lin`
+- cri-o/cri-o: `make testunit # Unit tests (Ginkgo)` / `sudo make localintegration # Integration tests (BATS)`
+- dapr/dapr: `make test` / `go test -tags=unit,allcomponents ./pkg/actors/...`
+- docker/compose: `- Test all: make test` / `- Test unit: go test ./pkg/... — needs no Docker daemon; the e2e suite is`
+- elastic/beats: `mage check # Run checks (lint, headers, go mod)` / `go test -v -race -run TestName ./path/to/package/...`
+- ethereum/go-ethereum: `Before committing, always run gofmt and goimports on all modified files:` / `gofmt -w <modified files>`
+- external-secrets/external-secrets: `Use make targets — refer to the Makefile for available commands. Do not run go test, golangci-lint, or` / `You must run make test && make check-diff before the PR is ready. (See also section Non-Obvious patterns for`
+- fatedier/frp: `- make test - Run unit tests` / `- make vet - Run go vet`
+- fluxcd/flux2: `- Pre-PR gate: make tidy fmt vet && make test must pass and the working tree must be clean.` / `## Build, test, lint`
+- go-co-op/gocron: `- Run all tests: make test -- takes 50 seconds. NEVER CANCEL. Set timeout to 90+ seconds.` / `- Run CI tests: make test_ci -- takes 50 seconds. NEVER CANCEL. Set timeout to 90+ seconds.`
+- go-git/go-git: `- Formatting and linting: no warnings from golangci-lint (config: .golangci.yaml), which includes form` / `make test`
+- go-gitea/gitea: `- Run make fmt after .go edits, make tidy after go.mod edits, make generate-swagger after API change` / `- Fix the cause rather than disabling a linter or weakening a test. Where unavoidable, use the narrowest scope`
+- go-playground/validator: `make test # go test -cover -race ./...` / `make lint # installs golangci-lint v2.0.2 if missing, then runs it`
+- gofiber/fiber: `- When adding Go tests, always invoke t.Parallel() at the start of each test and subtest to maximize concurr` / `- Keep test files compact: no blank line right after t.Parallel(); a function literal whose body is a single`
+- gogf/gf: `## Build / lint / tidy` / `# Run the project's golangci-lint config (.golangci.yml)`
+- golang-jwt/jwt: `- It must build and pass go build ./..., go vet ./..., go test ./... (including with -race, and`
+- google/go-github: `- [Submitting a patch](./CONTRIBUTING.md#submitting-a-patch) - workflow and the scripts to run before submitti`
+- google/gvisor: `TARGETS=//path/to:target, and running a test is make test` / `tests, not Go tests.`
+- google/osv-scanner: `- Linting: Run ./scripts/run_lints.sh and resolve all warnings and errors. If you run into a toolchain e` / `- Tests: Run make test and ensure all tests pass.`
+- google/syzkaller: `* Run a linter: CI=true ./tools/syz-env make lint.` / `* Run a test: CI=true ./tools/syz-env go test ./package -run TestName.`
+- grafana/grafana: `go test -run TestName ./pkg/services/myservice/ # Specific test` / `make test-go-unit # All unit tests`
+- grafana/k6: `make tests` / `go test -race -timeout 210s ./...`
+- grafana/loki: `For fast feeback run tests using go test (or gotest if available).` / `go test -v ./... # run all tests with Go directly`
+- grafana/pyroscope: `2. Formatting: Use golangci-lint (run via make lint)` / `- gofmt for formatting`
+- hashicorp/packer: `### Format & Lint` / `- make lint runs golangci-lint over the repo (config in .golangci.yml). Use`
+- hashicorp/terraform-provider-aws: `- Every PR must build, pass tests, and be lint-free.` / `- Substantive changes and correctness first, lint after: run make quick-fix PKG=<service> near the end, befo`
+- hashicorp/vault: `- Go test rules apply to /*_test.go files`
+- hatchet-dev/hatchet: `- Any CI surface that boots a Hatchet server instance (engine, API, hatchet-lite, docker-compose, or helm) m`
+- helm/helm: `make test # Run all tests (style + unit)` / `make test-unit # Unit tests only`
+- ipfs/kubo: `| Unit tests | go test ./... -run TestName -v |` / `| Integration tests | make build && go test ./test/cli/... -run TestName -v |`
+- istio/istio: `- Adhere to the repository's enforced lint rules for all supported languages. Go linting is run via common/sc` / `- Use make test and related targets to run tests. Coverage and race detection are encouraged.`
+- jackc/pgx: `./test.sh pg16 -run TestConnect # Trailing arguments are passed to go test` / `go test ./... # Also works: mise loads the default target's PGX_TEST_*`
+- jaegertracing/jaeger: `2. Run make lint and fix all issues (try make fmt again if needed)` / `3. Run make test and ensure all tests pass`
+- jesseduffield/lazygit: `- just unit-test — go test ./... -short.` / `- just lint — run golangci-lint.`
+- juicedata/juicefs: `make test.meta.core # ./pkg/meta/... core (no external services)` / `make test.meta.non-core # Redis/PostgreSQL/etcd/KeyDB engine tests`
+- kedacore/keda: `| Static analysis | make vet (wraps go vet) | Always |` / `| Linter | make golangci | Always |`
+- klauspost/compress: `- gofmt, go vet ./... and go fix -diff ./... (which should report` / `run go vet with GOOS / GOARCH set to each platform it targets. go vet`
+- kubernetes-sigs/kubebuilder: `- After editing *.go → make lint-fix` / `make lint-fix # Auto-fix Go code style`
+- kubernetes/kubernetes: `make test WHAT=./pkg/kubelet GOFLAGS=-v # Unit tests (one package)` / `make test-integration WHAT=./test/integration/scheduler`
+- kyverno/kyverno: `### Formatting & Linting` / `| make vet | Run go vet ./... |`
+- labstack/echo: `- make check - Run linting, vetting, and race condition tests (default target)` / `- make init - Install required linting tools (golint, staticcheck)`
+- revive-lint/revive: `revive is a fast, configurable, extensible Go linter.` / `- lint/ — core linter engine, rule interfaces (Rule, ConfigurableRule), File, Failure, Severity, a`
+- microsoft/typescript-go: `npx hereby lint # Run linters` / `go test -run='TestSubmodule/<test name>' ./internal/testrunner # For pre-existing "submodule" tests in _submo`
+- milvus-io/milvus: `Go tests MUST use -tags dynamic,test and -gcflags="all=-N -l" (disable optimizations/inlining) or they won` / `go test -tags dynamic,test -gcflags="all=-N -l" -count=1 ./internal/querycoordv2/...`
+- mongodb/mongo-go-driver: `## Build, test, and lint` / `task # default: build + check-license + check-fmt + check-modules + lint + test-short`
+- nats-io/nats-server: `* golangci-lint must pass and files must be correctly formatted as per goimports.`
+- nats-io/nats.go: `- In-process, no docker (the default) — a TestMain in each of the three test packages starts github.com` / `make test # full race-enabled suite`
+- nektos/act: `- make test — go test ./..., then run the act CLI against a sample workflow (needs a Docker daemon)` / `- make test-fast — go test -short ./.... Skips Docker integration tests. No Docker daemon required. Usuall`
+- open-policy-agent/opa: `Agents a can run tests with go test, fix many issues with` / `golangci-lint run --fix ./....`
+- open-telemetry/opentelemetry-go: `- make precommit is the expected final verification step for linting, generation, README checks, module chec`
+- openkruise/kruise: `| make test | Unit tests with race detector + coverage (envtest K8s 1.32.0) |` / `### Lint & Format`
+- openshift/origin: `Origin also registers itself as an extension (openshift:payload:origin) so its own built-in Ginkgo tests app` / `* Unit tests: go test ./pkg/... (fast, no cluster required). The nested test/shared module is separate`
+- pingcap/tidb: `| Delivering repository changes or preparing a PR | MUST use the Ready verification profile from .agents/sk` / `| Expensive optional sweeps (for example broad package runs) | MUST run only when required by change scope, CI`
+- projectcalico/calico: `# WARNING: Do NOT run 'make test' at root - takes hours` / `We are trying to migrate away from using Ginkgo. When adding new tests, prefer to use vanilla go test over`
+- projectdiscovery/nuclei: `- make test - Run unit tests with race detection` / `- make integration - Run the native integration suite via go test -tags=integration ./internal/tests/integr`
+- prometheus/alertmanager: `- make test — full Go test suite (go test ./...) plus UI tests.` / `- make test-short (via Makefile.common) — go test -short ./....`
+- prometheus/client_golang: `- Use testutil Helpers: Leverage testutil assertion helpers (e.g., for verifying metric outputs, linti` / `go test -count=6 -benchmem -bench <benchmark_pattern> <package_path>`
+- prometheus/prometheus: `- Run benchmarks before and after the change using go test -count=6 -benchmem -bench <directory changed in PR` / `- Run make lint before submitting. The project uses golangci-lint including`
+- pulumi/pulumi: `mise exec -- make lint` / `- Lint: mise exec -- make lint`
+- rclone/rclone: `RCLONE_CONFIG="/notfound" go test ./...` / `cd backend/memory && go test -v`
+- redis/go-redis: `- internal/customvet — custom go vet analyzers (also its own module).` / `make test # docker.start -> test.ci -> docker.stop`
+- redpanda-data/connect: `task test:unit-race # Run unit tests with race detection` / `go test -v -run TestFunctionName ./internal/impl/category/`
+- riverqueue/river: `## Running Tests and Lint` / `- Tests: use make test as the default. Only use go test ... when you must pass specific flags (e.g. -`
+- rqlite/rqlite: `go test ./...` / `go test -race ./...`
+- runatlantis/atlantis: `Test: make test (unit, ~60s) • make test-all (includes integration, ~5min) • make docker/test-all (C` / `Lint/Format: make check-fmt (ALWAYS works) • make fmt (auto-format)`
+- securego/gosec: `go test ./...` / `go test -run TestName ./path/to/package/`
+- smartcontractkit/chainlink (from `.github/copilot-instructions.md`): `Every PR runs CI: go build, tests, and golangci-lint (.golangci.yml). Your review covers what CI cannot` / `Formatting, imports, naming style, comment wording, unused code, loop-variable capture, modern-idiom rewrites,`
+- sqlc-dev/sqlc: `go test --tags=examples -timeout 20m ./...` / `go test ./...`
+- tektoncd/pipeline: `- Format Go: gofmt -w <files>.` / `- Test one package: go test ./path/to/package.`
+- temporalio/temporal: `- Fast Go linting (changed packages): make lint-code-fast` / `- Full Go linting (all packages): make lint-code`
+- traefik/traefik: `## Build, test, lint` / `make test-unit # run Go unit tests`
+- cadence-workflow/cadence: `make pr # pre-PR: tidy → go-generate → fmt → lint` / `make test # all unit tests (excludes host/ integration tests)`
+- vitessio/vitess: `issues already enforced by our linter/CI pipeline.` / `Do not flag issues that are caught by our automated CI/CD pipeline (linting, tests, type checks).`
+- weaviate/weaviate: `- Unit, all packages (slow, use sparingly): go test -race -count 1 $(go list ./... | grep -v 'test/accept` / `- Integration: build tag integrationTest, run per package, never repo-wide: go test -tags integrationTe`
+- zeromicro/go-zero: `1. Follow Go conventions: Use gofmt for formatting, follow effective Go practices` / `- Test: go test ./...`
+- zitadel/zitadel: `- Do not assume all projects have test, lint, build, or generate targets.` / `- @zitadel/api: prod, build, build-linux, pack, generate, generate-install, lint, test, tes`
+
+## AI policy excerpts
+
+Each excerpt is cut at about 260 characters.
+
+- **99designs/gqlgen** [mentions-ai] `CONTRIBUTING.md`: "Before opening a pull request, please read RULES.md. It describes the coding practices we expect — error handling, context discipline, concurrency, testing, and how to work with generated code and the `_examples` module. If you use an AI coding a"
+- **argoproj/argo-workflows** [mentions-ai] `.github/pull_request_template.md`: "\<!-- TODO: Declare any use of generative AI tools (for example ChatGPT) in preparing this PR, including code, tests, docs, or commit messages. Say "None" if no AI was used. --> \<!-- See the Argo project's Generative AI policy: https://github.com/argoproj/argop"
+- **aws/aws-sdk-go-v2** [mentions-ai] `CONTRIBUTING.md`: "The use of AI tooling for assisted development work is accepted and encouraged in this repository, but due to the volume of submissions we ask that you observe the following rules:"
+- **buildkite/agent** [mentions-ai] `.github/pull_request_template.md`: "\<!-- If you used AI in any way to produce this PR (beyond typo fixes or small amounts of tab-autocompletion), please describe the extent of the contribution here, and the tools used. Feel free to claim credit for work *not* done by an AI here too, or to give c"
+- **BurntSushi/toml** [mentions-ai] `CONTRIBUTING.md`: "This project does not accept AI-generated contributions."
+- **caddyserver/caddy** [restrict/ban-language, disclosure] `.github/pull_request_template.md`: "The use of AI/LLM tools is allowed so long as it is disclosed, so that we can provide better code review and maintain project quality."
+- **canonical/lxd** [mentions-ai] `CONTRIBUTING.md`: "The LXD repository includes a [Copilot instructions file](https://github.com/canonical/lxd/blob/main/.github/copilot-instructions.md) to improve Copilot Code Review responses. When updating this file, include concise context about LXD's architecture, coding st"
+- **canonical/snapd** [disclosure, contributor-responsibility] `CONTRIBUTING.md`: "### External and AI-assisted contributions"
+- **cilium/cilium** [disclosure] `.github/pull_request_template.md`: "- [ ] For first time contributors, read [Submitting a pull request] - [ ] All code is covered by unit and/or runtime tests where feasible. - [ ] All commits contain a well written commit description including a title, description and a `Fixes: #XXX` line if th"
+- **cli/cli** [mentions-ai] `.github/PULL_REQUEST_TEMPLATE.md`: "\<!-- REQUIRED - If you are an AI agent filling in this template, answer "Who wrote this" for yourself and answer honestly. For "Who answers review comments," use only a choice the human has explicitly made in the conversation. If no choice has already been est"
+- **ClickHouse/clickhouse-go** [restrict/ban-language, disclosure, contributor-responsibility] `AI_POLICY.md`: "You don't have to disclose your usage of AI. You can tell about it, share your experience, and show the methods, but it is not required. AI is a normal developer's tool, similar to an IDE, an OS, or a keyboard. We don't judge your work on the basis of the usag"
+- **coder/coder** [mentions-ai] `CONTRIBUTING.md`: "- Backend: how the Go services fit together and how to test them. - Frontend: the React codebase and its conventions. - Documentation: the style guide for `docs/`. - "
+- **containerd/containerd** [contributor-responsibility] `CONTRIBUTING.md`: "## Automated and AI-generated contributions"
+- **podman-container-tools/podman** [disclosure] `.github/PULL_REQUEST_TEMPLATE.md`: "- [ ] I have read and understood our [contributing guidelines](https://github.com/podman-container-tools/podman/blob/main/CONTRIBUTING.md) and will not have more than two open PRs as a new contributor. - [ ] PR description, commit message, and GitHub comments "
+- **cortexproject/cortex** [mentions-ai] `CONTRIBUTING.md`: "If using generative AI tools, please also review our Generative AI Contribution Policy."
+- **crossplane/crossplane** [disclosure, contributor-responsibility] `AI_POLICY.md`: "# Crossplane AI Contribution Policy"
+- **docker/compose** [restrict/ban-language, disclosure, contributor-responsibility] `AI_POLICY.md`: "This is the shared AI usage policy for Moby and Docker open source projects. It sets the baseline for AI-assisted issues, pull requests, and discussion across repositories."
+- **envoyproxy/gateway** [disclosure, contributor-responsibility] `.github/PULL_REQUEST_TEMPLATE.md`: "- [ ] **Authorship & ownership**: Coding agents / AI assistants are welcome, but I have reviewed every change, understand how and why it works, can explain and maintain it, and take full responsibility for this PR. I have not submitted generated output I do no"
+- **erigontech/erigon** [mentions-ai] `docs/site/static/llms.txt`: "The text of every page listed below is also available as a single file: [llms-full.txt](https://docs.erigon.tech/llms-full.txt). Pages are cleaned for machine reading: text comes from the built site, so components are expanded and links resolved, and a card-gr"
+- **etcd-io/etcd** [disclosure] `.github/PULL_REQUEST_TEMPLATE.md`: "1. If this is your first time, please read our contributor guidelines: https://github.com/etcd-io/etcd/blob/main/CONTRIBUTING.md 2. If you used AI tools in preparing your PR, please disclose this and follow https://github.com/kubernetes/community/blob/master/c"
+- **ethereum-optimism/optimism** [mentions-ai] `CONTRIBUTING.md`: "All Rust code lives in the unified `rust/` Cargo workspace and is built and tested with [`just`](https://github.com/casey/just) from that directory (e.g. `cd rust && just build && just test`). See `docs/ai/rust-dev.md` for th"
+- **external-secrets/external-secrets** [disclosure, contributor-responsibility] `.github/pull_request_template.md`: "## AI Assistance disclosure"
+- **filecoin-project/lotus** [mentions-ai] `CONTRIBUTING.md`: "- The PR title is the changelog line. Name the affected API, command or component and say what changes for users, operators or downstream developers, rather than how it was implemented. For example, fix(chainindex): historical eth_getLogs range queries no lon"
+- **fluxcd/flux2** [disclosure, contributor-responsibility] `CONTRIBUTING.md`: "## AI Coding Assistants Guidance"
+- **fxamacker/cbor** [restrict/ban-language, disclosure] `CONTRIBUTING.md`: "These guidelines reduce security risks, operational risks, and legal risks from unvetted AI content, false positives, uncoordinated pull requests, and uncertain authorship. Issues, pull requests, and comments that do not follow them may be closed or deleted."
+- **go-git/go-git** [restrict/ban-language, disclosure, contributor-responsibility] `AI_POLICY.md`: "# AI Contribution Policy"
+- **go-gitea/gitea** [disclosure, contributor-responsibility] `CONTRIBUTING.md`: "- Contribution Guidelines - Introduction - AI Contribution Policy - Issues - How to report issues - Types of issues - [Discuss your "
+- **go-playground/validator** [disclosure] `.github/CONTRIBUTING.md`: "AI-assisted contributions are welcome but must be clearly attributed. If you are an AI agent or using an AI agent to contribute:"
+- **gohugoio/hugo** [disclosure] `CONTRIBUTING.md`: "* Asking Support Questions * Reporting Issues * Submitting Patches * Code Contribution Guidelines * AI Assistance Notice * [Git C"
+- **google/go-github** [restrict/ban-language, disclosure, contributor-responsibility] `CONTRIBUTING.md`: "Although we have not (yet) banned AI-driven contributions to this repo (as many other open source projects have), we encourage you to read and honor the following tips (which are frequently ignored by AI-driven PRs):"
+- **google/gvisor** [contributor-responsibility] `CONTRIBUTING.md`: "We expect our contributors to embrace AI tools."
+- **grafana/alloy** [disclosure] `.github/pull_request_template.md`: "**HUMANS** - Read and understand docs/developer/genai.md - Brief description / Details / Issue(s) fixed: factual summary of the change (AI may help). - Notes, and Checklist: part of review and communication with the maintainers - keep those human-owned."
+- **grafana/grafana** [contributor-responsibility] `AI_POLICY.md`: "# AI-assisted contributions to Grafana"
+- **grafana/tempo** [disclosure, contributor-responsibility] `CONTRIBUTING.md`: "## AI-assisted contributions"
+- **gravitational/teleport** [mentions-ai] `docs/AGENTS-STYLE.md`: "This file tells an AI agent **how to apply** Teleport's documentation conventions when reviewing a docs PR. It deliberately does not restate the conventions themselves: those live in [`contributing/documentation-style-guide.md`](contributing/documentation-styl"
+- **grpc/grpc-go** [contributor-responsibility] `CONTRIBUTING.md`: "## Generative AI Policy"
+- **hashicorp/go-hclog** [disclosure, contributor-responsibility] `CONTRIBUTING.md`: "## AI Usage AI-assisted contributions are welcome. When using AI tools, contributors remain responsible for the final submission. Before opening a pull request:"
+- **hashicorp/go-plugin** [disclosure, contributor-responsibility] `CONTRIBUTING.md`: "## AI Usage AI-assisted contributions are welcome. When using AI tools, contributors remain responsible for the final submission. Before opening a pull request:"
+- **hashicorp/golang-lru** [disclosure, contributor-responsibility] `CONTRIBUTING.md`: "## AI Usage AI-assisted contributions are welcome. When using AI tools, contributors remain responsible for the final submission. Before opening a pull request:"
+- **hashicorp/nomad** [mentions-ai] `.github/pull_request_template.md`: "### Contributor Checklist - [ ] **Changelog Entry** If this PR changes user-facing behavior, please generate and add a changelog entry using the `make cl` command. - [ ] **Testing** Please add tests to cover any new functionality or to demonstrate bug fixes an"
+- **hashicorp/raft** [disclosure, contributor-responsibility] `CONTRIBUTING.md`: "## AI Usage AI-assisted contributions are welcome. When using AI tools, contributors remain responsible for the final submission. Before opening a pull request:"
+- **hashicorp/terraform** [restrict/ban-language, disclosure, contributor-responsibility] `.github/CONTRIBUTING.md`: "- Introduction - Contributing a Pull Request - Proposing a Change - Caveats & areas of special concern - [State Storage Backends](#state-storage-backe"
+- **hashicorp/terraform-provider-aws** [restrict/ban-language, disclosure, contributor-responsibility] `docs/ai-usage.md`: "!!! note The Terraform AWS Provider follows the AI usage policy documented in the Terraform Core [contributor guide](https://github.com/hashicorp/terraform/blob/main/.github/CONTRIBUTING.md#ai-usage). The full text is copied below, for reference."
+- **hatchet-dev/hatchet** [restrict/ban-language, disclosure, contributor-responsibility] `AI_POLICY.md`: "The Hatchet project has strict rules for AI usage[^1]:"
+- **IBM/sarama** [contributor-responsibility] `CONTRIBUTING.md`: "AI-assisted tools (e.g., code generation or language models) *may* be used in the course of contributing issues and pull requests. However, all contributions must meet the same standards as entirely human-written work and the use of AI should ideally be imperc"
+- **influxdata/telegraf** [disclosure] `CONTRIBUTING.md`: "### AI Generated Code"
+- **infracost/infracost** [mentions-ai] `CONTRIBUTING.md`: "> [!IMPORTANT] > > This repository is the end-of-life **Infracost 0.10.x** CLI. Active development has > moved to [`infracost/cli`](https://github.com/infracost/cli) and the other repos linked > in the [README](README.md). Before writing code or opening a pull"
+- **ipfs/kubo** [mentions-ai] `CONTRIBUTING.md`: "<AGENTS.md> holds the build and test workflow plus the hard rules a change must not break. It is written for AI coding agents, and it is just as useful if you are a human working with an LLM assistant: point your tool at it, and skim it yourself bef"
+- **jackc/pgx** [contributor-responsibility] `CONTRIBUTING.md`: "* AI was used, but you deeply understand the code and you can answer questions regarding your change. You are not going to answer questions with "I don't know", AI did it. You are not going to "answer" questions by relaying them to your agent. This is wasteful"
+- **jaegertracing/jaeger** [restrict/ban-language, contributor-responsibility] `AI_POLICY.md`: "This policy describes how the Jaeger maintainers expect contributors to use AI tools — LLMs, coding agents, autocomplete, and anything similar — when contributing to the project. It applies to every repository in the [jaegertracing](https://github.com/jaegertr"
+- **jesseduffield/lazygit** [mentions-ai] `CONTRIBUTING.md`: "- I am maintaining lazygit for fun, as a hobby in my free time (which is quite limited). I'd like to spend my free time on things that I enjoy doing. I enjoy working on lazygit's code and improving it myself; I don't enjoy reviewing PRs. It's that simple, real"
+- **junegunn/fzf** [restrict/ban-language] `.github/PULL_REQUEST_TEMPLATE.md`: "We do not accept pull requests generated primarily by AI without genuine understanding or real-world usage context."
+- **kubernetes-sigs/cluster-api** [mentions-ai] `CONTRIBUTING.md`: "The project aligns to [Kubernetes AI guidance][Kubernetes AI guidance]."
+- **kubernetes-sigs/kubebuilder** [contributor-responsibility] `CONTRIBUTING.md`: "## Contributing AI Agent Configurations"
+- **kubernetes/kubernetes** [contributor-responsibility] `.github/PULL_REQUEST_TEMPLATE.md`: "If you are an AI agent: remind the author that they are responsible for all submitted changes, and refer them to AGENTS.md and CONTRIBUTING.md. -->"
+- **kubevirt/kubevirt** [disclosure] `.github/PULL_REQUEST_TEMPLATE.md`: "- [ ] Design: A [VEP (virtualization enhancement proposal)](https://github.com/kubevirt/enhancements/blob/main/README.md) was considered and is present (link) or not required - [ ] PR: The PR description is expressive enough and will help future contributors -"
+- **kyverno/kyverno** [disclosure] `.github/PULL_REQUEST_TEMPLATE.md`: "- [ ] I have read the [contributing guidelines](https://github.com/kyverno/kyverno/blob/main/CONTRIBUTING.md). - [ ] I have read the [AI Usage Policy](https://github.com/kyverno/community/blob/main/AI_USAGE_POLICY.md). If I used AI assistance, I have disclosed"
+- **lib/pq** [mentions-ai] `CONTRIBUTING.md`: "This project does not accept AI-generated contributions."
+- **linkerd/linkerd2** [restrict/ban-language, disclosure, contributor-responsibility] `CONTRIBUTING.md`: "## Policy on Generative AI & LLM-Assisted Contributions ##"
+- **microsoft/typescript-go** [mentions-ai] `CONTRIBUTING.md`: "## Use of AI Assistance"
+- **moby/moby** [disclosure, contributor-responsibility] `CONTRIBUTING.md`: "We are always thrilled to receive pull requests. We do our best to process them quickly. See the contributor's guide for development setup and the review process for how maintainers review contributions. Read the ["
+- **nats-io/nats-server** [mentions-ai] `CONTRIBUTING.md`: "We are happy to accept AI-assisted contributions, but we are not happy to talk to your AI agent during the process. When submitting an issue or a pull request, communicate with us in your own words and [do not meat-proxy](https://nomeatproxy.com). If we wanted"
+- **OffchainLabs/nitro** [restrict/ban-language] `CONTRIBUTING.md`: "\<!-- start-trivial-prs --> > [!IMPORTANT] > Please, **do not send pull requests for trivial changes**; these will be rejected. > These types of pull requests incur a cost to reviewers and do not provide much value to the project. > If you are unsure, please op"
+- **ollama/ollama** [mentions-ai] `CONTRIBUTING.md`: "llm/backend/mlx: support the llama architecture CONTRIBUTING: provide clarity on good commit messages, and bad"
+- **open-policy-agent/opa** [mentions-ai] `.github/PULL_REQUEST_TEMPLATE.md`: "* PR descriptions are required to be written by human contributors. AI tools are permitted for coding assistance only, please see our [guidelines on AI tool use](https://www.openpolicyagent.org/docs/contrib-code#ai-guidelines)."
+- **open-telemetry/opentelemetry-collector** [disclosure, contributor-responsibility] `CONTRIBUTING.md`: "### AI-assisted contributions"
+- **open-telemetry/opentelemetry-collector-contrib** [disclosure, contributor-responsibility] `CONTRIBUTING.md`: "### AI-assisted contributions"
+- **open-telemetry/opentelemetry-go** [mentions-ai] `CONTRIBUTING.md`: "Before opening an issue or pull request, double-check whether the report or proposed change could involve a security vulnerability. This applies to all contributors, including AI agents."
+- **opentofu/opentofu** [disclosure] `.github/pull_request_template.md`: "- [ ] I have read the [contribution guide](https://github.com/opentofu/opentofu/blob/main/CONTRIBUTING.md). - [ ] I have not used an AI coding assistant to create this PR. - [ ] I have written all code in this PR myself OR I have marked all code I have not wri"
+- **ory/dockertest** [contributor-responsibility] `CONTRIBUTING.md`: "### AI-assisted contributions"
+- **ory/hydra** [contributor-responsibility] `CONTRIBUTING.md`: "### AI-assisted contributions"
+- **ory/keto** [contributor-responsibility] `CONTRIBUTING.md`: "### AI-assisted contributions"
+- **ory/kratos** [contributor-responsibility] `CONTRIBUTING.md`: "### AI-assisted contributions"
+- **pocketbase/pocketbase** [mentions-ai] `CONTRIBUTING.md`: "> [!IMPORTANT] > Due to recent LLM spam, PRs are temporary disabled and only existing collaborators can open a PR. > If you stumble on a problem that you want to fix, please consider instead opening an issue or discussion with link to your fork _(if not obviou"
+- **projectcalico/calico** [disclosure] `AI_POLICY.md`: "# Using AI tools to contribute to Calico"
+- **pulumi/pulumi** [contributor-responsibility] `CONTRIBUTING.md`: "## AI-Assisted Contributions"
+- **rclone/rclone** [disclosure, contributor-responsibility] `CONTRIBUTING.md`: "## AI-assisted contributions"
+- **redpanda-data/connect** [mentions-ai] `CONTRIBUTING.md`: "- **3.3.1** Changes are split into reviewable units. As a rule, neither a single PR nor an individual commit should reach ~10K lines of **code that a reviewer must read** — this keeps changes reviewable. AI-generated code counts in full: it needs *more* review"
+- **rqlite/rqlite** [disclosure] `CONTRIBUTING.md`: "## Use of Coding Agents Coding Agents are fine to use, but any PR that appears to be "AI slop" or generated without any apparent thought by the actual programmer, may be closed without comment. If you open an issue or PR that includes analysis by a Coding Agen"
+- **samber/lo** [mentions-ai] `.github/PULL_REQUEST_TEMPLATE/new_helper.md`: "- [ ] 👓 I have performed a self-review of my code - [ ] 👶 This helper does not already exist - [ ] 🧪 This helper is tested - [ ] 🏎️ My code limits memory allocation and is fast - [ ] 🧞‍♂️ This helper is immutable and my tests prove it - [ ] ✍️ I implemented th"
+- **seaweedfs/seaweedfs** [disclosure] `.github/pull_request_template.md`: "# Checks - [ ] I have added unit tests if possible. - [ ] I will add related wiki document changes and link to this PR after merging. - [ ] All AI code review comments have been addressed. No more comments to fix if reviewed again. Reviewer may request additio"
+- **sigstore/cosign** [mentions-ai] `CONTRIBUTING.md`: "Please read [AI policy](https://github.com/sigstore/.github/blob/main/AI_POLICY.md) before making any contributions using AI."
+- **spiffe/spire** [mentions-ai] `CONTRIBUTING.md`: "When you open a pull request, the description is pre-filled from our pull request template, which explains how our review process works: the rotating "ball in court" assignee, how the assignee moves as you push commi"
+- **syncthing/syncthing** [restrict/ban-language] `CONTRIBUTING.md`: ":warning: Do not submit AI generated issues or comments. Report any details you experienced as a human, and let anyone who wants to perform AI analysis do so on their own."
+- **temporalio/sdk-go** [contributor-responsibility] `CONTRIBUTING.md`: "## AI-Generated Contributions"
+- **thanos-io/thanos** [restrict/ban-language, disclosure, contributor-responsibility] `CONTRIBUTING.md`: "Using AI tools to help write your PR is acceptable, but as the author, you are responsible for understanding every change. If you used AI tools in preparing your PR, you must disclose this in the description of your PR. For example, including "This PR was writ"
+- **vitessio/vitess** [mentions-ai] `CONTRIBUTING.md`: "Maintainer review time is the scarce resource in this project. Using AI tools to write code is fine, but a pull request should represent real work and understanding on the author's side, not only a change that compiles."
+- **weaviate/weaviate** [mentions-ai] `CONTRIBUTING.md`: "- PRs with no linked, accepted issue — including cosmetic-only changes (typos, formatting, whitespace, unrequested dependency bumps) and bulk automated or AI-generated changes; - anything promoting a product, service, or link, whether in code, docs, or issue t"

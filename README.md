@@ -6,4 +6,5 @@ This repository is being rebuilt from scratch. The earlier Claude Code plugin (s
 
 ## Contents
 
+- [ROADMAP.md](ROADMAP.md): what the kit will hold and the order it gets built in.
 - [atlases/](atlases/README.md): research catalogs on what public projects and companies do, with sources. Facts only.

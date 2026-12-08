@@ -116,3 +116,4 @@ Nothing on this page is dropped. The order only says what is built first.
 | --- | --- |
 | [Go lint atlas](atlases/go-lint/README.md) | done |
 | [Go kit](kits/go/README.md) | in review |
+| [Tools for agents](tools/README.md) | in review |

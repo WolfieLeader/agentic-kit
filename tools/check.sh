@@ -1,0 +1,68 @@
+#!/bin/sh
+# Checks the two tool lists.
+#
+#   sh tools/check.sh             the lists agree with each other and with the Go kit's pins
+#   sh tools/check.sh installed   every tool is on PATH and answers
+#   sh tools/check.sh installed <folder>   and is the one in that folder
+set -eu
+
+here="$(dirname "$0")"
+tab="$(printf '\t')"
+bad=0
+
+fail() {
+	echo "check.sh: $*" >&2
+	bad=1
+}
+
+rows() { grep -v -e '^#' -e '^$' "$here/tools.tsv"; }
+
+names="$(rows | cut -f1 | sort -u)"
+
+if [ "${1:-}" = installed ]; then
+	for name in $names; do
+		bin="$name"
+		[ "$name" = ripgrep ] && bin=rg
+
+		# Most tools answer --version; go answers version.
+		if ! "$bin" --version >/dev/null 2>&1 && ! "$bin" version >/dev/null 2>&1; then
+			fail "$bin is not installed or does not run"
+		elif [ -n "${2:-}" ] && [ "$(command -v "$bin")" != "$2/$bin" ]; then
+			fail "$bin runs from $(command -v "$bin"), not from $2"
+		fi
+	done
+
+	exit "$bad"
+fi
+
+brewed="$(sed -n 's/^brew "\(.*\)"$/\1/p' "$here/Brewfile" | sort -u)"
+if [ "$names" != "$brewed" ]; then
+	fail "Brewfile and tools.tsv name different tools:"
+	echo "$names" >"${TMPDIR:-/tmp}/check.$$.tsv"
+	echo "$brewed" | diff "${TMPDIR:-/tmp}/check.$$.tsv" - >&2 || true
+	rm -f "${TMPDIR:-/tmp}/check.$$.tsv"
+fi
+
+for name in $names; do
+	for arch in amd64 arm64; do
+		found="$(rows | awk -F "$tab" -v n="$name" -v a="$arch" '$1 == n && $3 == a' | wc -l | tr -d ' ')"
+		[ "$found" = 1 ] || fail "$name has $found rows for $arch, want 1"
+	done
+done
+
+rows | while IFS="$tab" read -r name version _arch url sum _member; do
+	case "$url" in https://*) ;; *) echo "check.sh: $name $version: the URL is not https" >&2 && exit 1 ;; esac
+	[ "${#sum}" = 64 ] || { echo "check.sh: $name $version: the sha256 is not 64 characters" >&2 && exit 1; }
+done || bad=1
+
+# The Go kit pins the same Go release and the same golangci-lint.
+kit="$here/../kits/go/decisions.yaml"
+go_release="$(sed -n 's/^go: "\(.*\)"$/\1/p' "$kit")"
+lint="$(sed -n 's/^golangci-lint: \(.*\)$/\1/p' "$kit")"
+
+rows | awk -F "$tab" '$1 == "go" { print $2 }' | sort -u | grep -q "^go$go_release\.[0-9][0-9]*$" ||
+	fail "tools.tsv does not pin a Go $go_release release, which kits/go/decisions.yaml targets"
+[ "$(rows | awk -F "$tab" '$1 == "golangci-lint" { print $2 }' | sort -u)" = "$lint" ] ||
+	fail "tools.tsv does not pin golangci-lint $lint, which kits/go/decisions.yaml pins"
+
+exit "$bad"

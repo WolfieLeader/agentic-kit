@@ -83,7 +83,7 @@ The kit cannot tell a narrow pattern from one that happens to cover the whole pr
 - `agentic-kit.yaml` changed and `kit sync` was not run.
 - The kit's version in `go.mod` changed and it renders something else. Run `kit sync` and review the difference.
 - Another golangci-lint configuration is in the module. golangci-lint v2.15.0 reads `.golangci.json`, `.golangci.toml` and `.golangci.yaml` before `.golangci.yml` in the same folder, and a configuration in a folder below when it runs there. A folder with its own `go.mod` is another project and is left alone.
-- A godoclint file (`.godoclint.yaml`, `.godoc-lint.yaml`, or either as `.yml` or `.json`) is in a folder below `go.mod`. godoclint v0.11.4 reads it for that folder in place of the settings golangci-lint hands it.
+- A godoclint file (`.godoclint.yaml`, `.godoc-lint.yaml`, or either as `.yml` or `.json`) is in the module. godoclint v0.11.4 reads it in place of the settings golangci-lint hands it: next to `go.mod` for the whole module, in a folder below for that folder. golangci-lint's cache does not see the file, so a change to it shows only after `golangci-lint cache clean`.
 - A `//nolint` comment goes around `agentic-kit.yaml`: it names `depguard`, `forbidigo` or `nolintlint`, every linter, or none. nolintlint accepts `//nolint:depguard // reason`, and golangci-lint has no setting that refuses it, so the check reads the code. Generated files and `testdata` are not read.
 
 `kit sync` does not overwrite a `.golangci.yml` it did not write.
@@ -121,7 +121,8 @@ The tests prove that:
 - a profile that takes a choice reports what the choice bans and accepts what it keeps, including the package the default bans, and reports everything else the default profile reports;
 - an exception lifts exactly the findings it names: no other finding goes, and none is added;
 - a project file with a mistake is refused: an unknown key or role, a second YAML document, an exception without a reason, one that names nothing the kit reports, an import exception wider than its ban, a linter turned off;
-- `kit sync -check` fails after a hand edit and after a change of the project file, and `kit sync` refuses a configuration it did not write, one that golangci-lint would read instead, whatever the case of its name, and a file godoclint would read for a folder;
+- `kit sync -check` fails after a hand edit and after a change of the project file, and `kit sync` refuses a configuration it did not write, one that golangci-lint would read instead, whatever the case of its name, and a file godoclint would read instead;
+- godoclint does read its own file, next to `go.mod` and in a folder below;
 - `kit sync -check` fails for a `//nolint` comment that names a guarded linter, every linter or none;
 - the installed golangci-lint does read those other configurations first, and does let `//nolint:depguard` hide an import ban;
 - the kit's own code passes the configuration synced from its `agentic-kit.yaml`;
@@ -142,10 +143,12 @@ gocritic runs its `diagnostic` checks only. Naming the tag is not enough: `enabl
 ## Known limits
 
 - Inside govet, staticcheck, gocritic, gosec, testifylint and modernize, the checks that run are those of the pinned release, minus the ones `settings.yaml` turns off with a reason. The kit does not name the rest one by one, so a new release can bring a check that nobody decided.
-- A file is not linted, and `kit sync -check` does not read it, when it carries a `// Code generated ... DO NOT EDIT.` line or sits behind a build tag. Nothing checks yet that a generator wrote the first kind, or that every tag is linted.
-- A `//nolint:<linter> // reason` on a line of its own covers the whole declaration below it, and directly above `package` the whole file. The check reads which linters a comment names, not how much code it covers.
-- A call ban sees names, not arguments: `time.LoadLocation("Local")` passes the ban on the local zone.
-- musttag reports a struct without tags even when the type writes itself with `MarshalJSONTo`: it knows the marshaler interfaces of `encoding/json` v1 only, and golangci-lint has no setting to name others. Add the tags.
+- golangci-lint does not lint a file that carries a `// Code generated ... DO NOT EDIT.` line, or one behind a build tag. `kit sync -check` skips the first kind too, and reads the second for `//nolint` comments only. Nothing checks yet that a generator wrote the first kind, or that every tag is linted.
+- A `//nolint:<linter> // reason` on a line of its own covers whatever starts on the next line: a whole function, an `if` or a `for` with its body, and directly above `package` the whole file. The check reads which linters a comment names, not how much code it covers.
+- A call ban sees names, not arguments: `time.LoadLocation("Local")` passes the ban on the local zone. So does a method reached through an embedded type, such as `Local` on a struct that embeds `time.Time`.
+- musttag reports a struct without tags even when the type marshals itself (`MarshalJSON`, `MarshalJSONTo`, `MarshalText`, `MarshalYAML`). It skips such types only for the functions it knows by itself; for the ones a configuration names, here those of `encoding/json/v2` and `go.yaml.in/yaml/v4`, golangci-lint has no setting to say which interfaces excuse a type. Add the tags.
+- gocheckcompilerdirectives v1.4.0 reports an unknown `//go:` directive only when something follows it: `//go:noinlin` alone passes.
+- gomoddirectives refuses `godebug` in `go.mod`; a `//go:debug` line in a `main` package does the same thing and nothing reports it.
 - rowserrcheck reports rows from pgx only in a package that imports `github.com/jackc/pgx/v5` itself. A package that reaches pgx through `pgxpool` alone is not checked.
 - musttag v0.14.0 stops the whole run with an error on `json.Unmarshal(f())`, where `f` returns both arguments. The error names musttag; pass the two values as two arguments.
 

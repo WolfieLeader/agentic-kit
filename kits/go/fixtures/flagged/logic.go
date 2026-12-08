@@ -6,7 +6,7 @@ import (
 	"sync"
 	"time"
 
-	"golang.org/x/exp/constraints" // want exptostd
+	"golang.org/x/exp/constraints"
 )
 
 // Color is an enum.
@@ -241,7 +241,8 @@ func Classify(a, b, c int, s string) string { // want gocognit
 }
 
 // Smaller uses a constraint the standard library has under another name.
-func Smaller[T constraints.Ordered](a, b T) T { // want exptostd
+// Its package marks it //go:fix inline, so govet inline owns it, not exptostd.
+func Smaller[T constraints.Ordered](a, b T) T { // want govet
 	if a < b {
 		return a
 	}

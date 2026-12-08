@@ -23,10 +23,11 @@ settings:
     check: [switch, mapliteral]
     # A default branch does not excuse a missing case.
     default-signifies-exhaustive: false
-    # Except for these enums of the standard library, which the kit's own picks hand to a caller:
-    # a Go release may add a value, so the default branch is how the caller stays right.
-    # The reference file names this option ignore-enum-types; v2.15.0 itself reads ignore-types
-    # (pkg/config/linters_settings.go) and refuses the other name.
+    # Except for these enums of the standard library. A Go release may add a jsontext.Kind, so
+    # the default branch is how a caller stays right; and a switch that names a few weekdays or
+    # months and a default is how such code is written.
+    # The reference file names this option ignore-enum-types. v2.15.0 reads that name with a
+    # warning that ignore-types replaced it, and `config verify` refuses it.
     ignore-types: ['^encoding/json/jsontext\.Kind$', '^time\.(Weekday|Month)$']
   gochecksumtype:
     # A default branch does not excuse a missing variant, as for exhaustive. The linter's own default is true.

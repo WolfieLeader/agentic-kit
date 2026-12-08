@@ -77,7 +77,7 @@ linters:
     why: "Where embedded fields sit in a struct is layout; no bug follows from it."
   - name: err113
     state: off
-    why: "It reports every errors.New and fmt.Errorf inside a function, and an error that no caller matches needs no package variable."
+    why: "It reports every errors.New inside a function and every fmt.Errorf without %w, and an error that no caller matches needs no package variable."
   - name: errcheck
     state: on
     why: "An error that is dropped is a failure nobody handles. It also reports errors assigned to the blank identifier."
@@ -100,8 +100,8 @@ linters:
     state: off
     why: "It requires every field of every struct literal; mattermost notes that leaving fields at their zero value is intentional."
   - name: exptostd
-    state: on
-    why: "A name in golang.org/x/exp that the standard library now has is a second way to do one job. depguard bans the packages that moved whole; this also reports constraints.Ordered, in a package the picks keep for its other constraints."
+    state: off
+    why: "depguard bans the golang.org/x/exp packages that moved to the standard library whole, and govet (inline) reports constraints.Ordered, which its package marks //go:fix inline; with exptostd on, both lines are reported twice."
   - name: fatcontext
     state: on
     why: "A context reassigned inside a loop grows by one layer on every iteration."
@@ -122,7 +122,7 @@ linters:
     why: "The kit's pick for tests is the testing package with testify; ginkgo and gomega are banned."
   - name: gocheckcompilerdirectives
     state: on
-    why: "A //go: directive the compiler does not know is an ordinary comment, and the compiler ignores it without a word."
+    why: "A //go: directive the compiler does not know is an ordinary comment, and the compiler ignores it without a word. It reports one that is followed by an argument."
   - name: gochecknoglobals
     state: off
     why: "It reports package variables that never change as well as the ones that do (google/osv-scanner turned it off for that); reassign reports a write to another package's variable."
@@ -159,7 +159,7 @@ linters:
     why: "The kit requires no file header."
   - name: gomoddirectives
     state: on
-    why: "A go.mod names the Go release the kit targets. replace and exclude apply only when the module is the main one, so whoever imports it builds without them; godebug brings back the behavior of an older release; ignore hides a folder from ./..., and so from the linters; and a retraction is explained."
+    why: "A go.mod names the Go release the kit targets. replace and exclude apply only when the module is the main one, so whoever imports it builds without them; godebug changes how the runtime behaves, most often back to an older release; ignore hides a folder from ./..., and so from the linters; and a retraction is explained. A project that needs one writes an exception."
   - name: gomodguard
     state: off
     why: "Deprecated, and depguard is the kit's one import ban."

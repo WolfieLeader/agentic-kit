@@ -19,7 +19,6 @@ linters:
     - errcheck
     - errorlint
     - exhaustive
-    - exptostd
     - fatcontext
     - forbidigo
     - forcetypeassert

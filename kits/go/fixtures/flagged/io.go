@@ -5,6 +5,7 @@ import (
 	"crypto/md5" // want gosec
 	"database/sql"
 	"encoding/json/v2"
+	"errors"
 	"fmt"
 	"log/slog"
 	"net/http"
@@ -152,14 +153,31 @@ func Encode(e Event) ([]byte, error) {
 	return data, nil
 }
 
-// EncodeYAML marshals a struct without tags with the kit's YAML pick.
-func EncodeYAML(e Event) ([]byte, error) {
-	data, err := yaml.Marshal(e) // want musttag
-	if err != nil {
-		return nil, fmt.Errorf("encode: %w", err)
-	}
+// EncodeYAML writes a struct without tags with each function of the kit's YAML pick.
+func EncodeYAML(e Event, enc *yaml.Encoder, dumper *yaml.Dumper) error {
+	_, marshalErr := yaml.Marshal(e) // want musttag
+	_, dumpErr := yaml.Dump(e)       // want musttag
 
-	return data, nil
+	return errors.Join(
+		marshalErr,
+		dumpErr,
+		enc.Encode(e),  // want musttag
+		dumper.Dump(e), // want musttag
+	)
+}
+
+// DecodeYAML reads one with each of them.
+func DecodeYAML(data []byte, dec *yaml.Decoder, loader *yaml.Loader) (Event, error) {
+	var e Event
+
+	err := errors.Join(
+		yaml.Unmarshal(data, &e), // want musttag
+		yaml.Load(data, &e),      // want musttag
+		dec.Decode(&e),           // want musttag
+		loader.Load(&e),          // want musttag
+	)
+
+	return e, err
 }
 
 // Log uses the process-wide logger, builds its message at run time and

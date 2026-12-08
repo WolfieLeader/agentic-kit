@@ -107,12 +107,22 @@ func TestLoadRejects(t *testing.T) {
 		{
 			name: "a call with no package", file: "picks.yaml",
 			old: "    package: os\n", new: "",
-			want: "os-exit: package is the import path of what the call names, and a builtin has none",
+			want: "os-exit: the call names something in a package: set package to its import path",
 		},
 		{
 			name: "a builtin with a package", file: "picks.yaml",
 			old: "    call: ^panic$\n", new: "    call: ^panic$\n    package: builtin\n",
-			want: "panic: package is the import path of what the call names, and a builtin has none",
+			want: `panic: the call must begin with ^builtin\., the name of package builtin`,
+		},
+		{
+			name: "a call under another package's name", file: "picks.yaml",
+			old: "    package: log/slog\n", new: "    package: log\n",
+			want: `default-logger: the call must begin with ^log\., the name of package log`,
+		},
+		{
+			name: "a call with a dot that is not escaped", file: "picks.yaml",
+			old: "    call: ^os\\.Exit$\n", new: "    call: ^os.Exit$\n",
+			want: `os-exit: the call must begin with ^os\., the name of package os`,
 		},
 		{
 			name: "an import ban with a package", file: "picks.yaml",

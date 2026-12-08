@@ -66,8 +66,8 @@ func (l *Level) UnmarshalJSONFrom(dec *jsontext.Decoder) error {
 	return nil
 }
 
-// real reads the level's name, in a package where no code needs the builtin of that name.
-func real(l Level) string { return l.name }
+// print returns the level as text, in a package that has no use for the builtin of that name.
+func print(l Level) string { return l.name }
 
 // Name returns the name of a level that was read from data.
 func Name(data []byte, dec *jsontext.Decoder) (string, error) {
@@ -77,12 +77,12 @@ func Name(data []byte, dec *jsontext.Decoder) (string, error) {
 	)
 
 	if len(data) == 0 {
-		return real(level), nil
+		return print(level), nil
 	}
 
 	if err = level.UnmarshalJSONFrom(dec); err != nil {
 		return "", err
 	}
 
-	return real(level), nil
+	return print(level), nil
 }

@@ -170,13 +170,17 @@ func TestSyncRefuses(t *testing.T) {
 			map[string]string{"go.mod": mod, kit.ProjectFile: usable, ".Golangci.JSON": "{\"version\": \"2\"}\n"},
 			"golangci-lint would read .Golangci.JSON instead of .golangci.yml",
 		},
+		"a godoclint file next to go.mod": {
+			map[string]string{"go.mod": mod, kit.ProjectFile: usable, ".godoclint.yaml": "default: none\n"},
+			"godoclint would read .godoclint.yaml instead of .golangci.yml",
+		},
 		"a godoclint file in a folder below": {
 			map[string]string{"go.mod": mod, kit.ProjectFile: usable, "internal/store/.godoclint.yaml": "default: none\n"},
-			"godoclint would read internal/store/.godoclint.yaml for its folder instead of .golangci.yml",
+			"godoclint would read internal/store/.godoclint.yaml instead of .golangci.yml",
 		},
 		"a godoclint file under its other name": {
 			map[string]string{"go.mod": mod, kit.ProjectFile: usable, "cmd/app/.Godoc-Lint.json": "{}\n"},
-			"godoclint would read cmd/app/.Godoc-Lint.json for its folder instead of .golangci.yml",
+			"godoclint would read cmd/app/.Godoc-Lint.json instead of .golangci.yml",
 		},
 		"another configuration in a folder below": {
 			map[string]string{"go.mod": mod, kit.ProjectFile: usable, "internal/store/.golangci.yaml": theirs},

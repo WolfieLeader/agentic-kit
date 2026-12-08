@@ -75,7 +75,7 @@ func sync(root *os.Root, check bool, out io.Writer) error {
 	}
 
 	if len(found.godoclint) > 0 {
-		return fmt.Errorf("godoclint would read %s for its folder instead of %s: remove it", strings.Join(found.godoclint, ", "), kit.ConfigFile)
+		return fmt.Errorf("godoclint would read %s instead of %s: remove it", strings.Join(found.godoclint, ", "), kit.ConfigFile)
 	}
 
 	have, err := root.ReadFile(kit.ConfigFile)
@@ -152,8 +152,9 @@ func configExtensions() []string {
 }
 
 // godoclintFiles are the files godoclint v0.11.4 reads its rules from
-// (pkg/config/default.go). golangci-lint hands it the kit's settings for the
-// module's folder; one of these in a folder below replaces them there.
+// (pkg/config/default.go). It looks for one before it takes the settings
+// golangci-lint hands it (pkg/config/builder.go): next to go.mod the file
+// replaces the kit's settings for the module, and in a folder below, there.
 func godoclintFiles() []string {
 	return []string{".godoc-lint.yaml", ".godoc-lint.yml", ".godoc-lint.json", ".godoclint.yaml", ".godoclint.yml", ".godoclint.json"}
 }
@@ -162,7 +163,7 @@ func godoclintFiles() []string {
 type findings struct {
 	// configs are golangci-lint configuration files other than the kit's.
 	configs []string
-	// godoclint are godoclint's own configuration files in folders below the module's.
+	// godoclint are godoclint's own configuration files.
 	godoclint []string
 	// comments are //nolint comments that go around the project file.
 	comments []string
@@ -192,7 +193,7 @@ func search(module fs.FS, code bool) (findings, error) {
 			found.configs = append(found.configs, name)
 		}
 
-		if slices.Contains(godoclintFiles(), strings.ToLower(entry.Name())) && path.Dir(name) != "." {
+		if slices.Contains(godoclintFiles(), strings.ToLower(entry.Name())) {
 			found.godoclint = append(found.godoclint, name)
 		}
 

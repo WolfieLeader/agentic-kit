@@ -382,3 +382,58 @@ func TestNolintGoesAroundThePicks(t *testing.T) {
 		t.Errorf("with the comment: got %v; if depguard still reports, the check need not read the code", got)
 	}
 }
+
+// TestGodoclintReadsItsOwnFile shows why kit sync refuses godoclint's own
+// configuration files: one next to go.mod replaces the kit's settings for
+// the whole module, and one in a folder below replaces them there.
+// golangci-lint's cache does not see the file, so each run gets a new one.
+func TestGodoclintReadsItsOwnFile(t *testing.T) {
+	const source = "// Package %[1]s has one function.\npackage %[1]s\n\n// This comment does not start with the name.\nfunc Version() string { return \"1\" }\n"
+
+	reported := func(own string) []string {
+		t.Setenv("GOLANGCI_LINT_CACHE", t.TempDir())
+
+		dir := t.TempDir()
+		files := map[string]string{
+			"go.mod":     "module example.com/app\n\ngo 1.27.0\n",
+			"app.go":     strings.ReplaceAll(source, "%[1]s", "app"),
+			"sub/sub.go": strings.ReplaceAll(source, "%[1]s", "sub"),
+		}
+
+		if own != "" {
+			files[own] = "default: none\n"
+		}
+
+		for name, content := range files {
+			if err := os.MkdirAll(filepath.Dir(filepath.Join(dir, name)), 0o750); err != nil {
+				t.Fatalf("make the folder of %s: %v", name, err)
+			}
+
+			if err := os.WriteFile(filepath.Join(dir, name), []byte(content), 0o600); err != nil {
+				t.Fatalf("write %s: %v", name, err)
+			}
+		}
+
+		var where []string
+
+		for _, r := range lint(t, ProfilePath("library"), dir, "./...") {
+			if r.linter == "godoclint" {
+				where = append(where, r.file)
+			}
+		}
+
+		slices.Sort(where)
+
+		return where
+	}
+
+	for own, want := range map[string][]string{
+		"":                    {"app.go", "sub/sub.go"},
+		".godoclint.yaml":     nil,
+		"sub/.godoc-lint.yml": {"app.go"},
+	} {
+		if got := reported(own); !slices.Equal(got, want) {
+			t.Errorf("with %q: godoclint reported in %v, want %v", own, got, want)
+		}
+	}
+}

@@ -17,7 +17,7 @@
 #             package's name: ^fmt\.Println$, or ^time\.Time\.Local$ for a method.
 #   package   the import path of that package. forbidigo matches a call by package name, so the
 #             path is what keeps a ban on http.DefaultClient off a project's own package http.
-#             A builtin (panic, print) has none.
+#             A builtin (panic, print) has none. The call begins with the package's name.
 #   allow-in  a path pattern where a call ban does not apply.
 #   only-in   a path pattern outside which a call ban does not apply.
 #   layers    the profiles a call ban is in: service, library, cli. Default: all.

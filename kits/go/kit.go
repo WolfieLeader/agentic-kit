@@ -557,9 +557,14 @@ func (p *Pick) checkKind() []string {
 		problems = append(problems, "covers and keep apply to an import ban only")
 	}
 
-	// A pattern with a dot names something in a package; one without names a builtin.
-	if (p.Package == "") == strings.Contains(p.Call, `\.`) {
-		problems = append(problems, "package is the import path of what the call names, and a builtin has none")
+	// forbidigo matches the package's name in the pattern and its path in
+	// pkg. A pattern that begins with another name, or with no name, would
+	// never match.
+	switch name := `^` + standInName(p.Package) + `\.`; {
+	case p.Package == "" && strings.Contains(p.Call, "."):
+		problems = append(problems, "the call names something in a package: set package to its import path")
+	case p.Package != "" && !strings.HasPrefix(p.Call, name):
+		problems = append(problems, "the call must begin with "+name+", the name of package "+p.Package)
 	}
 
 	return problems

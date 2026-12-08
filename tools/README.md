@@ -12,6 +12,7 @@ The command-line tools the kits call and agents work with, the same set on macOS
 | `actionlint`, `zizmor` | Lint and audit GitHub Actions workflows. |
 | `hadolint`, `checkmake` | Lint Dockerfiles and Makefiles. |
 | `gitleaks` | Find secrets. |
+| `typos` | Find misspelled words, in code and in prose. |
 | `lychee` | Check links. |
 | `scc` | Count code. |
 

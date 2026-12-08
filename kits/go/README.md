@@ -12,7 +12,7 @@ Targets Go 1.27 and golangci-lint v2.15.0, and nothing older.
 | `checks.yaml` | Every check inside the linters that have their own (govet, staticcheck, gocritic, gosec, modernize, testifylint, revive), on or off with the reason. |
 | `settings.yaml` | Linter settings shared by every profile. |
 | `fixtures/` | A Go module the profiles are tested on: code that must be flagged, and code that must pass. |
-| `cmd/kit` | `kit sync`: renders a project's `.golangci.yml` from its `agentic-kit.yaml`, and checks that the two still agree. |
+| `cmd/kit` | `kit sync` renders a project's `.golangci.yml` from its `agentic-kit.yaml`. `kit check` runs every check of the project, and `kit hooks` writes the git hooks that call it. |
 | `agentic-kit.yaml`, `.golangci.yml` | The kit's own code as a project of the kit. |
 
 ## What the profiles enforce
@@ -21,7 +21,7 @@ Targets Go 1.27 and golangci-lint v2.15.0, and nothing older.
 - **The stack**: the standard library first (`errors`, `slices`, `log/slog`, `uuid`, `encoding/json/v2`, `net/http` routing), then one library per job (pgx with sqlc, goose, connect, franz-go, valkey-go, testify for assertions, go.uber.org/mock for mocks). The alternatives are banned, and the message names the pick.
 - **Choices**: where the pick depends on what the project runs, the project chooses. A project on a Redis server takes go-redis instead of valkey-go. It gets one of the two and the other is banned: it has both only where a written exception says so.
 - **Calls**: no `panic` outside `_test.go` files, no `os.Exit` outside `main`, no root context outside `main` and tests, no process-wide logger or HTTP client, no `time.Sleep` in tests.
-- **Security**: gosec for the code (SAST). For dependencies (SCA), run `govulncheck ./...`.
+- **Security**: gosec for the code (SAST). `kit check` adds govulncheck for the dependencies (SCA) and gitleaks for secrets.
 - **Suppressions**: a `//nolint` names its linter, gives a reason and covers one line: it stands at the end of the line it is for, with nothing right under it. It may not name `depguard`, `forbidigo` or `nolintlint`: an exception to a pick is written in the project file.
 - **Errors nobody can act on**: errcheck is told which calls those are (`Close` on an `io.ReadCloser` such as a response body, `Rollback` after `Commit`, a write to an `http.ResponseWriter`), each with its reason in `settings.yaml`. Any other dropped error is written `_ = f()` with a `//nolint:errcheck` and the reason.
 - **Go 1.27** in `go.mod`.
@@ -44,6 +44,7 @@ The roles differ in a few rules: a command may print and may use the local time 
      choose: [redis] # a choice from STACK.md, instead of a default pick
      build-tags: [integration] # the project's own build tags; the files behind them are linted
      generated: ['^internal/pb/.*\.pb\.go$'] # the files a generator writes, and nothing else
+     adopted: 3d3c42e5aac5ba805825da76410c181273ba90b1 # for code from before the kit: only lines changed after this commit are reported
      bans: # imports the project bans on top of the kit's picks
        - import: github.com/aws/aws-sdk-go-v2/service/s3
          use: internal/blob
@@ -62,8 +63,41 @@ The roles differ in a few rules: a command may print and may use the local time 
    ```
 
 3. Run `go tool kit sync`. It writes `.golangci.yml`, which golangci-lint finds on its own. Commit both files.
-4. Run `go tool kit sync -check` in CI and before a commit. It fails when `.golangci.yml` is not what the kit renders from `agentic-kit.yaml`.
-5. Run golangci-lint in the folder of `go.mod`. Run from a folder above, it reads a configuration there before the module's; `kit sync -check` does not look above the module.
+4. Run `go tool kit hooks` once in each clone. It writes two git hooks: `kit check -fast` before a commit, `kit check` before a push.
+5. Run `go tool kit check` in CI, in the folder of `go.mod`, with the [tools](../../tools/README.md) installed and the whole history fetched (`fetch-depth: 0` in `actions/checkout`), which the secret scan reads.
+
+### One command for every check
+
+`kit check` runs the steps below one after the other and reports every one, so whoever fixes one failure sees the others too. A step with nothing to read is skipped and says so. The fast run is the steps that only read files: no network, and none of the project's code runs.
+
+| Step | What fails it | Fast |
+| --- | --- | --- |
+| `kit sync` | What `kit sync -check` catches, listed further down. | yes |
+| `golangci-lint` | A finding, or a golangci-lint that is not the release the kit pins. | yes |
+| `gitleaks` | A secret: in what is staged (fast), or in any commit of the repository. | yes |
+| `typos` | A misspelled word, in any file. | yes |
+| `actionlint`, `zizmor` | A mistake or a security hole in a GitHub Actions workflow. zizmor runs with `--offline`: its other audits ask GitHub, need a token, and change with other repositories. | yes |
+| `shellcheck`, `shfmt` | A bug or the wrong layout in a shell script, found by extension or by its first line. | yes |
+| `hadolint` | A `Dockerfile`, `Dockerfile.<name>` or `<name>.Dockerfile` that breaks a rule. | yes |
+| `checkmake` | A `Makefile`, `GNUmakefile` or `.mk` file that breaks a rule. | yes |
+| `go mod tidy` | `go mod tidy -diff` shows a change to `go.mod` or `go.sum`. | |
+| `go generate` | Running the `//go:generate` lines changes a file: what is committed is stale. The step leaves the new files in place. | |
+| `go test` | A failing test, or a data race: the tests run with `-race`. | |
+| `govulncheck` | A known vulnerability in code the project can reach. It asks the Go vulnerability database. | |
+
+The Go steps read the module. The others read every file of the git repository the module is in that git does not ignore, so a project in a folder of a larger repository checks that repository's workflows and scripts too.
+
+Each tool keeps its own way to accept a finding, in a file that is reviewed: `agentic-kit.yaml` for the linters, `.gitleaksignore` for a string that is not a secret, `typos.toml` for a word, `checkmake.ini`, `.hadolint.yaml`, `zizmor.yml`. A real secret is revoked, not ignored.
+
+`kit hooks` does not replace a hook it did not write: it says what to add to that one. It writes into the folder git names, so `core.hooksPath` and worktrees work.
+
+### A project with code of its own
+
+Code written before the kit has findings, and fixing all of them first is not always possible. Set `adopted` to the commit at which the project took the kit, as the 40 characters `git rev-parse HEAD` prints: a branch or a short hash does not name one commit for good. golangci-lint then reports findings only in lines changed after that commit (its `new-from-rev`). Fix the rest in steps, and remove the key when `golangci-lint run --new-from-rev=` reports nothing.
+
+Only golangci-lint's findings are held back. The other steps check the whole project from the first day.
+
+Run golangci-lint by hand in the folder of `go.mod`. Run from a folder above, it reads a configuration there before the module's; `kit sync -check` does not look above the module.
 
 ### Bans, build tags and generated files
 
@@ -105,7 +139,7 @@ Refused:
 
 The kit cannot tell a narrow pattern from one that happens to cover the whole project, such as `^(cmd|internal)/`. Whoever reviews `agentic-kit.yaml` reads the pattern and the reason.
 
-### What the check catches
+### What `kit sync -check` catches
 
 - `.golangci.yml` was edited by hand.
 - `agentic-kit.yaml` changed and `kit sync` was not run.

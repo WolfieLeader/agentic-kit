@@ -1,0 +1,14 @@
+# Spelling, checked by typos over every file of the repository (`kit check`).
+
+[files]
+# The atlases quote other projects word for word, misspellings included.
+extend-exclude = ["atlases/"]
+
+[default]
+# A fixture misspells a compiler directive on purpose.
+extend-ignore-re = ["//go:generat "]
+
+[default.extend-words]
+# Names of linters.
+decorder = "decorder"
+importas = "importas"

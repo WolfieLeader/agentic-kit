@@ -10,10 +10,17 @@
 //	                  when a //nolint comment goes around agentic-kit.yaml,
 //	                  or when golangci-lint skips a file that agentic-kit.yaml
 //	                  does not account for
+//	kit check         runs every check of the project: sync -check, the
+//	                  linters, the tests, and the scans for secrets and for
+//	                  vulnerable dependencies
+//	kit check -fast   runs the checks that only read files
+//	kit hooks         writes git hooks: check -fast before a commit, check
+//	                  before a push
 package main
 
 import (
 	"bytes"
+	"context"
 	"errors"
 	"flag"
 	"fmt"
@@ -27,27 +34,46 @@ import (
 	kit "github.com/WolfieLeader/agentic-kit/kits/go"
 )
 
-const usage = "usage: kit sync [-check]"
+const usage = "usage: kit sync [-check] | kit check [-fast] | kit hooks"
 
 func main() {
-	if err := run(os.Args[1:], ".", os.Stdout); err != nil {
+	if err := run(context.Background(), os.Args[1:], ".", os.Stdout); err != nil {
 		fmt.Fprintln(os.Stderr, "kit:", err)
 		os.Exit(1)
 	}
 }
 
-func run(args []string, dir string, out io.Writer) error {
-	if len(args) == 0 || args[0] != "sync" {
+func run(ctx context.Context, args []string, dir string, out io.Writer) error {
+	if len(args) == 0 {
 		return errors.New(usage)
 	}
 
-	flags := flag.NewFlagSet("kit sync", flag.ContinueOnError)
+	// Each command has at most one flag.
+	flags := flag.NewFlagSet("kit", flag.ContinueOnError)
 	flags.SetOutput(io.Discard)
 
-	check := flags.Bool("check", false, "fail when "+kit.ConfigFile+" is not what sync would write")
+	var on *bool
+
+	switch args[0] {
+	case "sync":
+		on = flags.Bool("check", false, "fail when "+kit.ConfigFile+" is not what sync would write")
+	case "check":
+		on = flags.Bool("fast", false, "run the checks that only read files")
+	case "hooks":
+		on = new(bool)
+	default:
+		return errors.New(usage)
+	}
 
 	if err := flags.Parse(args[1:]); err != nil || flags.NArg() > 0 {
 		return errors.New(usage)
+	}
+
+	switch args[0] {
+	case "check":
+		return check(ctx, dir, *on, out)
+	case "hooks":
+		return hooks(ctx, dir, out)
 	}
 
 	root, err := os.OpenRoot(dir)
@@ -55,7 +81,7 @@ func run(args []string, dir string, out io.Writer) error {
 		return fmt.Errorf("open the project folder: %w", err)
 	}
 
-	return errors.Join(sync(root, *check, out), root.Close())
+	return errors.Join(sync(root, *on, out), root.Close())
 }
 
 // sync renders the project's configuration and writes it, or with check

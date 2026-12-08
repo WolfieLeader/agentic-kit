@@ -82,13 +82,13 @@ func (k *Kit) Profile(role string) ([]byte, error) {
 		"# change decisions.yaml, checks.yaml, picks.yaml or settings.yaml and render again.\n" +
 		fmt.Sprintf("# Profile: %s. golangci-lint %s. %s explains every linter, %s every pick.\n", role, k.Version, LintersPage, StackPage)
 
-	return k.configuration(head, role, k.PicksFor(role), nil, nil)
+	return k.configuration(head, role, k.PicksFor(role), nil, nil, "")
 }
 
 // configuration renders a golangci-lint configuration: the linters of a
 // role, the bans of the given picks, and the exclusions of a project after
 // the kit's own.
-func (k *Kit) configuration(head, role string, picks []Pick, exceptions []map[string]any, tags []string) ([]byte, error) {
+func (k *Kit) configuration(head, role string, picks []Pick, exceptions []map[string]any, tags []string, adopted string) ([]byte, error) {
 	settings := k.settingsOf()
 	settings["depguard"] = depguard(picks)
 	settings["forbidigo"] = forbidigo(picks)
@@ -149,6 +149,10 @@ func (k *Kit) configuration(head, role string, picks []Pick, exceptions []map[st
 	// Every finding is shown: no limit per linter, and a line that two
 	// linters report shows both reports.
 	fmt.Fprintf(&out, "\nissues:\n  max-issues-per-linter: 0\n  max-same-issues: 0\n  uniq-by-line: false\n")
+
+	if adopted != "" {
+		fmt.Fprintf(&out, "  # The project took the kit at this commit: only lines changed after it are reported.\n  new-from-rev: %s\n", adopted)
+	}
 
 	return []byte(out.String()), nil
 }

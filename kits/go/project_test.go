@@ -135,6 +135,12 @@ func TestProjectRejects(t *testing.T) {
 			ban("import: github.com/stretchr/testify\n      use: the testing package\n      why: Plain tests read more easily."),
 			"github.com/stretchr/testify/mock, which mocks-by-name bans, is under github.com/stretchr/testify, which ban 1 already bans",
 		},
+		"a branch as the commit of adoption": {
+			"go:\n  role: cli\n  adopted: main\n", `adopted: "main" is not a commit`,
+		},
+		"a short hash as the commit of adoption": {
+			"go:\n  role: cli\n  adopted: 3d3c42e\n", `adopted: "3d3c42e" is not a commit`,
+		},
 		"the tag of a program run by hand": {
 			"go:\n  role: cli\n  build-tags: [ignore]\n", "build-tags: ignore marks a program that is run by hand",
 		},

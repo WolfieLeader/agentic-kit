@@ -1,2 +1,7 @@
 go:
   role: cli
+  exceptions:
+    - linter: gosec
+      text: ^G204
+      path: ^cmd/kit/check\.go$
+      why: kit check runs the project's tools, and every command it starts is named by a constant in that file.

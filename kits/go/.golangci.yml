@@ -933,6 +933,10 @@ linters:
       - forbidigo
       path-except: _test\.go$
       text: use testing/synctest \(synctest\.Sleep inside its bubble\), or a wait on a channel with a deadline\. A test that sleeps is slow when it passes and flaky when the machine is busy\.
+    - linters:
+      - gosec
+      path: ^cmd/kit/check\.go$
+      text: ^G204
 
 formatters:
   enable:

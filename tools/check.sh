@@ -23,6 +23,7 @@ if [ "${1:-}" = installed ]; then
 	for name in $names; do
 		bin="$name"
 		[ "$name" = ripgrep ] && bin=rg
+		[ "$name" = typos-cli ] && bin=typos
 
 		# Most tools answer --version; go answers version.
 		if ! "$bin" --version >/dev/null 2>&1 && ! "$bin" version >/dev/null 2>&1; then

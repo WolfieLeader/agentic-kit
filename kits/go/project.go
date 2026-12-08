@@ -46,6 +46,10 @@ type Project struct {
 	// files a generator writes. golangci-lint does not lint a file with the
 	// "Code generated" line, so only these may carry it.
 	Generated []string `yaml:"generated"`
+	// Adopted is the commit at which a project with code of its own took
+	// the kit. golangci-lint reports findings only in lines changed after
+	// it, so the code from before can be brought up to the kit in steps.
+	Adopted string `yaml:"adopted"`
 }
 
 // Ban is an import a project bans for itself. A project adds bans; it takes
@@ -133,6 +137,11 @@ func (k *Kit) Config(p *Project) ([]byte, error) {
 	problems = append(problems, p.checkTags()...)
 	problems = append(problems, p.checkGenerated()...)
 
+	// A branch or a tag moves, and a short hash stops being unique: neither names one commit for good.
+	if p.Adopted != "" && !commit.MatchString(p.Adopted) {
+		problems = append(problems, fmt.Errorf("adopted: %q is not a commit: write the 40 characters `git rev-parse HEAD` prints", p.Adopted))
+	}
+
 	// The project's bans join the picks: they are rendered, checked against
 	// each other and lifted by an exception in the same way.
 	bans, banProblems := p.bans()
@@ -169,7 +178,7 @@ func (k *Kit) Config(p *Project) ([]byte, error) {
 		fmt.Sprintf("# Role: %s. golangci-lint %s. Every linter and every pick is explained in %s of\n", p.Role, k.Version, dir) +
 		"# " + repository + ", at the version of the kit that go.mod names.\n"
 
-	return k.configuration(head, p.Role, picks, rules, p.Tags)
+	return k.configuration(head, p.Role, picks, rules, p.Tags, p.Adopted)
 }
 
 // bans returns the project's bans as picks, and what is wrong with them.
@@ -200,6 +209,8 @@ func (p *Project) bans() ([]Pick, []error) {
 
 	return picks, problems
 }
+
+var commit = regexp.MustCompile(`^[0-9a-f]{40}$`)
 
 // checkTags checks that the build tags are the project's own.
 func (p *Project) checkTags() []error {

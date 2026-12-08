@@ -46,7 +46,7 @@ func kitSync(t *testing.T, dir string, args ...string) (string, error) {
 
 	var out bytes.Buffer
 
-	err := run(append([]string{"sync"}, args...), dir, &out)
+	err := run(t.Context(), append([]string{"sync"}, args...), dir, &out)
 
 	return out.String(), err
 }
@@ -62,10 +62,16 @@ func read(t *testing.T, dir, name string) string {
 	return string(data)
 }
 
+// write writes a file, and the folders above it.
 func write(t *testing.T, dir, name, content string) {
 	t.Helper()
 
-	if err := os.WriteFile(filepath.Join(dir, name), []byte(content), 0o600); err != nil {
+	full := filepath.Join(dir, name)
+	if err := os.MkdirAll(filepath.Dir(full), 0o750); err != nil {
+		t.Fatalf("create the folder of %s: %v", name, err)
+	}
+
+	if err := os.WriteFile(full, []byte(content), 0o600); err != nil {
 		t.Fatalf("write %s: %v", name, err)
 	}
 }
@@ -290,13 +296,13 @@ func TestKitIsInSync(t *testing.T) {
 	}
 }
 
-// TestUsage checks that anything but sync, with or without -check, is refused.
+// TestUsage checks that anything but a command with its one flag is refused.
 func TestUsage(t *testing.T) {
 	t.Parallel()
 
-	for _, args := range [][]string{nil, {"check"}, {"sync", "-fix"}, {"sync", "now"}} {
+	for _, args := range [][]string{nil, {"lint"}, {"sync", "-fix"}, {"sync", "now"}, {"check", "-check"}, {"check", "all"}, {"hooks", "-fast"}} {
 		var out bytes.Buffer
-		if err := run(args, t.TempDir(), &out); err == nil || err.Error() != usage {
+		if err := run(t.Context(), args, t.TempDir(), &out); err == nil || err.Error() != usage {
 			t.Errorf("kit %v: got %v, want the usage", args, err)
 		}
 	}

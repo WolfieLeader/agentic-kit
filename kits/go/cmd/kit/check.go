@@ -15,6 +15,7 @@ import (
 	"regexp"
 	"slices"
 	"strings"
+	"time"
 
 	kit "github.com/WolfieLeader/agentic-kit/kits/go"
 )
@@ -173,9 +174,18 @@ func (c *checker) list(ctx context.Context) error {
 	return root.Close()
 }
 
+// leftRunning is how long a command's output stays open after the command
+// itself has ended, for a process it started and left behind.
+const leftRunning = 5 * time.Second
+
 // output runs a command in dir and returns what it wrote to standard output.
 // When the command fails, the error holds everything it printed.
 func output(ctx context.Context, dir, name string, args ...string) (string, error) {
+	return outputFrom(ctx, dir, "", name, args...)
+}
+
+// outputFrom is output for a command that reads its input.
+func outputFrom(ctx context.Context, dir, input, name string, args ...string) (string, error) {
 	if _, err := exec.LookPath(name); err != nil {
 		return "", fmt.Errorf("%s is not installed: tools/README.md in the kit's repository lists the tools and how to install them", name)
 	}
@@ -185,11 +195,16 @@ func output(ctx context.Context, dir, name string, args ...string) (string, erro
 
 	cmd := exec.CommandContext(ctx, name, args...)
 	cmd.Dir = dir
+	cmd.Stdin = strings.NewReader(input)
 	cmd.Stdout = &stdout
 	cmd.Stderr = &stderr
+	// A generator or a test may leave a process running that holds the
+	// output open: the command has ended, and its verdict stands.
+	cmd.WaitDelay = leftRunning
 
-	if err := cmd.Run(); err != nil {
-		if said := strings.TrimSpace(stdout.String() + stderr.String()); said != "" {
+	if err := cmd.Run(); err != nil && !errors.Is(err, exec.ErrWaitDelay) {
+		said := strings.TrimSpace(strings.TrimSpace(stdout.String()) + "\n" + strings.TrimSpace(stderr.String()))
+		if said != "" {
 			return "", errors.New(said)
 		}
 
@@ -218,6 +233,11 @@ func (c *checker) over(ctx context.Context, what string, match func(string) bool
 
 	if len(files) == 0 {
 		return inapplicable("the repository has no " + what)
+	}
+
+	// A name is passed with ./ before it: a file called --version is a file.
+	for i, file := range files {
+		files[i] = "./" + file
 	}
 
 	return tool(ctx, c.repo, name, append(args, files...)...)
@@ -249,13 +269,16 @@ func (c *checker) lint(ctx context.Context) error {
 		return fmt.Errorf("golangci-lint is %s, and the kit pins %s", got, k.Version)
 	}
 
-	return tool(ctx, c.module, "golangci-lint", "run", "./...")
+	// golangci-lint lets one run at a time work, and a second one gives up
+	// after five seconds. With this it waits: a hook is not failed by the
+	// run an editor started.
+	return tool(ctx, c.module, "golangci-lint", "run", "--allow-serial-runners", "./...")
 }
 
 // secrets scans what is about to be committed in the fast run, and every
 // commit the repository holds in the full one.
 func (c *checker) secrets(ctx context.Context) error {
-	args := []string{"git", "--no-banner", "--redact", "--verbose"}
+	args := []string{"git", "--no-banner", "--no-color", "--redact", "--verbose"}
 	if c.fast {
 		args = append(args, "--pre-commit", "--staged")
 	}
@@ -263,8 +286,13 @@ func (c *checker) secrets(ctx context.Context) error {
 	return tool(ctx, c.repo, "gitleaks", args...)
 }
 
+// spelling hands typos the list of files: by itself it walks the folder and
+// leaves out every file and folder whose name begins with a dot. With
+// --force-exclude the project's typos.toml still takes files out.
 func (c *checker) spelling(ctx context.Context) error {
-	return tool(ctx, c.repo, "typos", "--format", "brief")
+	_, err := outputFrom(ctx, c.repo, strings.Join(c.files, "\n"), "typos", "--format", "brief", "--force-exclude", "--file-list", "-")
+
+	return err
 }
 
 func workflow(file string) bool {
@@ -292,7 +320,7 @@ func (c *checker) scripts(ctx context.Context) (func(string) bool, error) {
 		return nil, err
 	}
 
-	scripts := strings.Fields(filepath.ToSlash(found))
+	scripts := strings.Split(filepath.ToSlash(found), "\n")
 
 	return func(file string) bool { return slices.Contains(scripts, file) }, nil
 }
@@ -322,7 +350,8 @@ func (c *checker) dockerfiles(ctx context.Context) error {
 		return name == "Dockerfile" || strings.HasPrefix(name, "Dockerfile.") || strings.HasSuffix(name, ".Dockerfile")
 	}
 
-	return c.over(ctx, "Dockerfile", dockerfile, "hadolint", "--no-color")
+	// hadolint passes a file with findings of the levels info and style unless it is told not to.
+	return c.over(ctx, "Dockerfile", dockerfile, "hadolint", "--no-color", "--failure-threshold", "style")
 }
 
 func (c *checker) makefiles(ctx context.Context) error {
@@ -339,7 +368,8 @@ func (c *checker) tidy(ctx context.Context) error {
 	return tool(ctx, c.module, "go", "mod", "tidy", "-diff")
 }
 
-var generateLine = regexp.MustCompile(`(?m)^//go:generate `)
+// The go command takes a space or a tab after the directive.
+var generateLine = regexp.MustCompile(`(?m)^//go:generate[ \t]`)
 
 // generated runs go generate and fails when that changes a file: what is
 // committed is then not what the generators write.

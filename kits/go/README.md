@@ -68,20 +68,20 @@ The roles differ in a few rules: a command may print and may use the local time 
 
 ### One command for every check
 
-`kit check` runs the steps below one after the other and reports every one, so whoever fixes one failure sees the others too. A step with nothing to read is skipped and says so. The fast run is the steps that only read files: no network, and none of the project's code runs.
+`kit check` runs the steps below one after the other and reports every one, so whoever fixes one failure sees the others too. A step with nothing to read is skipped and says so. The fast run is the steps that only read files: none of the project's code runs, and no service is asked.
 
 | Step | What fails it | Fast |
 | --- | --- | --- |
 | `kit sync` | What `kit sync -check` catches, listed further down. | yes |
-| `golangci-lint` | A finding, or a golangci-lint that is not the release the kit pins. | yes |
+| `golangci-lint` | A finding, or a golangci-lint that is not the release the kit pins. It waits for another golangci-lint that is running, such as an editor's. | yes |
 | `gitleaks` | A secret: in what is staged (fast), or in any commit of the repository. | yes |
-| `typos` | A misspelled word, in any file. | yes |
+| `typos` | A misspelled word, in any file, the ones whose name begins with a dot included. | yes |
 | `actionlint`, `zizmor` | A mistake or a security hole in a GitHub Actions workflow. zizmor runs with `--offline`: its other audits ask GitHub, need a token, and change with other repositories. | yes |
 | `shellcheck`, `shfmt` | A bug or the wrong layout in a shell script, found by extension or by its first line. | yes |
-| `hadolint` | A `Dockerfile`, `Dockerfile.<name>` or `<name>.Dockerfile` that breaks a rule. | yes |
+| `hadolint` | A `Dockerfile`, `Dockerfile.<name>` or `<name>.Dockerfile` that breaks a rule of any level, style included. | yes |
 | `checkmake` | A `Makefile`, `GNUmakefile` or `.mk` file that breaks a rule. | yes |
 | `go mod tidy` | `go mod tidy -diff` shows a change to `go.mod` or `go.sum`. | |
-| `go generate` | Running the `//go:generate` lines changes a file: what is committed is stale. The step leaves the new files in place. | |
+| `go generate` | Running the `//go:generate` lines changes a file that git does not ignore: what is committed is stale. The step runs the generators and leaves the new files in place. | |
 | `go test` | A failing test, or a data race: the tests run with `-race`. | |
 | `govulncheck` | A known vulnerability in code the project can reach. It asks the Go vulnerability database. | |
 
@@ -89,7 +89,9 @@ The Go steps read the module. The others read every file of the git repository t
 
 Each tool keeps its own way to accept a finding, in a file that is reviewed: `agentic-kit.yaml` for the linters, `.gitleaksignore` for a string that is not a secret, `typos.toml` for a word, `checkmake.ini`, `.hadolint.yaml`, `zizmor.yml`. A real secret is revoked, not ignored.
 
-`kit hooks` does not replace a hook it did not write: it says what to add to that one. It writes into the folder git names, so `core.hooksPath` and worktrees work.
+`kit hooks` replaces only a hook it wrote for this project. Any other one stays, and the message says what to add to it: a hook somebody else wrote, one that was changed by hand, or the hook of another project in the same repository (a hook serves one project). It writes into the folder git names, so worktrees and a `core.hooksPath` inside the repository work; a folder outside the repository is refused, because other repositories use it too.
+
+The hooks check the files in the folder, not the commit. With changes that are not staged, or not committed before a push, what is checked is not exactly what leaves; only the secret scan reads the staged changes and the commits. CI checks the commit itself. The push hook runs the project's tests and generators, as CI does.
 
 ### A project with code of its own
 

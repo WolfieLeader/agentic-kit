@@ -4,4 +4,4 @@ go:
     - linter: gosec
       text: ^G204
       path: ^cmd/kit/check\.go$
-      why: kit check runs the project's tools, and every command it starts is named by a constant in that file.
+      why: kit check runs the project's tools. Each program is named by a constant in that file, and a file name is passed with ./ before it.

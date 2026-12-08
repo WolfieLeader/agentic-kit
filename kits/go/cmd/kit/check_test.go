@@ -9,7 +9,9 @@ import (
 	"path/filepath"
 	"slices"
 	"strings"
+	"syscall"
 	"testing"
+	"time"
 )
 
 // The files of a project that passes every check: a Go module of the library
@@ -55,6 +57,8 @@ func repository(t *testing.T, within string, files map[string]string) string {
 
 	dir := folder(t, files)
 	git(t, dir, "init", "-q", "-b", "main")
+	// Without a configuration git still reads the user's list of ignored files.
+	git(t, dir, "config", "core.excludesFile", os.DevNull)
 
 	if out, err := kitSync(t, filepath.Join(dir, within)); err != nil {
 		t.Fatalf("kit sync: %v\n%s", err, out)
@@ -87,12 +91,61 @@ func secret() string {
 	return "ghp_" + strings.ToUpper(hex.EncodeToString(sum[:8])) + hex.EncodeToString(sum[8:18])
 }
 
-// The tests that run golangci-lint are not parallel: it holds a lock, and a
-// second run at the same time fails.
+// alone cuts a test off from the machine: golangci-lint gets a lock of its
+// own, in the folder returned, and git reads no configuration but the
+// repository's. golangci-lint keeps its lock in the temporary folder, and the
+// tests of the package above run it at the same time as these.
+func alone(t *testing.T) string {
+	t.Helper()
+
+	dir := t.TempDir()
+	t.Setenv("TMPDIR", dir)
+	t.Setenv("GIT_CONFIG_GLOBAL", os.DevNull)
+	t.Setenv("GIT_CONFIG_NOSYSTEM", "1")
+
+	return dir
+}
+
+// TestCheckWaitsForTheLock holds golangci-lint's lock for longer than the
+// five seconds golangci-lint waits for it by itself, as a run in an editor or
+// in another terminal does. The check waits its turn.
+func TestCheckWaitsForTheLock(t *testing.T) {
+	dir := repository(t, ".", passing())
+
+	// golangci-lint v2.15.0, pkg/commands/run.go: the name of the lock, and the five seconds.
+	lock, err := os.OpenFile(filepath.Join(alone(t), "golangci-lint.lock"), os.O_CREATE|os.O_RDWR, 0o600)
+	if err != nil {
+		t.Fatalf("create the lock: %v", err)
+	}
+
+	if err = syscall.Flock(int(lock.Fd()), syscall.LOCK_EX); err != nil {
+		t.Fatalf("take the lock: %v", err)
+	}
+
+	// Closing the file gives the lock up.
+	released := make(chan error, 1)
+	time.AfterFunc(6*time.Second, func() { released <- lock.Close() })
+
+	c, err := newChecker(t.Context(), dir, true)
+	if err != nil {
+		t.Fatalf("read the repository: %v", err)
+	}
+
+	var out bytes.Buffer
+	if err = c.run(t.Context(), only("golangci-lint"), &out); err != nil {
+		t.Errorf("the check did not wait for the lock: %v\n%s", err, out.String())
+	}
+
+	if err = <-released; err != nil {
+		t.Errorf("give the lock up: %v", err)
+	}
+}
 
 // TestCheckPasses runs the fast checks over a project with nothing wrong.
 // Every tool must have had something to read.
 func TestCheckPasses(t *testing.T) {
+	alone(t)
+
 	dir := repository(t, ".", passing())
 
 	var out bytes.Buffer
@@ -121,13 +174,19 @@ func TestCheckFindsOneDefectPerTool(t *testing.T) {
 		{"actionlint", ".github/workflows/ci.yml", strings.Replace(workflow, "ubuntu-24.04", "ubuntu-99.04", 1)},
 		{"zizmor", ".github/workflows/ci.yml", strings.Replace(workflow, "        with:\n          persist-credentials: false\n", "", 1)},
 		{"shellcheck", "build.sh", "#!/bin/sh\nset -eu\n\ngo build $1\n"},
+		{"shellcheck", "my build.sh", "#!/bin/sh\nset -eu\n\ngo build $1\n"},
+		{"shellcheck", "--version", "#!/bin/sh\nset -eu\n\ngo build $1\n"},
+		{"typos", ".env.example", "# The port the server rec" + "ieves on.\nPORT=8080\n"},
+		{"hadolint", "tools/Dockerfile", "FROM scratch\nCOPY app /app\nRUN echo `date`\n"},
 		{"shfmt", "build.sh", "#!/bin/sh\nset -eu\n\nif [ \"${1:-}\" = fast ]; then\n    go build ./...\nfi\n"},
 		{"hadolint", "Dockerfile", "FROM ubuntu:latest\nCOPY app /app\nENTRYPOINT [\"/app\"]\n"},
 		{"checkmake", "Makefile", "all: test\n\nclean:\n\tgo clean\n\ntest:\n\tgo test ./...\n"},
 	}
 
 	for _, tt := range tests {
-		t.Run(tt.step, func(t *testing.T) {
+		t.Run(tt.step+" in "+tt.file, func(t *testing.T) {
+			alone(t)
+
 			dir := repository(t, ".", passing())
 			write(t, dir, tt.file, tt.content)
 			// The fast run reads the secrets of what is staged.
@@ -156,7 +215,7 @@ func only(names ...string) []step {
 // network: each passes on the project as it is, and fails on its defect.
 func TestCheckRunsTheProject(t *testing.T) {
 	files := passing()
-	files["gen.go"] = "package app\n\n//go:generate sh -c \"printf '// Package app adds numbers.\\\\npackage app\\\\n' > doc.go\"\n"
+	files["gen.go"] = "package app\n\n//go:generate\tsh -c \"printf '// Package app adds numbers.\\\\npackage app\\\\n' > doc.go\"\n"
 	files["doc.go"] = "// Package app adds numbers.\npackage app\n"
 	files["app.go"] = "package app\n\n// Add returns the sum of a and b.\nfunc Add(a, b int) int { return a + b }\n"
 
@@ -207,6 +266,8 @@ func TestCheckSkipsWhatIsNotThere(t *testing.T) {
 		delete(files, name)
 	}
 
+	alone(t)
+
 	dir := repository(t, ".", files)
 
 	var out bytes.Buffer
@@ -238,6 +299,8 @@ func TestCheckNeedsARepository(t *testing.T) {
 // the check, and one in a line written after it does.
 func TestAdoptedProjectReportsNewFindings(t *testing.T) {
 	const lost = "package app\n\nimport \"os\"\n\n// Lost drops an error.\nfunc Lost() { os.Remove(\"x\") }\n"
+
+	alone(t)
 
 	files := passing()
 	files["old.go"] = lost
@@ -272,11 +335,29 @@ func TestAdoptedProjectReportsNewFindings(t *testing.T) {
 	if err == nil || !strings.Contains(out.String(), "new.go:6") || strings.Contains(out.String(), "old.go") {
 		t.Errorf("want the finding in new.go alone: %v\n%s", err, out.String())
 	}
+
+	// A commit the clone does not have, and one YAML would read as a number: nothing is held back.
+	write(t, dir, "agentic-kit.yaml", "go:\n  role: library\n  adopted: "+strings.Repeat("1", 40)+"\n")
+
+	if said, failed := kitSync(t, dir); failed != nil {
+		t.Fatalf("kit sync: %v\n%s", failed, said)
+	}
+
+	if config := read(t, dir, ".golangci.yml"); !strings.Contains(config, "new-from-rev: \""+strings.Repeat("1", 40)+"\"\n") {
+		t.Errorf("the commit is not rendered as a string")
+	}
+
+	out.Reset()
+
+	err = c.run(t.Context(), only("kit sync", "golangci-lint"), &out)
+	if err == nil || !strings.Contains(out.String(), "old.go:6") {
+		t.Errorf("want the old finding reported when the commit is unknown: %v\n%s", err, out.String())
+	}
 }
 
 // TestHooks writes the hooks of a project in a folder of its repository.
 func TestHooks(t *testing.T) {
-	t.Parallel()
+	alone(t)
 
 	files := map[string]string{}
 	for name, content := range passing() {
@@ -314,7 +395,7 @@ func TestHooks(t *testing.T) {
 // TestHooksLeaveAnotherHookAlone checks that a hook somebody else wrote is
 // not replaced, and that the other hook is still written.
 func TestHooksLeaveAnotherHookAlone(t *testing.T) {
-	t.Parallel()
+	alone(t)
 
 	const theirs = "#!/bin/sh\nexit 0\n"
 
@@ -324,7 +405,7 @@ func TestHooksLeaveAnotherHookAlone(t *testing.T) {
 	var out bytes.Buffer
 
 	err := run(t.Context(), []string{"hooks"}, dir, &out)
-	wantError(t, err, "the pre-push hook was not written by kit hooks: add `go tool kit check` to it")
+	wantError(t, err, "the pre-push hook was not written by kit hooks: add `(cd '.' && go tool kit check)` to it")
 
 	if got := read(t, dir, ".git/hooks/pre-push"); got != theirs {
 		t.Errorf("the pre-push hook was replaced: %q", got)
@@ -368,5 +449,107 @@ func TestCheckScansDependencies(t *testing.T) {
 	err = c.run(t.Context(), only("govulncheck"), &out)
 	if err == nil || !strings.Contains(out.String(), "GO-2022-1059") {
 		t.Errorf("want the vulnerability reported: %v\n%s", err, out.String())
+	}
+}
+
+// TestCheckReadsEveryCommit checks the secret scan of the full run: a secret
+// that was committed is found, though nothing is staged.
+func TestCheckReadsEveryCommit(t *testing.T) {
+	alone(t)
+
+	dir := repository(t, ".", passing())
+	write(t, dir, "deploy.env", "GITHUB_TOKEN="+secret()+"\n")
+	git(t, dir, "add", "-A")
+	git(t, dir, "commit", "-q", "-m", "Deploy")
+	git(t, dir, "rm", "-q", "deploy.env")
+	git(t, dir, "commit", "-q", "-m", "Remove the file")
+
+	for fast, want := range map[bool][]string{true: nil, false: {"gitleaks"}} {
+		c, err := newChecker(t.Context(), dir, fast)
+		if err != nil {
+			t.Fatalf("read the repository: %v", err)
+		}
+
+		var out bytes.Buffer
+
+		err = c.run(t.Context(), only("gitleaks"), &out)
+		if got := failures(out.String()); (err == nil) != (want == nil) || !slices.Equal(got, want) {
+			t.Errorf("fast %t: failed steps: %v (%v), want %v\n%s", fast, got, err, want, out.String())
+		}
+
+		if strings.Contains(out.String(), secret()) || strings.Contains(out.String(), "\x1b[") {
+			t.Errorf("fast %t: the output holds the secret or colour codes:\n%q", fast, out.String())
+		}
+	}
+}
+
+// TestOutputDoesNotWaitForWhatIsLeftRunning starts a command that leaves a
+// process behind with the output still open, as a generator or a test can.
+func TestOutputDoesNotWaitForWhatIsLeftRunning(t *testing.T) {
+	t.Parallel()
+
+	started := time.Now()
+
+	said, err := output(t.Context(), t.TempDir(), "sh", "-c", "sleep 30 & echo done")
+	if err != nil || said != "done\n" {
+		t.Errorf("got %q, %v", said, err)
+	}
+
+	if took := time.Since(started); took > 20*time.Second {
+		t.Errorf("waited %s for a process the command left running", took)
+	}
+}
+
+// TestHooksServeOneProject checks that the hooks of one project are not
+// replaced by another project's of the same repository, and that a hook the
+// command wrote and somebody changed is left alone.
+func TestHooksServeOneProject(t *testing.T) {
+	alone(t)
+
+	files := map[string]string{}
+
+	for name, content := range passing() {
+		files["a/"+name] = content
+		files["b/"+name] = content
+	}
+
+	dir := repository(t, "a", files)
+
+	var out bytes.Buffer
+	if err := run(t.Context(), []string{"hooks"}, filepath.Join(dir, "a"), &out); err != nil {
+		t.Fatalf("kit hooks in a: %v", err)
+	}
+
+	wantError(t, run(t.Context(), []string{"hooks"}, filepath.Join(dir, "b"), &out), "the pre-commit hook runs the checks of 'a', and a hook serves one project")
+
+	if got := read(t, dir, ".git/hooks/pre-commit"); !strings.Contains(got, "cd 'a' && ") {
+		t.Errorf("the hook of a was replaced: %q", got)
+	}
+
+	changed := read(t, dir, ".git/hooks/pre-push") + "echo pushed\n"
+	write(t, dir, ".git/hooks/pre-push", changed)
+
+	wantError(t, run(t.Context(), []string{"hooks"}, filepath.Join(dir, "a"), &out), "the pre-push hook was changed by hand")
+
+	if got := read(t, dir, ".git/hooks/pre-push"); got != changed {
+		t.Errorf("the changed hook was replaced: %q", got)
+	}
+}
+
+// TestHooksStayInTheRepository checks that no hook is written into a folder
+// that other repositories use too.
+func TestHooksStayInTheRepository(t *testing.T) {
+	alone(t)
+
+	dir := repository(t, ".", passing())
+	shared := t.TempDir()
+	git(t, dir, "config", "core.hooksPath", shared)
+
+	var out bytes.Buffer
+
+	wantError(t, run(t.Context(), []string{"hooks"}, dir, &out), "outside the repository")
+
+	if entries, err := os.ReadDir(shared); err != nil || len(entries) > 0 {
+		t.Errorf("the shared folder holds %d files (%v)", len(entries), err)
 	}
 }

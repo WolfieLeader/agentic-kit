@@ -151,7 +151,7 @@ func (k *Kit) configuration(head, role string, picks []Pick, exceptions []map[st
 	fmt.Fprintf(&out, "\nissues:\n  max-issues-per-linter: 0\n  max-same-issues: 0\n  uniq-by-line: false\n")
 
 	if adopted != "" {
-		fmt.Fprintf(&out, "  # The project took the kit at this commit: only lines changed after it are reported.\n  new-from-rev: %s\n", adopted)
+		fmt.Fprintf(&out, "  # The project took the kit at this commit: only lines changed after it are reported.\n  new-from-rev: %q\n", adopted)
 	}
 
 	return []byte(out.String()), nil

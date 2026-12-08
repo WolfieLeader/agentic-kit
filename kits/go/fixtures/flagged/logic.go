@@ -200,6 +200,11 @@ func Fail(wg *sync.WaitGroup) {
 	})
 }
 
+// SameTime compares two times with ==, which also compares the clock reading and the location.
+func SameTime(a, b time.Time) bool {
+	return a == b // want staticcheck
+}
+
 // Classify is hard to follow: it nests and branches too much.
 func Classify(a, b, c int, s string) string { // want gocognit
 	if a > 0 { // want nestif

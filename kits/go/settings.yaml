@@ -1,16 +1,17 @@
-# Settings shared by every profile. depguard and forbidigo are generated from picks.yaml.
+# Settings shared by every profile. depguard and forbidigo are generated from picks.yaml, and
+# which checks run inside a linter from checks.yaml.
 # Option names and defaults: golangci-lint v2.15.0, .golangci.reference.yml.
 #
 # One owner per finding. The profiles were run over the test data of golangci-lint v2.15.0,
-# staticcheck, go-critic, the go vet analyzers and revive. A check is off below when another check
-# reported every line it reported, for the same defect, there and on code written to vary the
-# defect; the comment names the check that keeps it, and fixtures/flagged/owners.go holds one case
-# of each. Checks that overlap only in part both stay on, because each reports bugs the other
+# staticcheck, go-critic, the go vet analyzers and revive. A check is off in checks.yaml when
+# another check reported every line it reported, for the same defect, there and on code written to
+# vary the defect; its reason names the check that keeps it, and fixtures/flagged/owners.go holds
+# one case of each. Checks that overlap only in part both stay on, because each reports bugs the other
 # misses: ineffassign with staticcheck SA4006, govet printf with SA5009 and SA1006, govet
 # unusedresult with SA4017, govet assign with SA4018, govet nilfunc with SA4031, govet ifaceassert
 # with SA5010, govet testinggoroutine with SA2002, govet lostcancel with gosec G118, gocritic
-# dupSubExpr with SA4000, and staticcheck SA1019 with a pick that bans a package its authors
-# also deprecated.
+# dupSubExpr with SA4000, govet unreachable with revive unreachable-code, and staticcheck SA1019
+# with a pick that bans a package its authors also deprecated.
 formatters: [gofumpt, goimports]
 settings:
   errcheck:
@@ -63,55 +64,16 @@ settings:
   gocognit:
     # The default is 30; golangci-lint's reference recommends 10 to 20.
     min-complexity: 20
-  gocritic:
-    # Bugs only. enabled-tags adds to gocritic's default checks, and the defaults hold style checks
-    # (commentFormatting, ifElseChain, singleCaseSwitch), so the style tag is turned off as well.
-    # disable-all would be shorter, and golangci-lint refuses it next to disabled-checks.
-    enabled-tags: [diagnostic]
-    disabled-tags: [style]
-    disabled-checks:
-      # staticcheck owns these: SA4029 (badSorting) and S1040 (sloppyTypeAssert). gosec G115 owns truncateCmp.
-      - badSorting
-      - sloppyTypeAssert
-      - truncateCmp
-      # govet printf and staticcheck SA1006 report a format string that is not constant.
-      - dynamicFmtString
-      # reassign owns a write to another package's variable.
-      - externalErrorReassign
-      # Not bugs. A package may declare its own `real` or `max`: the predeclared linter is off for
-      # the same reason. And `err = f()` for a variable declared above is not a mistake.
-      - builtinShadowDecl
-      - sloppyReassign
   godox:
     # Without BUG, godox's third default: `// BUG(who):` is how godoc records a known bug, and
     # godox matches without regard to case, so it reports a line that begins "Bug reports go to".
     keywords: [TODO, FIXME]
   gosec:
-    excludes:
-      # errcheck owns unchecked errors. G104 knows the same defect with its own list of calls
-      # whose error may be dropped; the kit keeps one such list.
-      - G104
-      # bidichk owns bidirectional control characters.
-      - G116
     config:
       global:
         # gosec's own comment, #nosec, names no linter and needs no reason. With this it is
         # ignored: the one suppression is //nolint:gosec, which nolintlint checks.
         nosec: true
-  govet:
-    enable-all: true
-    disable:
-      # Reorders struct fields to save bytes: a layout optimization, not a bug.
-      - fieldalignment
-      # gocritic badCall owns an append with nothing to append.
-      - appends
-      # staticcheck SA1028 owns a sort.Slice of something that is not a slice.
-      - sortslice
-      # Reports calls of a function named in its settings, and nothing without one. forbidigo does that job.
-      - findcall
-  modernize:
-    # Replacing omitempty with omitzero changes the JSON a program writes.
-    disable: [omitzero]
   musttag:
     # musttag knows encoding/json v1 and gopkg.in/yaml.v3. These are the functions of the kit's
     # picks, encoding/json/v2 and go.yaml.in/yaml/v4.
@@ -144,12 +106,14 @@ settings:
     # Every variable of another package, not only errors (the default is EOF and Err*).
     patterns: [".*"]
   revive:
-    # Naming a rule turns revive's default rules off. Each of these reports a bug no other linter here reports.
+    # Naming a rule turns revive's default rules off. checks.yaml has the reason of each; the rules
+    # here are the ones it turns on, with their arguments.
     rules:
       - name: datarace
       - name: defer
         arguments: [[return, immediate-recover]]
       - name: forbidden-call-in-wg-go
+      - name: unreachable-code
   rowserrcheck:
     # database/sql is always checked. pgx, the driver the kit picks, only when it is named.
     packages: [github.com/jackc/pgx/v5]
@@ -161,26 +125,6 @@ settings:
     # A message built at run time cannot be grouped or searched.
     static-msg: true
     key-naming-case: snake
-  staticcheck:
-    checks:
-      - all
-      # The stylecheck group: naming, the wording of comments and error strings, the form of imports.
-      - -ST*
-      # Rewrites of code that is a matter of taste.
-      - -QF1001
-      - -QF1003
-      - -QF1008
-      # gocritic owns these: badCall (SA1018, SA4021), badLock (SA2001) and caseOrder (SA4020).
-      - -SA1018
-      - -SA2001
-      - -SA4020
-      - -SA4021
-      # govet shift owns a shift wider than the value.
-      - -SA9006
-  testifylint:
-    # A blank import of a testify package does nothing, which is no bug. depguard reports the
-    # testify packages the picks ban, and one line gets one finding.
-    disable: [blank-import]
   usetesting:
     context-background: true
     context-todo: true

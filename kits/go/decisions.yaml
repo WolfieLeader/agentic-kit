@@ -6,7 +6,7 @@
 #   2. Acting on a finding is nearly always right. A linter that is often wrong teaches people and
 #      agents to suppress it, and suppressions get copied.
 #   3. It is not redundant: no other linter that is on reports the same findings. Where a linter
-#      lets one check be turned off, this is decided per check, in settings.yaml. Two checks that
+#      has checks of its own, each is decided by name, in checks.yaml. Two checks that
 #      overlap only in part both stay on: each reports bugs the other misses.
 # Layout, blank lines and naming taste belong to the formatters (gofumpt, goimports) or to nobody.
 #
@@ -291,7 +291,7 @@ linters:
     why: "A type with both value and pointer receivers gets copied by accident, which loses writes and copies locks."
   - name: revive
     state: on
-    why: "Three of its rules report bugs no other linter here reports: a deferred function that returns a value or calls recover too early, a named result written from a goroutine, and a call that ends the process inside WaitGroup.Go. Its style rules are off."
+    why: "Four of its rules report bugs no other linter here reports: a deferred function that returns a value or calls recover too early, a named result written from a goroutine, a call that ends the process inside WaitGroup.Go, and a statement after t.Fatal. checks.yaml has the reason of each rule that is off."
   - name: rowserrcheck
     state: on
     why: "A loop over rows that never checks rows.Err treats a failed read as the end of the result."

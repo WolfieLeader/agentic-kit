@@ -1,0 +1,367 @@
+# Every check inside a linter that has checks of its own, decided.
+#
+# decisions.yaml turns a linter on. Seven of the linters that are on run many checks each, and a
+# check is decided like a linter: on when what it reports is a bug, acting on it is nearly always
+# right, and no other check that is on reports the same.
+#
+#   state   on or off.
+#   why     one sentence of fact, for every check of the group.
+#   checks  the checks, by the names the linter gives them. A check is in exactly one group.
+#
+# The profiles name the checks that run, one by one: nothing runs because it is a linter's default
+# or carries a tag. (modernize has no such list, so the profiles name the ones that do not run.)
+# The tests ask the installed golangci-lint for the checks it has, and fail when one is missing
+# here or the other way round: a new release cannot bring a check that nobody decided.
+# revive's rules take arguments, which are in settings.yaml.
+checks:
+  govet:
+    - state: on
+      why: "The analyzers go vet runs by default: each reports a mistake the compiler accepts."
+      checks:
+        [asmdecl, assign, atomic, bools, buildtag, cgocall, composites, copylocks, defers, directive,
+         errorsas, framepointer, hostport, httpresponse, ifaceassert, inline, lostcancel, nilfunc,
+         printf, shift, sigchanyzer, slog, stdmethods, stdversion, stringintconv, structtag,
+         testinggoroutine, tests, timeformat, unmarshal, unreachable, unsafeptr, unusedresult,
+         waitgroup]
+    - state: on
+      why: "Outside go vet's default set, and each reports a bug: an atomic value at an unaligned address, errors compared with reflect.DeepEqual, a routing pattern an older Go release reads differently, a nil pointer that is used, reflect.Value compared with ==, and a write to a copy that is never read."
+      checks:
+        [atomicalign, deepequalerrors, httpmux, nilness, reflectvaluecompare, unusedwrite]
+    - state: on
+      why: "A variable declared again in an inner scope hides the outer one, and code after it reads the wrong value; go vet leaves it out of its default set, and a run on two real services reported nothing."
+      checks:
+        [shadow]
+    - state: off
+      why: "It reorders struct fields to save bytes: a layout optimization, not a bug."
+      checks:
+        [fieldalignment]
+    - state: off
+      why: "gocritic badCall owns an append with nothing to append."
+      checks:
+        [appends]
+    - state: off
+      why: "staticcheck SA1028 owns a sort.Slice of something that is not a slice."
+      checks:
+        [sortslice]
+    - state: off
+      why: "It reports calls of a function named in its settings, and nothing without one; forbidigo does that job."
+      checks:
+        [findcall]
+    - state: off
+      why: "Since Go 1.22 each iteration has its own variable, and golangci-lint leaves the analyzer out for such a module."
+      checks:
+        [loopclosure]
+  staticcheck:
+    - state: on
+      why: "Misuse of the standard library: a call that does not do what it reads as, or fails at run time."
+      checks:
+        [SA1000, SA1001, SA1002, SA1003, SA1004, SA1005, SA1006, SA1007, SA1008, SA1010, SA1011,
+         SA1012, SA1013, SA1014, SA1015, SA1016, SA1017, SA1019, SA1020, SA1021, SA1023, SA1024,
+         SA1025, SA1026, SA1027, SA1028, SA1029, SA1030, SA1031, SA1032]
+    - state: on
+      why: "Concurrency bugs."
+      checks:
+        [SA2000, SA2002, SA2003]
+    - state: on
+      why: "Tests that cannot do what they claim."
+      checks:
+        [SA3000, SA3001]
+    - state: on
+      why: "Code that does nothing: a value never used, a condition that is always true or false, a statement with no effect."
+      checks:
+        [SA4000, SA4001, SA4003, SA4004, SA4005, SA4006, SA4008, SA4009, SA4010, SA4011, SA4012,
+         SA4013, SA4014, SA4015, SA4016, SA4017, SA4018, SA4019, SA4022, SA4023, SA4024, SA4025,
+         SA4026, SA4027, SA4028, SA4029, SA4030, SA4031, SA4032]
+    - state: on
+      why: "Correctness: an assignment to a nil map, an empty loop that spins, a Close deferred before its error is checked."
+      checks:
+        [SA5000, SA5001, SA5002, SA5003, SA5004, SA5005, SA5007, SA5008, SA5009, SA5010, SA5012]
+    - state: on
+      why: "Dubious constructs that are most likely wrong: a defer in a range loop, an empty branch."
+      checks:
+        [SA9001, SA9002, SA9003, SA9004, SA9005, SA9007, SA9008, SA9009, SA9010]
+    - state: on
+      why: "Each reports a longer way to write what the language or the standard library has one short form for; the kit has one way to write a thing, as it has one pick per job."
+      checks:
+        [S1000, S1001, S1002, S1003, S1004, S1005, S1006, S1007, S1008, S1009, S1010, S1011, S1012,
+         S1016, S1017, S1018, S1019, S1020, S1021, S1023, S1024, S1025, S1028, S1029, S1030, S1031,
+         S1032, S1033, S1034, S1035, S1036, S1037, S1038, S1039, S1040]
+    - state: on
+      why: "Rewrites with one right result: strings.ReplaceAll, time.Time.Equal in place of ==, fmt.Fprintf in place of Write with Sprintf."
+      checks:
+        [QF1002, QF1004, QF1005, QF1006, QF1007, QF1009, QF1010, QF1012]
+    - state: off
+      why: "Performance: the code is right as written. mirror and gocritic's performance checks are off for the same reason."
+      checks:
+        [SA6000, SA6001, SA6002, SA6003, SA6005, SA6006]
+    - state: off
+      why: "The stylecheck group: naming, the wording of comments and error strings, the form of imports."
+      checks:
+        [ST1000, ST1001, ST1003, ST1005, ST1006, ST1008, ST1011, ST1012, ST1013, ST1015, ST1016,
+         ST1017, ST1018, ST1019, ST1020, ST1021, ST1022, ST1023]
+    - state: off
+      why: "Rewrites that are a matter of taste: De Morgan's law, an if chain as a switch, an embedded field left out of a selector, a type left out of a declaration."
+      checks:
+        [QF1001, QF1003, QF1008, QF1011]
+    - state: off
+      why: "gocritic badCall owns a strings.Replace that replaces nothing."
+      checks:
+        [SA1018]
+    - state: off
+      why: "gocritic badLock owns a lock that is released at once."
+      checks:
+        [SA2001]
+    - state: off
+      why: "gocritic caseOrder owns a case that can never match."
+      checks:
+        [SA4020]
+    - state: off
+      why: "gocritic badCall owns an append with nothing to append."
+      checks:
+        [SA4021]
+    - state: off
+      why: "govet shift owns a shift wider than the value."
+      checks:
+        [SA9006]
+  gocritic:
+    - state: on
+      why: "gocritic's diagnostic checks: each reports code that does not do what it reads as."
+      checks:
+        [appendAssign, argOrder, badCall, badCond, badLock, badRegexp, badSyncOnceFunc, caseOrder,
+         codegenComment, commentedOutCode, deferInLoop, deprecatedComment, dupArg, dupBranchBody,
+         dupCase, dupOption, dupSubExpr, emptyDecl, evalOrder, exitAfterDefer, filepathJoin, flagDeref,
+         flagName, mapKey, nilValReturn, offBy1, rangeAppendAll, regexpPattern, returnAfterHttpError,
+         sloppyLen, sortSlice, sprintfQuotedString, sqlQuery, syncMapLoadAndDelete, uncheckedInlineErr,
+         unnecessaryDefer, weakCond]
+    - state: off
+      why: "gocritic's style, opinionated and performance checks: taste or speed, and no bug follows from either."
+      checks:
+        [appendCombine, assignOp, boolExprSimplify, builtinShadow, captLocal, commentFormatting,
+         commentedOutImport, defaultCaseOrder, deferUnlambda, docStub, dupImport, elseif,
+         emptyFallthrough, emptyStringTest, equalFold, exposedSyncMutex, hexLiteral, httpNoBody,
+         hugeParam, ifElseChain, importShadow, indexAlloc, initClause, methodExprCall, nestingReduce,
+         newDeref, octalLiteral, paramTypeCombine, preferDecodeRune, preferFilepathJoin, preferFprint,
+         preferStringWriter, preferWriteByte, ptrToRefParam, rangeExprCopy, rangeValCopy,
+         redundantSprint, regexpMust, regexpSimplify, ruleguard, singleCaseSwitch, sliceClear,
+         stringConcatSimplify, stringXbytes, stringsCompare, switchTrue, timeExprSimplify,
+         todoCommentWithoutDetail, tooManyResultsChecker, typeAssertChain, typeDefFirst, typeSwitchVar,
+         typeUnparen, underef, unlabelStmt, unlambda, unnamedResult, unnecessaryBlock, unslice,
+         valSwap, whyNoLint, wrapperFunc, yodaStyleExpr, zeroByteRepeat]
+    - state: off
+      why: "Legal Go that is no mistake: a package may declare its own max or real (the predeclared linter is off for the same reason), and err = f() for a variable declared above."
+      checks:
+        [builtinShadowDecl, sloppyReassign]
+    - state: off
+      why: "staticcheck SA4029 owns a sort whose result is dropped."
+      checks:
+        [badSorting]
+    - state: off
+      why: "staticcheck S1040 owns an assertion to the type the value already has."
+      checks:
+        [sloppyTypeAssert]
+    - state: off
+      why: "gosec G115 owns a comparison after a conversion that drops bits."
+      checks:
+        [truncateCmp]
+    - state: off
+      why: "govet printf and staticcheck SA1006 report a format string that is not constant."
+      checks:
+        [dynamicFmtString]
+    - state: off
+      why: "reassign owns a write to another package's variable."
+      checks:
+        [externalErrorReassign]
+  gosec:
+    - state: on
+      why: "Secrets in the code, unsafe calls, servers without timeouts, integer conversions that overflow, and contexts that are dropped."
+      checks:
+        [G101, G102, G103, G106, G107, G108, G109, G110, G111, G112, G113, G114, G115, G117, G118,
+         G119, G120, G121, G122, G123, G124]
+    - state: on
+      why: "Injection: SQL built from strings, templates fed unescaped data, commands built from input."
+      checks:
+        [G201, G202, G203, G204]
+    - state: on
+      why: "Files: permissions that are too wide, paths built from input, archives that write outside their folder."
+      checks:
+        [G301, G302, G303, G304, G305, G306, G307]
+    - state: on
+      why: "Cryptography: broken hashes and ciphers, short keys, a weak source of random numbers, bad TLS settings."
+      checks:
+        [G401, G402, G403, G404, G405, G406, G407, G408]
+    - state: on
+      why: "Imports of broken cryptography, and of net/http/cgi."
+      checks:
+        [G501, G502, G503, G504, G505, G506, G507]
+    - state: on
+      why: "Memory: implicit aliasing in a range statement, a slice read out of range."
+      checks:
+        [G601, G602]
+    - state: on
+      why: "Taint analysis: data from a request that reaches a query, a command, a path, a log or a response."
+      checks:
+        [G701, G702, G703, G704, G705, G706, G707, G708, G709, G710]
+    - state: off
+      why: "errcheck owns unchecked errors, with the kit's one list of calls whose error may be dropped."
+      checks:
+        [G104]
+    - state: off
+      why: "bidichk owns bidirectional control characters."
+      checks:
+        [G116]
+  modernize:
+    - state: on
+      why: "Go has a newer form for each of these; the kit targets the newest release and uses what it has."
+      checks:
+        [any, atomictypes, embedlit, errorsastype, forvar, importcomment, mapsloop, minmax, newexpr,
+         plusbuild, rangeint, reflecttypeassert, reflecttypefor, slicesbackward, slicesclip,
+         slicescontains, slicessort, stditerators, stringscut, stringscutprefix, stringsseq,
+         stringsbuilder, testingcontext, unsafefuncs, waitgroupgo]
+    - state: off
+      why: "Replacing omitempty with omitzero changes the JSON a program writes."
+      checks:
+        [omitzero]
+  testifylint:
+    - state: on
+      why: "Assertions that pass by accident, fail without a useful message, or stop the wrong goroutine."
+      checks:
+        [bool-compare, compares, contains, empty, encoded-compare, equal-values, error-is-as,
+         error-nil, expected-actual, float-compare, formatter, go-require, len, negative-positive,
+         nil-compare, regexp, require-error, suite-broken-parallel, suite-dont-use-pkg,
+         suite-extra-assert-call, suite-method-signature, suite-subtest-run, useless-assert]
+    - state: off
+      why: "A blank import of a testify package does nothing, which is no bug; depguard reports the testify packages the picks ban."
+      checks:
+        [blank-import]
+    - state: off
+      why: "It asks for t.Helper in the methods of a suite; testify's suite package is banned by the test-suites pick."
+      checks:
+        [suite-thelper]
+  revive:
+    - state: on
+      why: "Each reports a bug no other linter here reports: a data race on a captured variable, a deferred call that does not do what it reads as, and a call that ends the process inside WaitGroup.Go."
+      checks:
+        [datarace, defer, forbidden-call-in-wg-go]
+    - state: on
+      why: "A statement after t.Fatal, t.Fatalf or t.FailNow never runs. govet unreachable reports the ones after a return or a panic, and does not know these three."
+      checks:
+        [unreachable-code]
+    - state: off
+      why: "Naming, comments, layout and the order of code: taste, and no bug follows."
+      checks:
+        [add-constant, bare-return, blank-imports, comment-spacings, confusing-naming, confusing-results,
+         context-as-argument, dot-imports, duplicated-imports, early-return, empty-lines,
+         enforce-map-style, enforce-repeated-arg-type-style, enforce-slice-style, enforce-switch-style,
+         epoch-naming, error-naming, error-return, error-strings, exported, filename-format,
+         flag-parameter, get-return, if-return, import-alias-naming, import-shadowing,
+         increment-decrement, indent-error-flow, multiline-if-init, nested-structs, package-comments,
+         package-directory-mismatch, package-naming, receiver-naming, superfluous-else, time-naming,
+         unexported-naming, unexported-return, var-naming]
+    - state: off
+      why: "Each asks for a shorter or newer form with the same behaviour, which is no bug; staticcheck's simplifications and modernize are the kit's checks of that kind."
+      checks:
+        [bool-literal-in-expr, errorf, range, redundant-build-tag, redundant-import-alias,
+         redundant-test-main-exit, unnecessary-if, unnecessary-stmt, use-any, use-slices-concat,
+         use-slices-sort, use-waitgroup-go, useless-break, useless-fallthrough, var-declaration]
+    - state: off
+      why: "Speed: the code is right as written."
+      checks:
+        [call-to-gc, inefficient-map-lookup, optimize-operands-order, unnecessary-format, use-errors-new]
+    - state: off
+      why: "A limit on size or complexity. Of those the kit keeps gocognit and nestif, which are linters of their own."
+      checks:
+        [argument-limit, cognitive-complexity, comments-density, cyclomatic, file-length-limit,
+         function-length, function-result-limit, line-length-limit, max-control-nesting,
+         max-public-structs]
+    - state: off
+      why: "Each reports nothing until it is given a list or a pattern, and depguard and forbidigo hold the kit's."
+      checks:
+        [banned-characters, file-header, imports-blocklist, string-format]
+    - state: off
+      why: "Each reports nothing in a module on Go 1.22 or newer, where every iteration has its own variable."
+      checks:
+        [range-val-address, range-val-in-closure]
+    - state: off
+      why: "Its findings carry a confidence of 0.5, and golangci-lint drops what is under 0.8: it reports nothing."
+      checks:
+        [modifies-parameter]
+    - state: off
+      why: "govet owns each: atomic an atomic result assigned back, stringintconv a string made from an integer, copylocks a WaitGroup passed by value."
+      checks:
+        [atomic, string-of-int, waitgroup-by-value]
+    - state: off
+      why: "staticcheck owns each: SA1029 a context key of a basic type, SA4014 a condition repeated in an if chain."
+      checks:
+        [context-keys-type, identical-ifelseif-conditions]
+    - state: off
+      why: "gocritic owns each: dupBranchBody two branches with one body, dupCase a case written twice."
+      checks:
+        [identical-branches, identical-switch-conditions]
+    - state: off
+      why: "forbidigo owns print and println."
+      checks:
+        [use-fmt-print]
+    - state: off
+      why: "errcheck owns a dropped error, with the kit's one list of calls whose error may be dropped; this rule adds writes to a strings.Builder, which never fail."
+      checks:
+        [unhandled-error]
+    - state: off
+      why: "forcetypeassert owns an assertion without ok; this rule adds `v, _ := x.(T)`, which takes the zero value on purpose."
+      checks:
+        [unchecked-type-assertion]
+    - state: off
+      why: "unparam owns a parameter that can go; this rule adds the ones an interface or a callback type fixes, where the only fix is a rename to _."
+      checks:
+        [unused-parameter]
+    - state: off
+      why: "staticcheck SA5007 owns a function that only calls itself; this rule adds one that starts itself again with a go statement, which is a loop."
+      checks:
+        [unconditional-recursion]
+    - state: off
+      why: "staticcheck SA4005 owns a write to a value receiver that is lost; this rule adds a copy that is changed and then used, which is legal."
+      checks:
+        [modifies-value-receiver]
+    - state: off
+      why: "staticcheck SA4000 and gocritic dupSubExpr report an expression with the same operand on both sides; this rule also calls f != f on a float, the test for NaN, always false."
+      checks:
+        [constant-logical-expr]
+    - state: off
+      why: "forbidigo bans os.Exit and depguard the log package; what is left is flag.Parse outside main, which this rule also reports in a helper of the main package."
+      checks:
+        [deep-exit]
+    - state: off
+      why: "govet structtag and staticcheck SA5008 report a malformed tag; this rule reports the options of encoding/json/v2, the json the kit picks, as unknown."
+      checks:
+        [struct-tag]
+    - state: off
+      why: "staticcheck SA9003 and SA5002 report an empty branch and an empty loop that spins; this rule adds a branch that holds only a comment, which is legal."
+      checks:
+        [empty-block]
+    - state: off
+      why: "It reports an Unmarshal method on a value receiver, which loses what it read, and also a Marshal method on a pointer receiver, which encoding/json/v2 calls and whose fix recvcheck reports. It has no setting to keep the first alone."
+      checks:
+        [marshal-receiver]
+    - state: off
+      why: "It reports time.Date(y, m+1, 0, ...), the way to the last day of a month."
+      checks:
+        [time-date]
+    - state: off
+      why: "An http:// literal is also a namespace or the identifier of a schema, which no request is sent to."
+      checks:
+        [unsecure-url-scheme]
+    - state: off
+      why: "Two conditions that lead to the same code are a mapping the author wrote out, and joining them changes nothing the program does."
+      checks:
+        [identical-ifelseif-branches, identical-switch-branches]
+    - state: off
+      why: "Legal Go that is no mistake: a package may declare its own max or new. gocritic builtinShadowDecl and the predeclared linter are off for the same reason."
+      checks:
+        [redefines-builtin-id]
+    - state: off
+      why: "A method that does not use its receiver is how a type implements an interface."
+      checks:
+        [unused-receiver]
+    - state: off
+      why: "Its findings come and go between runs. revive checks the types of a package itself, without the module's dependencies; when that fails, the first file to ask gets no findings, and which file is first changes. staticcheck QF1009 reports == on a time.Time, and nothing here reports !=."
+      checks:
+        [time-equal]

@@ -9,6 +9,7 @@ Targets Go 1.27 and golangci-lint v2.15.0, and nothing older.
 | `profiles/` | One complete golangci-lint configuration per role: `service`, `library`, `cli`. Generated. |
 | `decisions.yaml` | The source of the linter decisions. |
 | `picks.yaml` | The source of the stack. |
+| `checks.yaml` | Every check inside the linters that have their own (govet, staticcheck, gocritic, gosec, modernize, testifylint, revive), on or off with the reason. |
 | `settings.yaml` | Linter settings shared by every profile. |
 | `fixtures/` | A Go module the profiles are tested on: code that must be flagged, and code that must pass. |
 | `cmd/kit` | `kit sync`: renders a project's `.golangci.yml` from its `agentic-kit.yaml`, and checks that the two still agree. |
@@ -134,7 +135,7 @@ A profile holds the default picks and no exceptions. A profile and a synced conf
 
 ## Change the kit
 
-1. Edit `decisions.yaml`, `picks.yaml` or `settings.yaml`.
+1. Edit `decisions.yaml`, `checks.yaml`, `picks.yaml` or `settings.yaml`.
 2. Run `go run ./cmd/render` in this folder. It writes the profiles, the two pages and the generated part of the fixtures.
 3. Add a line to `fixtures/flagged/` that the change must report, ending in `// want <linter>`, and code to `fixtures/clean/` that it must accept.
 4. Run `go test ./...`. Run `KIT_ONLINE=1 go test ./...` after changing a path in `picks.yaml`.
@@ -142,6 +143,7 @@ A profile holds the default picks and no exceptions. A profile and a synced conf
 The tests prove that:
 
 - every linter of the installed golangci-lint is decided, and the pinned versions are the installed ones;
+- every check inside govet, staticcheck, gocritic, gosec, modernize, testifylint and revive is decided, and a profile runs the ones that are on and no other;
 - the generated files match their sources;
 - each profile reports exactly the lines the fixtures mark, and nothing in `fixtures/clean/`;
 - every linter that is on reports at least once, apart from the few listed in the test with the reason;
@@ -174,13 +176,13 @@ depguard also tests an import against one rule only, the nearest before it in so
 
 ## One owner per finding
 
-staticcheck, govet, gocritic and gosec know some of the same defects. The profiles were run over the test data of golangci-lint, staticcheck, go-critic, the go vet analyzers and revive, and every pair of checks that reported the same line was compared. Where one check reported every line of the other, for the same defect, the other is off: `settings.yaml` names each one and its owner. Where two checks overlap only in part, both stay on, and `settings.yaml` lists the pairs.
+staticcheck, govet, gocritic, gosec and revive know some of the same defects. The profiles were run over the test data of golangci-lint, staticcheck, go-critic, the go vet analyzers and revive, and every pair of checks that reported the same line was compared. Where one check reported every line of the other, for the same defect, the other is off: `checks.yaml` names each one and its owner. Where two checks overlap only in part, both stay on, and `settings.yaml` lists the pairs.
 
-gocritic runs its `diagnostic` checks only. Naming the tag is not enough: `enabled-tags` adds to gocritic's default checks, and the defaults hold style checks, so the profiles turn the `style` tag off as well.
+Inside those linters every check is decided by name in `checks.yaml`, and a profile lists the checks that run: gocritic's `enabled-tags`, govet's `enable-all` and staticcheck's `all` would each bring in whatever the next release adds. A test asks the installed golangci-lint for the checks it has (its debug output, and the names `config verify` accepts) and fails when one is not decided.
 
 ## Known limits
 
-- Inside govet, staticcheck, gocritic, gosec, testifylint and modernize, the checks that run are those of the pinned release, minus the ones `settings.yaml` turns off with a reason. The kit does not name the rest one by one, so a new release can bring a check that nobody decided.
+- modernize takes only a list of the checks that do not run. A check a new release adds would run until the test above fails for it; for every other linter the profile lists what runs.
 - Every listed build tag is set in the one run. Two files that are alternatives, one behind a tag and one behind its negation (`purego` and `!purego`) or behind two tags that exclude each other, cannot both be linted that way: the check refuses the first pair, and golangci-lint stops on the second with a type error. Such a project needs a run per set of tags, which the kit does not render yet.
 - golangci-lint lints for the platform it runs on. A file for another one (`//go:build windows`, `name_windows.go`, `!cgo`) is linted only by a run with that `GOOS`, `GOARCH` or `CGO_ENABLED`; the check does not know which platforms a project's CI covers.
 - A call ban sees names, not arguments: `time.LoadLocation("Local")` passes the ban on the local zone. So does a method reached through an embedded type, such as `Local` on a struct that embeds `time.Time`.
@@ -190,8 +192,9 @@ gocritic runs its `diagnostic` checks only. Naming the tag is not enough: `enabl
 - errcheck reports `defer f.Close()` on a file that was only read: it cannot tell that file from one that was written, where the error means lost data. Write `_ = f.Close()` with a `//nolint:errcheck` and the reason.
 - musttag does not know `sigs.k8s.io/yaml`, the choice for types with JSON tags.
 - rowserrcheck reports rows from pgx only in a package that imports `github.com/jackc/pgx/v5` itself. A package that reaches pgx through `pgxpool` alone is not checked.
+- `a != b` on two `time.Time` values is not reported, though it also compares the clock reading and the location. staticcheck QF1009 knows `==` only. revive's `time-equal` knows both and is off: it checks types without the module's dependencies, and in a package that imports one its findings for one file come and go between runs.
 - musttag v0.14.0 stops the whole run with an error on `json.Unmarshal(f())`, where `f` returns both arguments. The error names musttag; pass the two values as two arguments.
 
 ## Moving to a new golangci-lint or Go
 
-Change the version in `decisions.yaml` and in the workflow, then run the tests. They fail on every linter that is new or gone until it is decided.
+Change the version in `decisions.yaml` and in the workflow, then run the tests. They fail on every linter that is new or gone until it is decided, and on every check inside a linter that is new or gone.

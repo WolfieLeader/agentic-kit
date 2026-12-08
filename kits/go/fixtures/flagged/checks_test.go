@@ -28,6 +28,13 @@ func TestEnvironment(t *testing.T) {
 	os.Setenv("FLAGGED", "1") // want usetesting,errcheck
 }
 
+// TestStops has a line that never runs.
+func TestStops(t *testing.T) {
+	t.Parallel()
+	t.Fatal("stop") // want revive
+	t.Log("never")
+}
+
 func ExampleHex() { // want testableexamples
 	_ = Hex(Red)
 }

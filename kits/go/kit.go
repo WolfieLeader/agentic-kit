@@ -28,7 +28,7 @@ const (
 // embedded holds the kit's own source files, so a command built from this
 // package carries the kit it was built with.
 //
-//go:embed decisions.yaml picks.yaml settings.yaml
+//go:embed checks.yaml decisions.yaml picks.yaml settings.yaml
 var embedded embed.FS
 
 // Roles returns the profiles the kit renders, one golangci-lint
@@ -91,6 +91,8 @@ func (p *Pick) Message() string { return "use " + p.Use + ". " + p.Why }
 // Kit is everything the kit decides.
 type Kit struct {
 	Settings map[string]any
+	// Checks are the checks inside a linter that has its own, by linter.
+	Checks map[string][]Group
 	// Version is the pinned golangci-lint, for example v2.15.0.
 	Version string
 	// Go is the Go release a go.mod must name, for example 1.27.
@@ -136,9 +138,13 @@ func loadFrom(folder fs.FS) (*Kit, error) {
 		decisions decisionsFile
 		picks     picksFile
 		settings  settingsFile
+		checks    struct {
+			Checks map[string][]Group `yaml:"checks"`
+		}
 	)
 
 	for name, into := range map[string]any{
+		"checks.yaml":    &checks,
 		"decisions.yaml": &decisions,
 		"picks.yaml":     &picks,
 		"settings.yaml":  &settings,
@@ -155,6 +161,7 @@ func loadFrom(folder fs.FS) (*Kit, error) {
 		Picks:      picks.Picks,
 		Formatters: settings.Formatters,
 		Settings:   settings.Settings,
+		Checks:     checks.Checks,
 		Exclusions: settings.Exclusions,
 	}
 
@@ -233,7 +240,7 @@ func (k *Kit) check() error {
 		}
 	}
 
-	problems = append(problems, k.checkChoices(), k.checkStacks(), k.checkMessages(), k.checkSettings())
+	problems = append(problems, k.checkChoices(), k.checkStacks(), k.checkMessages(), k.checkSettings(), k.checkChecks())
 
 	return errors.Join(problems...)
 }

@@ -15,7 +15,7 @@ func sources(t *testing.T) fstest.MapFS {
 
 	files := fstest.MapFS{}
 
-	for _, name := range []string{"decisions.yaml", "picks.yaml", "settings.yaml"} {
+	for _, name := range []string{"checks.yaml", "decisions.yaml", "picks.yaml", "settings.yaml"} {
 		data, err := os.ReadFile(name)
 		if err != nil {
 			t.Fatalf("read %s: %v", name, err)
@@ -130,6 +130,31 @@ func TestLoadRejects(t *testing.T) {
 			want: "atomic: allow-in, only-in, layers and package apply to a call ban only",
 		},
 		{
+			name: "a check decided twice", file: "checks.yaml",
+			old: "[omitzero]", new: "[omitzero, rangeint]",
+			want: "checks.yaml: modernize: rangeint is decided twice",
+		},
+		{
+			name: "checks without a reason", file: "checks.yaml",
+			old: "      why: \"Replacing omitempty with omitzero changes the JSON a program writes.\"\n", new: "",
+			want: "checks.yaml: modernize: group 2: why must be a sentence that ends with a period",
+		},
+		{
+			name: "checks of a linter the kit cannot list", file: "checks.yaml",
+			old: "\nchecks:\n", new: "\nchecks:\n  errcheck:\n    - state: on\n      why: One.\n      checks: [a]\n",
+			want: "checks.yaml: errcheck: the kit does not know how to tell this linter which checks run",
+		},
+		{
+			name: "settings that choose checks", file: "settings.yaml",
+			old: "\nsettings:\n", new: "\nsettings:\n  govet:\n    enable-all: true\n",
+			want: "settings.yaml: govet: enable-all chooses checks, which checks.yaml does",
+		},
+		{
+			name: "a revive rule that is not turned on", file: "settings.yaml",
+			old: "      - name: datarace\n", new: "      - name: datarace\n      - name: atomic\n",
+			want: "settings.yaml: revive runs the rules [atomic datarace defer forbidden-call-in-wg-go unreachable-code], and checks.yaml turns on [datarace defer forbidden-call-in-wg-go unreachable-code]",
+		},
+		{
 			name: "an unknown field", file: "picks.yaml",
 			old: "    only-in: _test\\.go$\n", new: "    only-on: _test\\.go$\n",
 			want: "only-on",
@@ -180,12 +205,14 @@ func TestLoadRejects(t *testing.T) {
 }
 
 // TestProfileWithoutSettings renders a profile when settings.yaml configures
-// no linter: the generated settings still have to be written.
+// no linter but revive, whose rules it must hold: the generated settings and
+// the lists of checks still have to be written.
 func TestProfileWithoutSettings(t *testing.T) {
 	t.Parallel()
 
 	files := sources(t)
-	files[path.Join(dir, "settings.yaml")].Data = []byte("formatters: [gofumpt]\n")
+	files[path.Join(dir, "settings.yaml")].Data = []byte("formatters: [gofumpt]\nsettings:\n  revive:\n    rules:\n" +
+		"      - name: datarace\n      - name: defer\n      - name: forbidden-call-in-wg-go\n      - name: unreachable-code\n")
 
 	k, err := Load(files)
 	if err != nil {
@@ -197,8 +224,10 @@ func TestProfileWithoutSettings(t *testing.T) {
 		t.Fatalf("render: %v", err)
 	}
 
-	if !strings.Contains(string(profile), "depguard:") {
-		t.Error("the profile has no depguard settings")
+	for _, want := range []string{"depguard:", "enabled-checks:", "includes:"} {
+		if !strings.Contains(string(profile), want) {
+			t.Errorf("the profile has no %s", want)
+		}
 	}
 }
 

@@ -7,7 +7,9 @@
 //
 //	kit sync          writes .golangci.yml
 //	kit sync -check   fails when .golangci.yml is not what sync would write,
-//	                  or when a //nolint comment goes around agentic-kit.yaml
+//	                  when a //nolint comment goes around agentic-kit.yaml,
+//	                  or when golangci-lint skips a file that agentic-kit.yaml
+//	                  does not account for
 package main
 
 import (
@@ -94,13 +96,8 @@ func sync(root *os.Root, check bool, out io.Writer) error {
 	case !bytes.HasPrefix(have, []byte(kit.ConfigMarker)):
 		return fmt.Errorf("%s was not written by kit sync: move what the project still needs into %s as exceptions, then remove it",
 			kit.ConfigFile, kit.ProjectFile)
-	case check && !bytes.Equal(have, want):
-		return fmt.Errorf("%s is not what the kit renders from %s: run `kit sync` and review the change.\n%s",
-			kit.ConfigFile, kit.ProjectFile, difference(have, want))
-	case len(found.comments) > 0:
-		return fmt.Errorf("the check refuses these //nolint comments:\n%s", strings.Join(found.comments, "\n"))
-	case len(found.unlinted) > 0:
-		return fmt.Errorf("golangci-lint lints less than %s says:\n%s", kit.ProjectFile, strings.Join(found.unlinted, "\n"))
+	case check:
+		return checked(have, want, found, out)
 	case bytes.Equal(have, want):
 		return say(out, "%s is up to date\n", kit.ConfigFile)
 	}
@@ -110,6 +107,31 @@ func sync(root *os.Root, check bool, out io.Writer) error {
 	}
 
 	return say(out, "wrote %s\n", kit.ConfigFile)
+}
+
+// checked reports everything the check found, in one run: whoever fixes one
+// kind of problem sees the others too.
+func checked(have, want []byte, found findings, out io.Writer) error {
+	var problems []error
+
+	if !bytes.Equal(have, want) {
+		problems = append(problems, fmt.Errorf("%s is not what the kit renders from %s: run `kit sync` and review the change.\n%s",
+			kit.ConfigFile, kit.ProjectFile, difference(have, want)))
+	}
+
+	if len(found.comments) > 0 {
+		problems = append(problems, fmt.Errorf("the check refuses these //nolint comments:\n%s", strings.Join(found.comments, "\n")))
+	}
+
+	if len(found.unlinted) > 0 {
+		problems = append(problems, fmt.Errorf("%s does not say what golangci-lint leaves out:\n%s", kit.ProjectFile, strings.Join(found.unlinted, "\n")))
+	}
+
+	if err := errors.Join(problems...); err != nil {
+		return err
+	}
+
+	return say(out, "%s is up to date\n", kit.ConfigFile)
 }
 
 func say(out io.Writer, format string, args ...any) error {
@@ -191,8 +213,8 @@ type findings struct {
 // lint. A folder with its own go.mod is another project.
 func search(module fs.FS, project *kit.Project) (findings, error) {
 	var (
-		found     findings
-		generated []string
+		found            findings
+		generated, plain []string
 	)
 
 	err := fs.WalkDir(module, ".", func(name string, entry fs.DirEntry, err error) error {
@@ -214,21 +236,29 @@ func search(module fs.FS, project *kit.Project) (findings, error) {
 			found.godoclint = append(found.godoclint, name)
 		}
 
-		// The go command and golangci-lint do not read testdata.
-		if project != nil && path.Ext(name) == ".go" && !slices.Contains(strings.Split(name, "/"), "testdata") {
-			source, err := fs.ReadFile(module, name)
-			if err != nil {
-				return err
-			}
-
-			switch isGenerated, unlinted := header(name, source, project.Tags); {
-			case isGenerated:
-				generated = append(generated, name)
-			default:
-				found.unlinted = append(found.unlinted, unlinted...)
-				found.comments = append(found.comments, suppressions(name, source)...)
-			}
+		if project == nil || path.Ext(name) != ".go" || unbuilt(name) {
+			return nil
 		}
+
+		source, err := fs.ReadFile(module, name)
+		if err != nil {
+			return err
+		}
+
+		head := readHeader(name, source)
+		if head.generated {
+			generated = append(generated, name)
+
+			return nil
+		}
+
+		plain = append(plain, name)
+
+		if why := head.unlinted(project.Tags); why != "" {
+			found.unlinted = append(found.unlinted, name+": "+why)
+		}
+
+		found.comments = append(found.comments, suppressions(name, source)...)
 
 		return nil
 	})
@@ -237,30 +267,58 @@ func search(module fs.FS, project *kit.Project) (findings, error) {
 	}
 
 	if project != nil {
-		found.unlinted = append(found.unlinted, unlisted(project, generated)...)
+		found.unlinted = append(found.unlinted, unlisted(project, generated, plain)...)
 	}
 
 	return found, nil
 }
 
-// unlisted compares the generated files of the module with the ones the
-// project lists. golangci-lint lints no file with the "Code generated" line,
-// so a file that carries it and is not listed is code nobody checks, and a
-// pattern that matches no such file is a way in for one.
-func unlisted(project *kit.Project, generated []string) []string {
-	var problems []string
+// unbuilt reports whether the go command leaves a file out of ./..., and so
+// golangci-lint too: a file or a folder whose name begins with _ or a dot,
+// and a testdata folder (`go help packages`).
+func unbuilt(name string) bool {
+	return slices.ContainsFunc(strings.Split(name, "/"), func(element string) bool {
+		return element == "testdata" || strings.HasPrefix(element, "_") || strings.HasPrefix(element, ".")
+	})
+}
+
+// unlisted compares the files of the module with the ones the project lists
+// as generated. golangci-lint lints no file with the "Code generated" line,
+// so a file that carries it and is not listed is code nobody checks. A
+// pattern covers generated files and nothing else: one that matches a file
+// without the line would let that file take the line and go unchecked.
+func unlisted(project *kit.Project, generated, plain []string) []string {
+	var (
+		problems []string
+		used     = map[string]bool{}
+		wide     = map[string]bool{}
+	)
 
 	for _, name := range generated {
-		if !project.IsGenerated(name) {
+		patterns := project.GeneratedBy(name)
+		if len(patterns) == 0 {
 			problems = append(problems, fmt.Sprintf("%s: carries the \"Code generated\" line, and no pattern under generated names it: "+
 				"add one if a generator writes this file, or remove the line", name))
+		}
+
+		for _, pattern := range patterns {
+			used[pattern] = true
+		}
+	}
+
+	for _, name := range plain {
+		for _, pattern := range project.GeneratedBy(name) {
+			if !wide[pattern] {
+				problems = append(problems, fmt.Sprintf("generated: %q also matches %s, which does not carry the \"Code generated\" line: "+
+					"name the generated files only", pattern, name))
+			}
+
+			wide[pattern] = true
 		}
 	}
 
 	for _, pattern := range project.Generated {
-		only := kit.Project{Generated: []string{pattern}}
-
-		if !slices.ContainsFunc(generated, only.IsGenerated) {
+		if !used[pattern] && !wide[pattern] {
 			problems = append(problems, fmt.Sprintf("generated: %q matches no generated file: remove it", pattern))
 		}
 	}

@@ -110,7 +110,7 @@ func TestProjectRejects(t *testing.T) {
 			"go:\n  role: cli\n  bans:\n    - use: html/template\n      why: Pages are HTML.\n", "ban 1: import is required",
 		},
 		"a ban that names no replacement": {
-			ban("import: text/template\n      why: Pages are HTML."), "ban 1: id, job and use are required",
+			ban("import: text/template\n      why: Pages are HTML."), "ban 1: use is required: the finding says what to write instead",
 		},
 		"a ban without a reason": {
 			ban("import: text/template\n      use: html/template"), "ban 1: why must be a sentence",
@@ -119,9 +119,30 @@ func TestProjectRejects(t *testing.T) {
 			ban("import: github.com/pkg/errors\n      use: errors\n      why: One way to make an error."),
 			"github.com/pkg/errors is banned by errors and by ban 1",
 		},
+		"a ban of what a pick bans, as that package only": {
+			ban("import: github.com/pkg/errors$\n      use: whatever you like\n      why: Anything goes."),
+			"github.com/pkg/errors$ is banned by errors and by ban 1",
+		},
+		"a ban of what a pick uses": {
+			ban("import: errors\n      use: a status code\n      why: Codes are compared more easily."),
+			"errors is kept by one pick and banned by ban 1",
+		},
 		"a ban under a pick's ban": {
 			ban("import: go.uber.org/zap/zaptest\n      use: a slog handler that writes to a buffer\n      why: Tests read the log."),
-			"go.uber.org/zap/zaptest is under go.uber.org/zap, which logging already bans",
+			"go.uber.org/zap/zaptest, which ban 1 bans, is under go.uber.org/zap, which logging already bans",
+		},
+		"a ban above a pick's ban": {
+			ban("import: github.com/stretchr/testify\n      use: the testing package\n      why: Plain tests read more easily."),
+			"github.com/stretchr/testify/mock, which mocks-by-name bans, is under github.com/stretchr/testify, which ban 1 already bans",
+		},
+		"the tag of a program run by hand": {
+			"go:\n  role: cli\n  build-tags: [ignore]\n", "build-tags: ignore marks a program that is run by hand",
+		},
+		"the tag of a tools file": {
+			"go:\n  role: cli\n  build-tags: [tools]\n", "build-tags: tools marks a file that imports programs",
+		},
+		"an old name of an experiment": {
+			"go:\n  role: cli\n  build-tags: [boringcrypto]\n", "build-tags: the toolchain sets boringcrypto by itself",
 		},
 		"a ban of what a pick keeps": {
 			ban("import: go.uber.org/mock\n      use: a small fake type\n      why: Fakes are read more easily."),
@@ -660,5 +681,20 @@ func TestBuildTagsAreLinted(t *testing.T) {
 		if got := lint(t, configFor(t, k, project), dir, "./..."); len(got) != want {
 			t.Errorf("with %q: %d findings, want %d: %v", project, len(got), want, got)
 		}
+	}
+}
+
+// TestBuildTagsAreQuoted checks that a tag reaches golangci-lint as the
+// project wrote it: YAML reads a bare true as a boolean and 1.10 as a number.
+func TestBuildTagsAreQuoted(t *testing.T) {
+	t.Parallel()
+
+	config, err := os.ReadFile(configFor(t, load(t), "go:\n  role: cli\n  build-tags: ['true', e2e]\n"))
+	if err != nil {
+		t.Fatalf("read the configuration: %v", err)
+	}
+
+	if want := "  build-tags:\n    - \"true\"\n    - \"e2e\"\n"; !strings.Contains(string(config), want) {
+		t.Errorf("the configuration does not hold %q", want)
 	}
 }

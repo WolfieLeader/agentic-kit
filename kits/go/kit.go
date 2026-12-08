@@ -369,11 +369,14 @@ func checkStack(picks []Pick) []error {
 		p := &picks[i]
 
 		for _, path := range p.Imports {
-			if other, twice := banned[path]; twice {
+			// A path and the same path with $ are one rule for depguard: the later one would replace the message of the earlier.
+			exact := strings.TrimSuffix(path, "$")
+
+			if other, twice := banned[exact]; twice {
 				problems = append(problems, fmt.Errorf("%s is banned by %s and by %s", path, other, p.ID))
 			}
 
-			banned[path] = p.ID
+			banned[exact] = p.ID
 		}
 	}
 
@@ -401,7 +404,7 @@ func checkNesting(picks []Pick) []error {
 			for j := range picks {
 				for _, outer := range picks[j].Imports {
 					if !strings.HasSuffix(outer, "$") && strings.HasPrefix(inner, outer+"/") {
-						problems = append(problems, fmt.Errorf("%s is under %s, which %s already bans", path, outer, picks[j].ID))
+						problems = append(problems, fmt.Errorf("%s, which %s bans, is under %s, which %s already bans", path, picks[i].ID, outer, picks[j].ID))
 					}
 				}
 			}

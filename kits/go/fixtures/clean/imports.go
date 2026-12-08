@@ -5,8 +5,10 @@ package clean
 import (
 	_ "encoding/json/jsontext"
 	_ "encoding/json/v2"
+	_ "errors"
 	_ "log/slog"
 	_ "math/rand/v2"
+	_ "uuid"
 
 	_ "connectrpc.com/connect/v2"
 	_ "github.com/aws/aws-sdk-go-v2/aws"

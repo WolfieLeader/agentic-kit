@@ -51,7 +51,7 @@ func TestLoadRejects(t *testing.T) {
 		{
 			name: "a path under another banned path", file: "picks.yaml",
 			old: "imports: [go.uber.org/atomic]", new: "imports: [go.uber.org/atomic, go.uber.org/zap/zaptest$]",
-			want: "go.uber.org/zap/zaptest$ is under go.uber.org/zap, which logging already bans",
+			want: "go.uber.org/zap/zaptest$, which atomic bans, is under go.uber.org/zap, which logging already bans",
 		},
 		{
 			name: "a path banned twice", file: "picks.yaml",

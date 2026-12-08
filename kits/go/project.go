@@ -60,14 +60,18 @@ type Ban struct {
 	Why string `yaml:"why"`
 }
 
-// IsGenerated reports whether the project lists the file at path, relative
-// to go.mod, as one a generator writes.
-func (p *Project) IsGenerated(path string) bool {
-	return slices.ContainsFunc(p.Generated, func(pattern string) bool {
-		re, err := regexp.Compile(pattern)
+// GeneratedBy returns the patterns under generated that match the file at
+// path, relative to go.mod.
+func (p *Project) GeneratedBy(path string) []string {
+	var patterns []string
 
-		return err == nil && re.MatchString(path)
-	})
+	for _, pattern := range p.Generated {
+		if re, err := regexp.Compile(pattern); err == nil && re.MatchString(path) {
+			patterns = append(patterns, pattern)
+		}
+	}
+
+	return patterns
 }
 
 // Exception lifts one thing the kit reports. It names exactly one of an
@@ -126,7 +130,8 @@ func (k *Kit) Config(p *Project) ([]byte, error) {
 	}
 
 	problems = append(problems, k.checkChosen(p.Choose)...)
-	problems = append(problems, p.checkFiles()...)
+	problems = append(problems, p.checkTags()...)
+	problems = append(problems, p.checkGenerated()...)
 
 	// The project's bans join the picks: they are rendered, checked against
 	// each other and lifted by an exception in the same way.
@@ -177,8 +182,13 @@ func (p *Project) bans() ([]Pick, []error) {
 	for i, b := range p.Bans {
 		pick := Pick{ID: fmt.Sprintf("ban %d", i+1), Job: "A ban of the project", Use: b.Use, Why: b.Why}
 
-		if b.Import == "" {
+		switch {
+		case b.Import == "":
 			problems = append(problems, fmt.Errorf("%s: import is required", pick.ID))
+
+			continue
+		case b.Use == "":
+			problems = append(problems, fmt.Errorf("%s: use is required: the finding says what to write instead", pick.ID))
 
 			continue
 		}
@@ -191,20 +201,29 @@ func (p *Project) bans() ([]Pick, []error) {
 	return picks, problems
 }
 
-// checkFiles checks the build tags and the patterns of generated files.
-func (p *Project) checkFiles() []error {
+// checkTags checks that the build tags are the project's own.
+func (p *Project) checkTags() []error {
 	var problems []error
 
 	for i, tag := range p.Tags {
 		switch {
 		case !buildTag.MatchString(tag):
 			problems = append(problems, fmt.Errorf("build-tags: %q is not a build tag", tag))
-		case ToolchainTag(tag):
+		case handTags()[tag] != "":
+			problems = append(problems, fmt.Errorf("build-tags: %s %s", tag, handTags()[tag]))
+		case toolchainTag(tag) || strings.HasPrefix(tag, "go1.") || strings.HasPrefix(tag, "goexperiment."):
 			problems = append(problems, fmt.Errorf("build-tags: the toolchain sets %s by itself; list the project's own tags", tag))
 		case slices.Index(p.Tags, tag) < i:
 			problems = append(problems, fmt.Errorf("build-tags: %s is listed twice", tag))
 		}
 	}
+
+	return problems
+}
+
+// checkGenerated checks the patterns of generated files.
+func (p *Project) checkGenerated() []error {
+	var problems []error
 
 	for i, pattern := range p.Generated {
 		switch _, err := regexp.Compile(pattern); {

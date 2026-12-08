@@ -118,7 +118,8 @@ func (k *Kit) configuration(head, role string, picks []Pick, exceptions []map[st
 		fmt.Fprintf(&out, "  build-tags:\n")
 
 		for _, tag := range tags {
-			fmt.Fprintf(&out, "    - %s\n", tag)
+			// Quoted: YAML reads a bare true or 1.10 as something other than a string.
+			fmt.Fprintf(&out, "    - %q\n", tag)
 		}
 	}
 

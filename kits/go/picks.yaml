@@ -35,6 +35,7 @@ picks:
   # standard library, such as io/ioutil and golang.org/x/net/context, needs no pick: staticcheck
   # reports it (SA1019).
   - id: errors
+    keep: [errors]
     job: Wrap, join and match errors
     use: errors and fmt.Errorf with %w
     why: The standard library wraps with %w, joins with errors.Join and matches with errors.Is and errors.AsType.
@@ -81,6 +82,7 @@ picks:
     keep: [log/slog]
     seen: [SigNoz/signoz, derailed/k9s, gofiber/fiber, DataDog/dd-trace-go, influxdata/telegraf]
   - id: uuid
+    keep: [uuid]
     job: Unique identifiers
     use: uuid from the standard library (uuid.New, or uuid.NewV7 for identifiers that sort by time)
     why: The standard library has a uuid package since Go 1.27.

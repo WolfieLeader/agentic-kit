@@ -7,6 +7,7 @@ import (
 	"embed"
 	"errors"
 	"fmt"
+	"io"
 	"io/fs"
 	"regexp"
 	"slices"
@@ -165,11 +166,22 @@ func decode(folder fs.FS, name string, into any) error {
 		return fmt.Errorf("read %s: %w", name, err)
 	}
 
+	return decodeOne(data, name, into)
+}
+
+// decodeOne reads the one YAML document of a file. A field the kit does not
+// know is refused, and so is a second document: only the first would be
+// read, and whoever reviews the file reads all of it.
+func decodeOne(data []byte, name string, into any) error {
 	dec := yaml.NewDecoder(bytes.NewReader(data))
 	dec.KnownFields(true)
 
 	if err := dec.Decode(into); err != nil {
 		return fmt.Errorf("parse %s: %w", name, err)
+	}
+
+	if err := dec.Decode(&struct{}{}); !errors.Is(err, io.EOF) {
+		return fmt.Errorf("%s holds more than one YAML document", name)
 	}
 
 	return nil
@@ -266,18 +278,40 @@ func (k *Kit) stackOf(choose []string) []Pick {
 	return picks
 }
 
-// checkChoices checks that every choice replaces a default pick of its kind.
+// checkChoices checks that every choice replaces a default pick, and that
+// the two exclude each other: each bans what the other keeps, so a project
+// has one of them and never both.
 func (k *Kit) checkChoices() error {
 	var problems []error
 
 	for _, c := range k.Choices() {
-		switch replaced := k.pick(c.InsteadOf); {
+		fail := func(format string, args ...any) {
+			problems = append(problems, fmt.Errorf("picks.yaml: "+c.ID+": "+format, args...))
+		}
+
+		replaced := k.pick(c.InsteadOf)
+
+		switch {
 		case replaced == nil:
-			problems = append(problems, fmt.Errorf("picks.yaml: %s: instead-of names %q, which is no pick", c.ID, c.InsteadOf))
+			fail("instead-of names %q, which is no pick", c.InsteadOf)
+
+			continue
 		case replaced.InsteadOf != "":
-			problems = append(problems, fmt.Errorf("picks.yaml: %s: instead-of names %s, which is a choice itself", c.ID, replaced.ID))
-		case (replaced.Call == "") != (c.Call == ""):
-			problems = append(problems, fmt.Errorf("picks.yaml: %s: a choice bans imports or a call, like the pick it replaces", c.ID))
+			fail("instead-of names %s, which is a choice itself", replaced.ID)
+		case replaced.Call != "" || c.Call != "":
+			fail("a choice is between packages: it and %s ban imports", replaced.ID)
+		}
+
+		for _, kept := range replaced.Keep {
+			if !c.bans(kept) {
+				fail("%s is kept by %s and not banned here, so a project could have both", kept, replaced.ID)
+			}
+		}
+
+		for _, kept := range c.Keep {
+			if !replaced.bans(kept) {
+				fail("%s is kept here and not banned by %s, so a project could have both", kept, replaced.ID)
+			}
 		}
 	}
 

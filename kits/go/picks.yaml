@@ -18,8 +18,8 @@
 #   only-in   a path pattern outside which a call ban does not apply.
 #   layers    the profiles a call ban is in: service, library, cli. Default: all.
 #   instead-of  makes the pick a choice: the id of the pick it replaces in a project that names
-#             it under `choose` in agentic-kit.yaml. A project gets one of the two, and the other
-#             one's package is banned, so it never has both.
+#             it under `choose` in agentic-kit.yaml. A project gets one of the two. Each must ban
+#             what the other keeps, so a project has both only by a written exception.
 #   seen      surveyed projects that ban the same thing. A test checks each against
 #             atlases/go-lint/lint-patterns.md.
 #

@@ -6,7 +6,8 @@
 // folder:
 //
 //	kit sync          writes .golangci.yml
-//	kit sync -check   fails when .golangci.yml is not what sync would write
+//	kit sync -check   fails when .golangci.yml is not what sync would write,
+//	                  or when a //nolint comment goes around agentic-kit.yaml
 package main
 
 import (
@@ -56,20 +57,21 @@ func run(args []string, dir string, out io.Writer) error {
 }
 
 // sync renders the project's configuration and writes it, or with check
-// compares it with the one in the folder.
+// compares it with the one in the folder and reads the code for //nolint
+// comments that go around the project file.
 func sync(root *os.Root, check bool, out io.Writer) error {
 	want, err := render(root)
 	if err != nil {
 		return err
 	}
 
-	found, err := shadows(root.FS())
+	found, err := search(root.FS(), check)
 	if err != nil {
 		return err
 	}
 
-	if len(found) > 0 {
-		return fmt.Errorf("golangci-lint would read %s instead of %s: remove it", strings.Join(found, ", "), kit.ConfigFile)
+	if len(found.configs) > 0 {
+		return fmt.Errorf("golangci-lint would read %s instead of %s: remove it", strings.Join(found.configs, ", "), kit.ConfigFile)
 	}
 
 	have, err := root.ReadFile(kit.ConfigFile)
@@ -83,11 +85,14 @@ func sync(root *os.Root, check bool, out io.Writer) error {
 	case !bytes.HasPrefix(have, []byte(kit.ConfigMarker)):
 		return fmt.Errorf("%s was not written by kit sync: move what the project still needs into %s as exceptions, then remove it",
 			kit.ConfigFile, kit.ProjectFile)
-	case bytes.Equal(have, want):
-		return say(out, "%s is up to date\n", kit.ConfigFile)
-	case check:
+	case check && !bytes.Equal(have, want):
 		return fmt.Errorf("%s is not what the kit renders from %s: run `kit sync` and review the change.\n%s",
 			kit.ConfigFile, kit.ProjectFile, difference(have, want))
+	case len(found.comments) > 0:
+		return fmt.Errorf("a //nolint comment may not name %s, every linter or none: write an exception in %s instead.\n%s",
+			strings.Join(kit.Guarded(), ", "), kit.ProjectFile, strings.Join(found.comments, "\n"))
+	case bytes.Equal(have, want):
+		return say(out, "%s is up to date\n", kit.ConfigFile)
 	}
 
 	if err = root.WriteFile(kit.ConfigFile, want, 0o644); err != nil {
@@ -135,19 +140,28 @@ func render(root *os.Root) ([]byte, error) {
 }
 
 // configExtensions are the file types golangci-lint v2.15.0 looks for, in the
-// order it tries them in a folder (viper v1.21.0, SupportedExts). The kit's
+// order it tries them in a folder (viper v1.12.0, SupportedExts). The kit's
 // .golangci.yml comes after json, toml and yaml, so each of those would be
 // read instead of it.
 func configExtensions() []string {
 	return []string{"json", "toml", "yaml", "yml", "properties", "props", "prop", "hcl", "tfvars", "dotenv", "env", "ini"}
 }
 
-// shadows returns the golangci-lint configuration files of the module other
-// than the kit's: one next to it, or one in a folder below, which
-// golangci-lint reads first when it runs there. A folder with its own go.mod
+// findings are what a search of the module turns up.
+type findings struct {
+	// configs are golangci-lint configuration files other than the kit's.
+	configs []string
+	// comments are //nolint comments that go around the project file.
+	comments []string
+}
+
+// search walks the module for golangci-lint configuration files other than
+// the kit's: one next to it, or one in a folder below, which golangci-lint
+// reads first when it runs there. With code it also reads the Go files for
+// suppressions that go around the project file. A folder with its own go.mod
 // is another project.
-func shadows(module fs.FS) ([]string, error) {
-	var found []string
+func search(module fs.FS, code bool) (findings, error) {
+	var found findings
 
 	err := fs.WalkDir(module, ".", func(name string, entry fs.DirEntry, err error) error {
 		if err != nil {
@@ -158,15 +172,26 @@ func shadows(module fs.FS) ([]string, error) {
 			return skipped(module, name)
 		}
 
-		ext, isConfig := strings.CutPrefix(entry.Name(), ".golangci.")
+		// A file system that ignores case finds .Golangci.JSON for golangci-lint too.
+		ext, isConfig := strings.CutPrefix(strings.ToLower(entry.Name()), ".golangci.")
 		if isConfig && slices.Contains(configExtensions(), ext) && name != kit.ConfigFile {
-			found = append(found, name)
+			found.configs = append(found.configs, name)
+		}
+
+		// The go command and golangci-lint do not read testdata.
+		if code && path.Ext(name) == ".go" && !slices.Contains(strings.Split(name, "/"), "testdata") {
+			source, err := fs.ReadFile(module, name)
+			if err != nil {
+				return err
+			}
+
+			found.comments = append(found.comments, suppressions(name, source)...)
 		}
 
 		return nil
 	})
 	if err != nil {
-		return nil, fmt.Errorf("search for other golangci-lint configurations: %w", err)
+		return findings{}, fmt.Errorf("search the module: %w", err)
 	}
 
 	return found, nil
@@ -206,7 +231,8 @@ func difference(have, want []byte) string {
 		}
 
 		if a != b {
-			return fmt.Sprintf("line %d\n  in the file: %s\n  rendered:    %s", i+1, a, b)
+			// Quoted, so a difference in white space or in line endings shows.
+			return fmt.Sprintf("line %d\n  in the file: %q\n  rendered:    %q", i+1, a, b)
 		}
 	}
 

@@ -122,7 +122,7 @@ func TestSync(t *testing.T) {
 
 	_, err := kitSync(t, dir, "-check")
 	wantError(t, err, "is not what the kit renders")
-	wantError(t, err, "rendered:        - godox")
+	wantError(t, err, `rendered:    "    - godox"`)
 
 	if _, err = kitSync(t, dir); err != nil || read(t, dir, kit.ConfigFile) != synced {
 		t.Errorf("sync does not restore an edited configuration: %v", err)
@@ -165,6 +165,10 @@ func TestSyncRefuses(t *testing.T) {
 		"another configuration next to it": {
 			map[string]string{"go.mod": mod, kit.ProjectFile: usable, ".golangci.toml": "version = \"2\"\n"},
 			"golangci-lint would read .golangci.toml instead of .golangci.yml",
+		},
+		"another configuration in other letters": {
+			map[string]string{"go.mod": mod, kit.ProjectFile: usable, ".Golangci.JSON": "{\"version\": \"2\"}\n"},
+			"golangci-lint would read .Golangci.JSON instead of .golangci.yml",
 		},
 		"another configuration in a folder below": {
 			map[string]string{"go.mod": mod, kit.ProjectFile: usable, "internal/store/.golangci.yaml": theirs},

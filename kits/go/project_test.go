@@ -61,6 +61,13 @@ func TestProjectRejects(t *testing.T) {
 		"an import nothing bans": {
 			exception("import: github.com/valkey-io/valkey-go\n      why: It is the pick."), "nothing bans github.com/valkey-io/valkey-go",
 		},
+		"an import and its neighbors": {
+			exception("import: github.com/jackc/pgx\n      why: The old driver is needed."),
+			"github.com/jackc/pgx is banned as that package only; write github.com/jackc/pgx$",
+		},
+		"two documents": {
+			"go:\n  role: cli\n---\ngo:\n  role: service\n", "agentic-kit.yaml holds more than one YAML document",
+		},
 		"an import wider than the ban": {
 			exception("import: github.com/redis\n      why: All of it."), "nothing bans github.com/redis",
 		},
@@ -78,6 +85,15 @@ func TestProjectRejects(t *testing.T) {
 		},
 		"a linter turned off": {
 			exception("linter: godox\n      why: We keep our notes in the code."), "give godox a path or a text; a project does not turn a linter off",
+		},
+		"a linter turned off by a text": {
+			exception("linter: gosec\n      text: .\n      why: It is noisy."), "the path and the text of gosec match everything",
+		},
+		"a linter turned off by a path": {
+			exception("linter: govet\n      path: \\.go$\n      why: It is noisy."), "the path and the text of govet match everything",
+		},
+		"the linter of the suppressions": {
+			exception("linter: nolintlint\n      path: ^internal/\n      why: Reasons are tedious."), "nolintlint checks every //nolint comment; it is not lifted",
 		},
 		"the linter of the picks": {
 			exception("linter: depguard\n      path: ^internal/\n      why: Anything goes here."), "depguard enforces the picks; lift an import or a pick instead",
@@ -145,6 +161,29 @@ func TestChoices(t *testing.T) {
 			if len(want) == 0 {
 				t.Errorf("the fixtures of %s expect no finding", c.ID)
 			}
+
+			// The rest of the stack stays: apart from the two picks, the
+			// flagged fixtures get the findings of the profile without the choice.
+			replaced := k.pick(c.InsteadOf).Message()
+			others := func(findings []reported) []reported {
+				return slices.DeleteFunc(findings, func(r reported) bool {
+					return strings.Contains(r.text, replaced) || strings.Contains(r.text, c.Message())
+				})
+			}
+
+			with, without := others(lint(t, config, Fixtures, "./flagged/...")), others(lint(t, ProfilePath("service"), Fixtures, "./flagged/..."))
+
+			for _, r := range without {
+				if !slices.Contains(with, r) {
+					t.Errorf("not reported with the choice: %s: %s", r.finding, r.text)
+				}
+			}
+
+			for _, r := range with {
+				if !slices.Contains(without, r) {
+					t.Errorf("reported with the choice only: %s: %s", r.finding, r.text)
+				}
+			}
 		})
 	}
 }
@@ -201,6 +240,10 @@ func TestExceptions(t *testing.T) {
 		"one package only": {
 			"import: google.golang.org/grpc$\n      why: A dependency takes grpc dial options.",
 			[]finding{{imports, "depguard", lineOf(t, imports, `"google.golang.org/grpc"`)}},
+		},
+		"a package that is banned on its own": {
+			"import: github.com/jackc/pgx$\n      why: The old driver is needed.",
+			[]finding{{imports, "depguard", lineOf(t, imports, `"github.com/jackc/pgx"`)}},
 		},
 		"an import in another folder": {
 			"import: google.golang.org/grpc\n      path: ^clean/\n      why: A dependency takes grpc dial options.",
@@ -298,5 +341,44 @@ func TestConfigIsMarked(t *testing.T) {
 	body := regexp.MustCompile(`(?s)^(#[^\n]*\n)+`)
 	if got, want := body.ReplaceAllString(string(config), ""), body.ReplaceAllString(string(profile), ""); got != want {
 		t.Error("a project without choices or exceptions differs from the library profile")
+	}
+}
+
+// TestNolintGoesAroundThePicks checks, with the installed golangci-lint, why
+// kit sync -check reads the code: a comment that names depguard hides an
+// import ban, and nolintlint accepts it because it names a linter and gives
+// a reason. No setting of golangci-lint prevents that.
+func TestNolintGoesAroundThePicks(t *testing.T) {
+	config := configFor(t, load(t), "go:\n  role: service\n")
+
+	const source = "// Package app rolls dice.\npackage app\n\nimport (\n\t\"math/rand\"%s\n)\n\n" +
+		"// Roll returns a number from one to six.\nfunc Roll() int { return rand.Intn(6) + 1 } //nolint:gosec // A game, not a secret.\n"
+
+	linters := func(comment string) []string {
+		dir := t.TempDir()
+
+		for name, content := range map[string]string{
+			"go.mod": "module example.com/app\n\ngo 1.27.0\n",
+			"app.go": strings.Replace(source, "%s", comment, 1),
+		} {
+			if err := os.WriteFile(filepath.Join(dir, name), []byte(content), 0o600); err != nil {
+				t.Fatalf("write %s: %v", name, err)
+			}
+		}
+
+		var names []string
+		for _, r := range lint(t, config, dir, "./...") {
+			names = append(names, r.linter)
+		}
+
+		return names
+	}
+
+	if got := linters(""); !slices.Equal(got, []string{"depguard"}) {
+		t.Fatalf("without the comment: got %v, want one depguard finding", got)
+	}
+
+	if got := linters(" //nolint:depguard // The old generator is fine here."); len(got) != 0 {
+		t.Errorf("with the comment: got %v; if depguard still reports, the check need not read the code", got)
 	}
 }

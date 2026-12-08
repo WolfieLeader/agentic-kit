@@ -58,6 +58,27 @@ func TestLoadRejects(t *testing.T) {
 			want: "github.com/pkg/errors is banned by errors and by atomic",
 		},
 		{
+			name: "a choice that leaves both in", file: "picks.yaml",
+			old:  "      - github.com/valkey-io/valkey-go\n      - github.com/valkey-io/valkey-glide\n    keep: [github.com/redis/go-redis/v9]",
+			new:  "      - github.com/valkey-io/valkey-glide\n    keep: [github.com/redis/go-redis/v9]",
+			want: "redis: github.com/valkey-io/valkey-go is kept by valkey and not banned here, so a project could have both",
+		},
+		{
+			name: "a choice the default does not ban", file: "picks.yaml",
+			old: "    keep: [github.com/redis/go-redis/v9]", new: "    keep: [github.com/redis/go-redis/v9, github.com/redis/extra]",
+			want: "redis: github.com/redis/extra is kept here and not banned by valkey, so a project could have both",
+		},
+		{
+			name: "a choice instead of no pick", file: "picks.yaml",
+			old: "    instead-of: valkey", new: "    instead-of: keydb",
+			want: `redis: instead-of names "keydb", which is no pick`,
+		},
+		{
+			name: "a second document", file: "settings.yaml",
+			new:  "---\nsettings: {}\n",
+			want: "settings.yaml holds more than one YAML document",
+		},
+		{
 			name: "a kept path that is banned", file: "picks.yaml",
 			old: "keep: [math/rand/v2]", new: "keep: [math/rand/v2, go.uber.org/zap/zapcore]",
 			want: "go.uber.org/zap/zapcore is kept by one pick and banned by logging",

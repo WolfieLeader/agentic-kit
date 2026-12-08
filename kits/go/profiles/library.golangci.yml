@@ -19,6 +19,7 @@ linters:
     - errcheck
     - errorlint
     - exhaustive
+    - exptostd
     - fatcontext
     - forbidigo
     - forcetypeassert
@@ -444,25 +445,41 @@ linters:
       - switch
       - mapliteral
       default-signifies-exhaustive: false
+      ignore-types:
+      - ^encoding/json/jsontext\.Kind$
+      - ^time\.(Weekday|Month)$
     forbidigo:
       analyze-types: true
       forbid:
       - msg: use a *slog.Logger, or fmt.Fprint to a writer the caller passes. The builtins print and println write to standard error, and the language specification does not promise to keep them.
         pattern: ^print(ln)?$
+        pkg: ^$
       - msg: use a *slog.Logger, or return the value. A service writes structured logs, and a library does not write to standard output.
         pattern: ^fmt\.Print(f|ln)?$
+        pkg: ^fmt$
       - msg: use the *slog.Logger passed to the constructor. The default logger is a process-wide variable, so a test cannot capture what one component logs.
         pattern: ^slog\.Default$
+        pkg: ^log/slog$
       - msg: use a returned error. A panic takes the whole process down; an error lets the caller decide.
         pattern: ^panic$
+        pkg: ^$
       - msg: use a returned error; only main decides to exit. os.Exit skips every deferred call.
         pattern: ^os\.Exit$
+        pkg: ^os$
       - msg: use the caller's context, or context.WithoutCancel when work must outlive the caller. A new root context drops the caller's deadline, cancellation and trace.
         pattern: ^context\.(Background|TODO)$
+        pkg: ^context$
       - msg: use an http.Client with a Timeout, passed in. http.DefaultClient has no timeout, and it is one variable shared by the whole process.
         pattern: ^http\.DefaultClient$
-      - msg: use testing/synctest, or a wait on a channel with a deadline. A test that sleeps is slow when it passes and flaky when the machine is busy.
+        pkg: ^net/http$
+      - msg: use time.UTC and t.UTC(), or a zone loaded by name with time.LoadLocation. The local zone is whatever the host is set to, so the same code gives different results on different machines.
+        pattern: ^time\.(Local|Time\.Local)$
+        pkg: ^time$
+      - msg: use testing/synctest (synctest.Sleep inside its bubble), or a wait on a channel with a deadline. A test that sleeps is slow when it passes and flaky when the machine is busy.
         pattern: ^time\.Sleep$
+        pkg: ^time$
+    gochecksumtype:
+      default-signifies-exhaustive: false
     gocognit:
       min-complexity: 20
     gocritic:
@@ -470,20 +487,36 @@ linters:
       - badSorting
       - sloppyTypeAssert
       - truncateCmp
+      - dynamicFmtString
+      - externalErrorReassign
+      - builtinShadowDecl
+      - sloppyReassign
       disabled-tags:
       - style
       enabled-tags:
       - diagnostic
+    godox:
+      keywords:
+      - TODO
+      - FIXME
     gomoddirectives:
+      exclude-forbidden: true
+      go-debug-forbidden: true
       go-version-pattern: ^1\.27(\.[0-9]+)?$
+      ignore-forbidden: true
     gosec:
+      config:
+        global:
+          nosec: true
       excludes:
       - G104
+      - G116
     govet:
       disable:
       - fieldalignment
       - appends
       - sortslice
+      - findcall
       enable-all: true
     modernize:
       disable:
@@ -508,6 +541,30 @@ linters:
       - arg-pos: 1
         name: encoding/json/v2.UnmarshalDecode
         tag: json
+      - arg-pos: 0
+        name: go.yaml.in/yaml/v4.Marshal
+        tag: yaml
+      - arg-pos: 1
+        name: go.yaml.in/yaml/v4.Unmarshal
+        tag: yaml
+      - arg-pos: 0
+        name: go.yaml.in/yaml/v4.Dump
+        tag: yaml
+      - arg-pos: 1
+        name: go.yaml.in/yaml/v4.Load
+        tag: yaml
+      - arg-pos: 0
+        name: (*go.yaml.in/yaml/v4.Encoder).Encode
+        tag: yaml
+      - arg-pos: 0
+        name: (*go.yaml.in/yaml/v4.Decoder).Decode
+        tag: yaml
+      - arg-pos: 0
+        name: (*go.yaml.in/yaml/v4.Dumper).Dump
+        tag: yaml
+      - arg-pos: 0
+        name: (*go.yaml.in/yaml/v4.Loader).Load
+        tag: yaml
     nestif:
       min-complexity: 5
     nolintlint:
@@ -517,6 +574,9 @@ linters:
     reassign:
       patterns:
       - .*
+    recvcheck:
+      exclusions:
+      - '*.UnmarshalJSONFrom'
     revive:
       rules:
       - name: datarace
@@ -525,6 +585,9 @@ linters:
           - immediate-recover
         name: defer
       - name: forbidden-call-in-wg-go
+    rowserrcheck:
+      packages:
+      - github.com/jackc/pgx/v5
     sloglint:
       context: scope
       key-naming-case: snake
@@ -575,7 +638,7 @@ linters:
     - linters:
       - forbidigo
       path-except: _test\.go$
-      text: use testing/synctest, or a wait on a channel with a deadline\. A test that sleeps is slow when it passes and flaky when the machine is busy\.
+      text: use testing/synctest \(synctest\.Sleep inside its bubble\), or a wait on a channel with a deadline\. A test that sleeps is slow when it passes and flaky when the machine is busy\.
 
 formatters:
   enable:

@@ -1,6 +1,7 @@
 package flagged
 
 import (
+	"fmt"
 	"io"
 	"sort"
 	"strings"
@@ -65,4 +66,14 @@ func Touch(mu *sync.Mutex) {
 // Narrower compares after a conversion that drops bits. gosec owns it, not gocritic truncateCmp.
 func Narrower(n int64, m int8) bool {
 	return int8(n) < m // want gosec
+}
+
+// Wrap formats with a string that is not constant. govet printf and staticcheck SA1006 report it, each with cases the other misses; gocritic dynamicFmtString adds none.
+func Wrap(msg string) error {
+	return fmt.Errorf(msg) // want govet,staticcheck
+}
+
+// Mute replaces another package's error. reassign owns it, not gocritic externalErrorReassign.
+func Mute() {
+	io.EOF = nil // want reassign
 }

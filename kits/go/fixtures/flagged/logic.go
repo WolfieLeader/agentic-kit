@@ -5,6 +5,8 @@ import (
 	"strings"
 	"sync"
 	"time"
+
+	"golang.org/x/exp/constraints" // want exptostd
 )
 
 // Color is an enum.
@@ -73,6 +75,18 @@ func Area(s Shape) float64 {
 	}
 
 	return 0
+}
+
+// Sides has a default branch, which does not excuse the variant it misses.
+func Sides(s Shape) int {
+	switch s.(type) { // want gochecksumtype
+	case Circle:
+		return 0
+	case Square:
+		return 4
+	default:
+		return -1
+	}
 }
 
 // Wait multiplies two durations.
@@ -224,4 +238,13 @@ func Classify(a, b, c int, s string) string { // want gocognit
 	}
 
 	return ""
+}
+
+// Smaller uses a constraint the standard library has under another name.
+func Smaller[T constraints.Ordered](a, b T) T { // want exptostd
+	if a < b {
+		return a
+	}
+
+	return b
 }

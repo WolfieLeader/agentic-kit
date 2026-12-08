@@ -61,9 +61,14 @@ type Pick struct {
 	// itself, and paths that only look like a banned one.
 	Keep []string `yaml:"keep"`
 
-	// Call is a pattern over the full name of what is called or read, for
-	// example ^fmt\.Println$.
+	// Call is a pattern over the name of what is called or read, written
+	// with the package's name: ^fmt\.Println$, or ^time\.Time\.Local$ for a
+	// method.
 	Call string `yaml:"call"`
+	// Package is the import path of the package the call names. forbidigo
+	// matches a call by package name, so without it a ban on http.DefaultClient
+	// would report every package named http. A builtin has no package.
+	Package string `yaml:"package"`
 	// AllowIn is a path pattern where the call ban does not apply.
 	AllowIn string `yaml:"allow-in"`
 	// OnlyIn is a path pattern outside which the call ban does not apply.
@@ -514,16 +519,8 @@ func checkPick(p *Pick) []error {
 		fail("use and why take no double quote and no backslash")
 	}
 
-	if p.Call == "" && (p.AllowIn != "" || p.OnlyIn != "" || len(p.Layers) > 0) {
-		fail("allow-in, only-in and layers apply to a call ban only")
-	}
-
-	if p.AllowIn != "" && p.OnlyIn != "" {
-		fail("set allow-in or only-in, not both")
-	}
-
-	if p.Call != "" && (len(p.Covers) > 0 || len(p.Keep) > 0) {
-		fail("covers and keep apply to an import ban only")
+	for _, problem := range p.checkKind() {
+		fail("%s", problem)
 	}
 
 	for _, pattern := range []string{p.Call, p.AllowIn, p.OnlyIn} {
@@ -534,6 +531,35 @@ func checkPick(p *Pick) []error {
 
 	if err := errors.Join(p.checkPaths(), checkLayers(p.Layers)); err != nil {
 		fail("%w", err)
+	}
+
+	return problems
+}
+
+// checkKind checks that the pick sets only the fields of its kind: an import
+// ban or a call ban.
+func (p *Pick) checkKind() []string {
+	var problems []string
+
+	if p.AllowIn != "" && p.OnlyIn != "" {
+		problems = append(problems, "set allow-in or only-in, not both")
+	}
+
+	if p.Call == "" {
+		if p.AllowIn != "" || p.OnlyIn != "" || len(p.Layers) > 0 || p.Package != "" {
+			problems = append(problems, "allow-in, only-in, layers and package apply to a call ban only")
+		}
+
+		return problems
+	}
+
+	if len(p.Covers) > 0 || len(p.Keep) > 0 {
+		problems = append(problems, "covers and keep apply to an import ban only")
+	}
+
+	// A pattern with a dot names something in a package; one without names a builtin.
+	if (p.Package == "") == strings.Contains(p.Call, `\.`) {
+		problems = append(problems, "package is the import path of what the call names, and a builtin has none")
 	}
 
 	return problems

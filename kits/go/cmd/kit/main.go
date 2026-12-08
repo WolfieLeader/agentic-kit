@@ -74,6 +74,10 @@ func sync(root *os.Root, check bool, out io.Writer) error {
 		return fmt.Errorf("golangci-lint would read %s instead of %s: remove it", strings.Join(found.configs, ", "), kit.ConfigFile)
 	}
 
+	if len(found.godoclint) > 0 {
+		return fmt.Errorf("godoclint would read %s for its folder instead of %s: remove it", strings.Join(found.godoclint, ", "), kit.ConfigFile)
+	}
+
 	have, err := root.ReadFile(kit.ConfigFile)
 
 	switch {
@@ -147,17 +151,27 @@ func configExtensions() []string {
 	return []string{"json", "toml", "yaml", "yml", "properties", "props", "prop", "hcl", "tfvars", "dotenv", "env", "ini"}
 }
 
+// godoclintFiles are the files godoclint v0.11.4 reads its rules from
+// (pkg/config/default.go). golangci-lint hands it the kit's settings for the
+// module's folder; one of these in a folder below replaces them there.
+func godoclintFiles() []string {
+	return []string{".godoc-lint.yaml", ".godoc-lint.yml", ".godoc-lint.json", ".godoclint.yaml", ".godoclint.yml", ".godoclint.json"}
+}
+
 // findings are what a search of the module turns up.
 type findings struct {
 	// configs are golangci-lint configuration files other than the kit's.
 	configs []string
+	// godoclint are godoclint's own configuration files in folders below the module's.
+	godoclint []string
 	// comments are //nolint comments that go around the project file.
 	comments []string
 }
 
 // search walks the module for golangci-lint configuration files other than
 // the kit's: one next to it, or one in a folder below, which golangci-lint
-// reads first when it runs there. With code it also reads the Go files for
+// reads first when it runs there. It also finds the files godoclint reads
+// for itself. With code it also reads the Go files for
 // suppressions that go around the project file. A folder with its own go.mod
 // is another project.
 func search(module fs.FS, code bool) (findings, error) {
@@ -176,6 +190,10 @@ func search(module fs.FS, code bool) (findings, error) {
 		ext, isConfig := strings.CutPrefix(strings.ToLower(entry.Name()), ".golangci.")
 		if isConfig && slices.Contains(configExtensions(), ext) && name != kit.ConfigFile {
 			found.configs = append(found.configs, name)
+		}
+
+		if slices.Contains(godoclintFiles(), strings.ToLower(entry.Name())) && path.Dir(name) != "." {
+			found.godoclint = append(found.godoclint, name)
 		}
 
 		// The go command and golangci-lint do not read testdata.

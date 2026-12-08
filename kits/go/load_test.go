@@ -38,6 +38,7 @@ func TestLoadRejects(t *testing.T) {
     use: a returned error; only main decides to exit
     why: os.Exit skips every deferred call.
     call: ^log\.Fatal$
+    package: log
 `
 
 	tests := []struct {
@@ -102,6 +103,21 @@ func TestLoadRejects(t *testing.T) {
 			name: "both scopes on one pick", file: "picks.yaml",
 			old: "    only-in: _test\\.go$\n", new: "    only-in: _test\\.go$\n    allow-in: x\n",
 			want: "sleep-in-tests: set allow-in or only-in, not both",
+		},
+		{
+			name: "a call with no package", file: "picks.yaml",
+			old: "    package: os\n", new: "",
+			want: "os-exit: package is the import path of what the call names, and a builtin has none",
+		},
+		{
+			name: "a builtin with a package", file: "picks.yaml",
+			old: "    call: ^panic$\n", new: "    call: ^panic$\n    package: builtin\n",
+			want: "panic: package is the import path of what the call names, and a builtin has none",
+		},
+		{
+			name: "an import ban with a package", file: "picks.yaml",
+			old: "imports: [go.uber.org/atomic]", new: "imports: [go.uber.org/atomic]\n    package: sync/atomic",
+			want: "atomic: allow-in, only-in, layers and package apply to a call ban only",
 		},
 		{
 			name: "an unknown field", file: "picks.yaml",

@@ -36,7 +36,7 @@ One pick per job. What a pick replaces is banned, and the linter's message names
 
 ## Calls
 
-`forbidigo` enforces these, by the full name of what is called or read. A project's exception names a call ban by its id.
+`forbidigo` enforces these, by the import path and the name of what is called or read. A project's exception names a call ban by its id.
 
 | Id | Job | Use | Not | Why | Profiles | Where | Also banned by |
 | --- | --- | --- | --- | --- | --- | --- | --- |
@@ -47,8 +47,8 @@ One pick per job. What a pick replaces is banned, and the linter's message names
 | `os-exit` | End the process | a returned error; only main decides to exit | `^os\.Exit$` | os.Exit skips every deferred call. | all | not in `(^\|/)main\.go$` |  |
 | `root-context` | Get a context | the caller's context, or context.WithoutCancel when work must outlive the caller | `^context\.(Background\|TODO)$` | A new root context drops the caller's deadline, cancellation and trace. | all | not in `(^\|/)main\.go$\|_test\.go$` |  |
 | `default-http-client` | Send an HTTP request | an http.Client with a Timeout, passed in | `^http\.DefaultClient$` | http.DefaultClient has no timeout, and it is one variable shared by the whole process. | all | everywhere |  |
-| `local-time` | Time zones in a service | time.UTC and t.UTC(), or a zone loaded by name with time.LoadLocation | `^time\.(Local\|Time\.Local)$` | The local zone is whatever the host is set to, so the same code gives different results on different machines. | service | everywhere |  |
-| `sleep-in-tests` | Wait in a test | testing/synctest, or a wait on a channel with a deadline | `^time\.Sleep$` | A test that sleeps is slow when it passes and flaky when the machine is busy. | all | only in `_test\.go$` | ethereum-optimism/optimism, temporalio/temporal |
+| `local-time` | Time zones in a service or a library | time.UTC and t.UTC(), or a zone loaded by name with time.LoadLocation | `^time\.(Local\|Time\.Local)$` | The local zone is whatever the host is set to, so the same code gives different results on different machines. | service, library | everywhere |  |
+| `sleep-in-tests` | Wait in a test | testing/synctest (synctest.Sleep inside its bubble), or a wait on a channel with a deadline | `^time\.Sleep$` | A test that sleeps is slow when it passes and flaky when the machine is busy. | all | only in `_test\.go$` | ethereum-optimism/optimism, temporalio/temporal |
 
 ## Choices
 

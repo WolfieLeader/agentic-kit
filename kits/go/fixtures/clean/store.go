@@ -4,6 +4,7 @@ package clean
 import (
 	"context"
 	"database/sql"
+	"encoding/json/jsontext"
 	"errors"
 	"fmt"
 	"log/slog"
@@ -111,4 +112,25 @@ func Label(v any) string {
 	}
 
 	return ""
+}
+
+// Text reports whether a JSON value is a string. The enum belongs to the
+// standard library, which may add a kind: the default branch is the answer.
+func Text(value jsontext.Value) bool {
+	switch value.Kind() {
+	case jsontext.KindString:
+		return true
+	default:
+		return false
+	}
+}
+
+// Weekend reports whether a day is in the weekend.
+func Weekend(day time.Weekday) bool {
+	switch day {
+	case time.Saturday, time.Sunday:
+		return true
+	default:
+		return false
+	}
 }

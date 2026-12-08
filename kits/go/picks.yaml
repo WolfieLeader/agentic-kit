@@ -13,7 +13,11 @@
 #   covers    import paths under a banned path. A generated fixture proves each is banned.
 #   keep      import paths that must stay allowed: the pick itself and paths that only look
 #             like a banned one. A generated fixture proves each passes.
-#   call      a pattern for forbidigo over the full name of what is called or read.
+#   call      a pattern for forbidigo over the name of what is called or read, written with the
+#             package's name: ^fmt\.Println$, or ^time\.Time\.Local$ for a method.
+#   package   the import path of that package. forbidigo matches a call by package name, so the
+#             path is what keeps a ban on http.DefaultClient off a project's own package http.
+#             A builtin (panic, print) has none.
 #   allow-in  a path pattern where a call ban does not apply.
 #   only-in   a path pattern outside which a call ban does not apply.
 #   layers    the profiles a call ban is in: service, library, cli. Default: all.
@@ -303,6 +307,7 @@ picks:
     use: a *slog.Logger, or return the value
     why: A service writes structured logs, and a library does not write to standard output.
     call: ^fmt\.Print(f|ln)?$
+    package: fmt
     layers: [service, library]
     seen: [bufbuild/buf, cert-manager/cert-manager, go-gitea/gitea, hashicorp/vault]
   - id: default-logger
@@ -310,6 +315,7 @@ picks:
     use: the *slog.Logger passed to the constructor
     why: The default logger is a process-wide variable, so a test cannot capture what one component logs.
     call: ^slog\.Default$
+    package: log/slog
     allow-in: (^|/)main\.go$
   - id: panic
     job: Report a failure
@@ -322,28 +328,33 @@ picks:
     use: a returned error; only main decides to exit
     why: os.Exit skips every deferred call.
     call: ^os\.Exit$
+    package: os
     allow-in: (^|/)main\.go$
   - id: root-context
     job: Get a context
     use: the caller's context, or context.WithoutCancel when work must outlive the caller
     why: A new root context drops the caller's deadline, cancellation and trace.
     call: ^context\.(Background|TODO)$
+    package: context
     allow-in: (^|/)main\.go$|_test\.go$
   - id: default-http-client
     job: Send an HTTP request
     use: an http.Client with a Timeout, passed in
     why: http.DefaultClient has no timeout, and it is one variable shared by the whole process.
     call: ^http\.DefaultClient$
+    package: net/http
   - id: local-time
-    job: Time zones in a service
+    job: Time zones in a service or a library
     use: time.UTC and t.UTC(), or a zone loaded by name with time.LoadLocation
     why: The local zone is whatever the host is set to, so the same code gives different results on different machines.
     call: ^time\.(Local|Time\.Local)$
-    layers: [service]
+    package: time
+    layers: [service, library]
   - id: sleep-in-tests
     job: Wait in a test
-    use: testing/synctest, or a wait on a channel with a deadline
+    use: testing/synctest (synctest.Sleep inside its bubble), or a wait on a channel with a deadline
     why: A test that sleeps is slow when it passes and flaky when the machine is busy.
     call: ^time\.Sleep$
+    package: time
     only-in: _test\.go$
     seen: [ethereum-optimism/optimism, temporalio/temporal]

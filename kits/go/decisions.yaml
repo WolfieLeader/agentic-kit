@@ -50,7 +50,7 @@ linters:
     why: "It reports every call chain that reaches a new root context, including work that must outlive the request; traefik lists it as too many false positives. noctx and the root-context pick cover the common cases."
   - name: copyloopvar
     state: off
-    why: "modernize reports the same lines (forvar)."
+    why: "Since Go 1.22 each iteration has its own variable, so the copy it reports is needless and never a bug; modernize (forvar) removes it."
   - name: cyclop
     state: off
     why: "gocognit and nestif are the kit's complexity limits."
@@ -77,7 +77,7 @@ linters:
     why: "Where embedded fields sit in a struct is layout; no bug follows from it."
   - name: err113
     state: off
-    why: "It forbids errors.New and fmt.Errorf outside package-level variables; errorlint already requires errors.Is and errors.AsType."
+    why: "It reports every errors.New and fmt.Errorf inside a function, and an error that no caller matches needs no package variable."
   - name: errcheck
     state: on
     why: "An error that is dropped is a failure nobody handles. It also reports errors assigned to the blank identifier."
@@ -89,7 +89,7 @@ linters:
     why: "How error variables and types are named is taste; no bug follows from it."
   - name: errorlint
     state: on
-    why: "Comparing or type-asserting an error directly misses wrapped errors; errors.Is and errors.AsType see through %w."
+    why: "Comparing or type-asserting an error directly misses wrapped errors; errors.Is and errors.As see through %w. modernize then rewrites errors.As to errors.AsType."
   - name: exhaustive
     state: on
     why: "A switch or a map over an enum that misses a member silently does nothing for it."
@@ -100,8 +100,8 @@ linters:
     state: off
     why: "It requires every field of every struct literal; mattermost notes that leaving fields at their zero value is intentional."
   - name: exptostd
-    state: off
-    why: "depguard bans the golang.org/x/exp packages that the standard library replaced."
+    state: on
+    why: "A name in golang.org/x/exp that the standard library now has is a second way to do one job. depguard bans the packages that moved whole; this also reports constraints.Ordered, in a package the picks keep for its other constraints."
   - name: fatcontext
     state: on
     why: "A context reassigned inside a loop grows by one layer on every iteration."
@@ -122,10 +122,10 @@ linters:
     why: "The kit's pick for tests is the testing package with testify; ginkgo and gomega are banned."
   - name: gocheckcompilerdirectives
     state: on
-    why: "A misspelled //go: directive is an ordinary comment, and the compiler ignores it without a word."
+    why: "A //go: directive the compiler does not know is an ordinary comment, and the compiler ignores it without a word."
   - name: gochecknoglobals
     state: off
-    why: "It reports package variables that never change as well as the ones that do (google/osv-scanner turned it off for that); reassign reports the writes that matter."
+    why: "It reports package variables that never change as well as the ones that do (google/osv-scanner turned it off for that); reassign reports a write to another package's variable."
   - name: gochecknoinits
     state: on
     why: "An init function runs at import, cannot return an error and cannot be called from a test; a constructor called from main can."
@@ -153,13 +153,13 @@ linters:
     why: "Whether a comment ends with a period is taste; no bug follows from it."
   - name: godox
     state: on
-    why: "A TODO or FIXME left in the code is unfinished work that was reported as done; work that waits goes in the issue tracker."
+    why: "A TODO or FIXME left in the code is unfinished work that was reported as done; work that waits goes in the issue tracker. A BUG(who) note is documentation and passes."
   - name: goheader
     state: off
     why: "The kit requires no file header."
   - name: gomoddirectives
     state: on
-    why: "A go.mod names the Go release the kit targets. A replace directive applies only when its module is the main one, so whoever imports the module builds without it, and a retraction is explained."
+    why: "A go.mod names the Go release the kit targets. replace and exclude apply only when the module is the main one, so whoever imports it builds without them; godebug brings back the behavior of an older release; ignore hides a folder from ./..., and so from the linters; and a retraction is explained."
   - name: gomodguard
     state: off
     why: "Deprecated, and depguard is the kit's one import ban."
@@ -174,10 +174,10 @@ linters:
     why: "Reports security mistakes: weak cryptography, injection, unsafe file and network use."
   - name: gosmopolitan
     state: off
-    why: "Besides time.Local, which the local-time pick bans with a message that names the replacement, it reports text in non-Latin scripts, which is not a bug."
+    why: "Besides time.Local, which the local-time pick bans with a message that names the replacement, it reports string literals in Han script, which is not a bug."
   - name: govet
     state: on
-    why: "The Go team's own analyzers; every one is on except fieldalignment."
+    why: "The Go team's own analyzers. Every one is on except the few that settings.yaml turns off, each with its reason."
   - name: grouper
     state: off
     why: "How declarations are grouped is taste; no bug follows from it."
@@ -198,7 +198,7 @@ linters:
     why: "A limit on the number of methods is taste; riverqueue/river turned it off for an interface that needs more."
   - name: intrange
     state: off
-    why: "modernize reports the same lines (rangeint)."
+    why: "A loop over a range of integers reads better and counts the same; modernize (rangeint) rewrites it."
   - name: iotamixing
     state: on
     why: "In a const block that mixes iota with explicit values, iota still counts every line, so the values are easy to get wrong."
@@ -351,7 +351,7 @@ linters:
     why: "Go favors short names in short scopes, and 21 of the surveyed configurations turn it off against 4 that run it."
   - name: wastedassign
     state: off
-    why: "ineffassign reports the same lines."
+    why: "ineffassign and staticcheck SA4006 report what it reports: on its own test data every line but one, an assignment inside a loop that never ends."
   - name: whitespace
     state: off
     why: "Blank lines at the start and end of a block are layout; gofumpt already removes them in function bodies."

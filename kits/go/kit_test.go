@@ -292,7 +292,7 @@ func (f finding) String() string { return f.file + ":" + strconv.Itoa(f.line) + 
 var noFixture = map[string]string{
 	"bidichk":         "a fixture would put a bidirectional control character in this repository",
 	"clickhouselint":  "needs the types of the ClickHouse driver",
-	"gomoddirectives": "reports on go.mod; TestGoReleaseIsEnforced covers it",
+	"gomoddirectives": "reports on go.mod; TestGoModIsChecked covers it",
 	"promlinter":      "needs the types of the Prometheus client",
 	"protogetter":     "needs generated protobuf code",
 	"spancheck":       "needs the types of the OpenTelemetry tracer",
@@ -347,23 +347,35 @@ func TestFixtures(t *testing.T) {
 	}
 }
 
-// TestGoReleaseIsEnforced fails when a profile accepts a go.mod that names an
-// older Go release than the kit targets.
-func TestGoReleaseIsEnforced(t *testing.T) {
-	dir := t.TempDir()
+// TestGoModIsChecked fails when a profile accepts a go.mod that names an
+// older Go release than the kit targets, or one with a directive that changes
+// what is built or linted behind the kit's back.
+func TestGoModIsChecked(t *testing.T) {
+	const current = "module example.com/app\n\ngo 1.27.0\n"
 
-	for name, content := range map[string]string{
-		"go.mod": "module example.com/old\n\ngo 1.26.0\n",
-		"old.go": "// Package old is built for an older Go release.\npackage old\n",
+	for name, mod := range map[string]string{
+		"an older release": "module example.com/app\n\ngo 1.26.0\n",
+		"exclude":          current + "\nexclude example.com/other v1.0.0\n",
+		"godebug":          current + "\ngodebug http2client=0\n",
+		"ignore":           current + "\nignore ./legacy\n",
 	} {
-		if err := os.WriteFile(filepath.Join(dir, name), []byte(content), 0o600); err != nil {
-			t.Fatalf("write %s: %v", name, err)
-		}
-	}
+		t.Run(name, func(t *testing.T) {
+			dir := t.TempDir()
 
-	got := lint(t, ProfilePath("service"), dir, "./...")
-	if len(got) != 1 || got[0].linter != "gomoddirectives" || got[0].file != "go.mod" {
-		t.Errorf("want one gomoddirectives finding on go.mod, got %v", got)
+			for file, content := range map[string]string{
+				"go.mod": mod,
+				"app.go": "// Package app is a module with one file.\npackage app\n",
+			} {
+				if err := os.WriteFile(filepath.Join(dir, file), []byte(content), 0o600); err != nil {
+					t.Fatalf("write %s: %v", file, err)
+				}
+			}
+
+			got := lint(t, ProfilePath("service"), dir, "./...")
+			if len(got) != 1 || got[0].linter != "gomoddirectives" || got[0].file != "go.mod" {
+				t.Errorf("want one gomoddirectives finding on go.mod, got %v", got)
+			}
+		})
 	}
 }
 

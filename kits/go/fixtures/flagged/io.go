@@ -8,6 +8,10 @@ import (
 	"fmt"
 	"log/slog"
 	"net/http"
+
+	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgxpool"
+	"go.yaml.in/yaml/v4"
 )
 
 // Status never closes the response body.
@@ -82,6 +86,35 @@ func Names(ctx context.Context, db *sql.DB) ([]string, error) {
 	return names, nil
 }
 
+// PoolNames makes the same mistake with pgx, the driver the kit picks.
+func PoolNames(ctx context.Context, pool *pgxpool.Pool, team string) ([]string, error) {
+	rows, err := pool.Query(ctx, "SELECT name FROM users WHERE team = @team", pgx.NamedArgs{"team": team}) // want rowserrcheck
+	if err != nil {
+		return nil, fmt.Errorf("query: %w", err)
+	}
+
+	defer rows.Close()
+
+	var names []string
+
+	for rows.Next() {
+		var name string
+		if err := rows.Scan(&name); err != nil {
+			return nil, fmt.Errorf("scan: %w", err)
+		}
+
+		names = append(names, name)
+	}
+
+	return names, nil
+}
+
+// Digest uses a broken hash under gosec's own comment, which names no linter
+// and gives no reason.
+func Digest(data []byte) [md5.Size]byte {
+	return md5.Sum(data) // #nosec G401 // want gosec
+}
+
 // Any never closes the rows, so the connection is never returned.
 func Any(ctx context.Context, db *sql.DB) (bool, error) {
 	rows, err := db.QueryContext(ctx, "SELECT id FROM users") // want sqlclosecheck
@@ -112,6 +145,16 @@ type Event struct {
 // Encode marshals a struct without tags.
 func Encode(e Event) ([]byte, error) {
 	data, err := json.Marshal(e) // want musttag
+	if err != nil {
+		return nil, fmt.Errorf("encode: %w", err)
+	}
+
+	return data, nil
+}
+
+// EncodeYAML marshals a struct without tags with the kit's YAML pick.
+func EncodeYAML(e Event) ([]byte, error) {
+	data, err := yaml.Marshal(e) // want musttag
 	if err != nil {
 		return nil, fmt.Errorf("encode: %w", err)
 	}

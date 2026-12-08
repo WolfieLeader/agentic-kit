@@ -94,7 +94,12 @@ func (k *Kit) configuration(head, role string, picks []Pick, exceptions []map[st
 	settings["depguard"] = depguard(picks)
 	settings["forbidigo"] = forbidigo(picks)
 	// The go directive names the release the kit targets, with or without a patch number.
-	settings["gomoddirectives"] = map[string]any{"go-version-pattern": "^" + regexp.QuoteMeta(k.Go) + `(\.[0-9]+)?$`}
+	settings["gomoddirectives"] = map[string]any{
+		"go-version-pattern": "^" + regexp.QuoteMeta(k.Go) + `(\.[0-9]+)?$`,
+		"exclude-forbidden":  true,
+		"go-debug-forbidden": true,
+		"ignore-forbidden":   true,
+	}
 
 	exclusions := map[string]any{
 		"generated": "strict",
@@ -171,12 +176,19 @@ func forbidigo(picks []Pick) map[string]any {
 
 	for i := range picks {
 		if p := &picks[i]; p.Call != "" {
-			forbid = append(forbid, map[string]any{"pattern": p.Call, "msg": p.Message()})
+			// pkg is matched against the import path of what is called, which
+			// is empty for a builtin: a function of the project that is named
+			// panic, or a package of it named http, is not what the pick bans.
+			forbid = append(forbid, map[string]any{
+				"pattern": p.Call,
+				"pkg":     "^" + regexp.QuoteMeta(p.Package) + "$",
+				"msg":     p.Message(),
+			})
 		}
 	}
 
-	// With analyze-types a pattern matches the full name of what is called,
-	// whatever the import is aliased to.
+	// With analyze-types a pattern matches the package's name and the name of
+	// what is called, whatever the import is aliased to.
 	return map[string]any{"analyze-types": true, "forbid": forbid}
 }
 
@@ -300,7 +312,7 @@ func (k *Kit) stack() []byte {
 	}
 
 	fmt.Fprintf(&out, "\n## Calls\n\n")
-	fmt.Fprintf(&out, "`forbidigo` enforces these, by the full name of what is called or read. ")
+	fmt.Fprintf(&out, "`forbidigo` enforces these, by the import path and the name of what is called or read. ")
 	fmt.Fprintf(&out, "A project's exception names a call ban by its id.\n\n")
 	fmt.Fprintf(&out, "| Id | Job | Use | Not | Why | Profiles | Where | Also banned by |\n")
 	fmt.Fprintf(&out, "| --- | --- | --- | --- | --- | --- | --- | --- |\n")

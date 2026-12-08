@@ -23,6 +23,14 @@ settings:
     check: [switch, mapliteral]
     # A default branch does not excuse a missing case.
     default-signifies-exhaustive: false
+    # Except for these enums of the standard library, which the kit's own picks hand to a caller:
+    # a Go release may add a value, so the default branch is how the caller stays right.
+    # The reference file names this option ignore-enum-types; v2.15.0 itself reads ignore-types
+    # (pkg/config/linters_settings.go) and refuses the other name.
+    ignore-types: ['^encoding/json/jsontext\.Kind$', '^time\.(Weekday|Month)$']
+  gochecksumtype:
+    # A default branch does not excuse a missing variant, as for exhaustive. The linter's own default is true.
+    default-signifies-exhaustive: false
   gocognit:
     # The default is 30; golangci-lint's reference recommends 10 to 20.
     min-complexity: 20
@@ -32,11 +40,35 @@ settings:
     # disable-all would be shorter, and golangci-lint refuses it next to disabled-checks.
     enabled-tags: [diagnostic]
     disabled-tags: [style]
-    # staticcheck owns these: S1040 (sloppyTypeAssert) and SA4029 (badSorting). gosec G115 owns truncateCmp.
-    disabled-checks: [badSorting, sloppyTypeAssert, truncateCmp]
+    disabled-checks:
+      # staticcheck owns these: SA4029 (badSorting) and S1040 (sloppyTypeAssert). gosec G115 owns truncateCmp.
+      - badSorting
+      - sloppyTypeAssert
+      - truncateCmp
+      # govet printf and staticcheck SA1006 report a format string that is not constant.
+      - dynamicFmtString
+      # reassign owns a write to another package's variable.
+      - externalErrorReassign
+      # Not bugs. A package may declare its own `real` or `max`: the predeclared linter is off for
+      # the same reason. And `err = f()` for a variable declared above is not a mistake.
+      - builtinShadowDecl
+      - sloppyReassign
+  godox:
+    # Without BUG, godox's third default: `// BUG(who):` is how godoc records a known bug, and
+    # godox matches without regard to case, so it reports a line that begins "Bug reports go to".
+    keywords: [TODO, FIXME]
   gosec:
-    # errcheck owns unchecked errors; G104 reports the same lines.
-    excludes: [G104]
+    excludes:
+      # errcheck owns unchecked errors. G104 knows the same defect with its own list of calls
+      # whose error may be dropped; the kit keeps one such list.
+      - G104
+      # bidichk owns bidirectional control characters.
+      - G116
+    config:
+      global:
+        # gosec's own comment, #nosec, names no linter and needs no reason. With this it is
+        # ignored: the one suppression is //nolint:gosec, which nolintlint checks.
+        nosec: true
   govet:
     enable-all: true
     disable:
@@ -46,11 +78,14 @@ settings:
       - appends
       # staticcheck SA1028 owns a sort.Slice of something that is not a slice.
       - sortslice
+      # Reports calls of a function named in its settings, and nothing without one. forbidigo does that job.
+      - findcall
   modernize:
     # Replacing omitempty with omitzero changes the JSON a program writes.
     disable: [omitzero]
   musttag:
-    # musttag knows encoding/json v1. These are the functions of the kit's pick, encoding/json/v2.
+    # musttag knows encoding/json v1 and gopkg.in/yaml.v3. These are the functions of the kit's
+    # picks, encoding/json/v2 and go.yaml.in/yaml/v4.
     functions:
       - { name: encoding/json/v2.Marshal, tag: json, arg-pos: 0 }
       - { name: encoding/json/v2.MarshalWrite, tag: json, arg-pos: 1 }
@@ -58,12 +93,24 @@ settings:
       - { name: encoding/json/v2.Unmarshal, tag: json, arg-pos: 1 }
       - { name: encoding/json/v2.UnmarshalRead, tag: json, arg-pos: 1 }
       - { name: encoding/json/v2.UnmarshalDecode, tag: json, arg-pos: 1 }
+      - { name: go.yaml.in/yaml/v4.Marshal, tag: yaml, arg-pos: 0 }
+      - { name: go.yaml.in/yaml/v4.Unmarshal, tag: yaml, arg-pos: 1 }
+      - { name: go.yaml.in/yaml/v4.Dump, tag: yaml, arg-pos: 0 }
+      - { name: go.yaml.in/yaml/v4.Load, tag: yaml, arg-pos: 1 }
+      - { name: (*go.yaml.in/yaml/v4.Encoder).Encode, tag: yaml, arg-pos: 0 }
+      - { name: (*go.yaml.in/yaml/v4.Decoder).Decode, tag: yaml, arg-pos: 0 }
+      - { name: (*go.yaml.in/yaml/v4.Dumper).Dump, tag: yaml, arg-pos: 0 }
+      - { name: (*go.yaml.in/yaml/v4.Loader).Load, tag: yaml, arg-pos: 0 }
   nestif:
     min-complexity: 5
   nolintlint:
     allow-unused: false
     require-explanation: true
     require-specific: true
+  recvcheck:
+    # Added to the linter's own list (UnmarshalJSON, UnmarshalText and others): the method
+    # encoding/json/v2 calls to read a value, which needs a pointer receiver for the same reason.
+    exclusions: ["*.UnmarshalJSONFrom"]
   reassign:
     # Every variable of another package, not only errors (the default is EOF and Err*).
     patterns: [".*"]
@@ -74,6 +121,9 @@ settings:
       - name: defer
         arguments: [[return, immediate-recover]]
       - name: forbidden-call-in-wg-go
+  rowserrcheck:
+    # database/sql is always checked. pgx, the driver the kit picks, only when it is named.
+    packages: [github.com/jackc/pgx/v5]
   sloglint:
     # slog.Info and friends use the process-wide logger.
     no-global: all
@@ -85,7 +135,7 @@ settings:
   staticcheck:
     checks:
       - all
-      # Naming and comment style.
+      # The stylecheck group: naming, the wording of comments and error strings, the form of imports.
       - -ST*
       # Rewrites of code that is a matter of taste.
       - -QF1001

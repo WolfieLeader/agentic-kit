@@ -3,6 +3,9 @@
 # Profile: service. golangci-lint v2.15.0. LINTERS.md explains every linter, STACK.md every pick.
 version: "2"
 
+run:
+  relative-path-mode: gomod
+
 linters:
   default: none
   enable:
@@ -100,10 +103,6 @@ linters:
             pkg: github.com/thoas/go-funk/
           - desc: use math/rand/v2, or crypto/rand for anything secret. math/rand/v2 replaces math/rand.
             pkg: math/rand$
-          - desc: use context. context is in the standard library.
-            pkg: golang.org/x/net/context$
-          - desc: use context. context is in the standard library.
-            pkg: golang.org/x/net/context/
           - desc: use log/slog, with the *slog.Logger passed in. log/slog is the standard library's structured logger.
             pkg: log$
           - desc: use log/slog, with the *slog.Logger passed in. log/slog is the standard library's structured logger.
@@ -461,13 +460,19 @@ linters:
         pattern: ^context\.(Background|TODO)$
       - msg: use an http.Client with a Timeout, passed in. http.DefaultClient has no timeout, and it is one variable shared by the whole process.
         pattern: ^http\.DefaultClient$
-      - msg: use time.UTC, or a zone loaded by name with time.LoadLocation. time.Local is whatever zone the host is set to, so the same code gives different results on different machines.
-        pattern: ^time\.Local$
+      - msg: use time.UTC and t.UTC(), or a zone loaded by name with time.LoadLocation. The local zone is whatever the host is set to, so the same code gives different results on different machines.
+        pattern: ^time\.(Local|Time\.Local)$
       - msg: use testing/synctest, or a wait on a channel with a deadline. A test that sleeps is slow when it passes and flaky when the machine is busy.
         pattern: ^time\.Sleep$
     gocognit:
       min-complexity: 20
     gocritic:
+      disabled-checks:
+      - badSorting
+      - sloppyTypeAssert
+      - truncateCmp
+      disabled-tags:
+      - style
       enabled-tags:
       - diagnostic
     gomoddirectives:
@@ -478,6 +483,8 @@ linters:
     govet:
       disable:
       - fieldalignment
+      - appends
+      - sortslice
       enable-all: true
     modernize:
       disable:
@@ -531,6 +538,11 @@ linters:
       - -QF1001
       - -QF1003
       - -QF1008
+      - -SA1018
+      - -SA2001
+      - -SA4020
+      - -SA4021
+      - -SA9006
     usetesting:
       context-background: true
       context-todo: true

@@ -21,6 +21,5 @@ import (
 	_ "go.yaml.in/yaml/v4"
 	_ "golang.org/x/crypto/argon2"
 	_ "golang.org/x/exp/constraints"
-	_ "golang.org/x/net/http2"
 	_ "google.golang.org/protobuf/proto"
 )

@@ -15,3 +15,8 @@ func Report(name string) {
 func Zone() *time.Location {
 	return time.Local // want forbidigo
 }
+
+// Shown converts to the host's time zone, which differs from machine to machine.
+func Shown(t time.Time) time.Time {
+	return t.Local() // want forbidigo
+}

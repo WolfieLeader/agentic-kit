@@ -119,8 +119,6 @@ require (
 	golang.org/x/exp/maps v0.0.0
 	golang.org/x/exp/slices v0.0.0
 	golang.org/x/exp/slog v0.0.0
-	golang.org/x/net/context v0.0.0
-	golang.org/x/net/http2 v0.0.0
 	golang.org/x/xerrors v0.0.0
 	google.golang.org/grpc v0.0.0
 	google.golang.org/grpc/codes v0.0.0

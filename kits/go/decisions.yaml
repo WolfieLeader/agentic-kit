@@ -5,14 +5,17 @@
 #      the kit's tools rely on (a pick, a log format, the form of a suppression).
 #   2. Acting on a finding is nearly always right. A linter that is often wrong teaches people and
 #      agents to suppress it, and suppressions get copied.
-#   3. No other linter that is on reports the same lines.
+#   3. It is not redundant: no other linter that is on reports the same findings. Where a linter
+#      lets one check be turned off, this is decided per check, in settings.yaml. Two checks that
+#      overlap only in part both stay on: each reports bugs the other misses.
 # Layout, blank lines and naming taste belong to the formatters (gofumpt, goimports) or to nobody.
 #
 #   state: on   the linter runs. `layers` says where: base (every profile, the default), service, library or cli.
 #   state: off  the linter does not run. `why` says why not.
 #
 # The tests fail when golangci-lint has a linter that is missing here, or the other way round.
-# "Reports the same lines" was observed with the pinned version, on code written to trigger both linters.
+# "Reports the same lines" was observed with the pinned version: on code written to trigger both
+# linters, and on the test data of golangci-lint, staticcheck, go-critic, the go vet analyzers and revive.
 # Adoption figures and the reasons projects give are in atlases/go-lint/linters.md.
 # The kit targets the newest Go release and nothing older. `go` is the release a go.mod must name.
 go: "1.27"
@@ -156,7 +159,7 @@ linters:
     why: "The kit requires no file header."
   - name: gomoddirectives
     state: on
-    why: "A go.mod names the Go release the kit targets, and a replace directive that points at a local folder builds on one machine only."
+    why: "A go.mod names the Go release the kit targets. A replace directive applies only when its module is the main one, so whoever imports the module builds without it, and a retraction is explained."
   - name: gomodguard
     state: off
     why: "Deprecated, and depguard is the kit's one import ban."

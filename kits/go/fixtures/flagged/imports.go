@@ -104,7 +104,6 @@ import (
 	_ "golang.org/x/exp/maps"                               // want depguard
 	_ "golang.org/x/exp/slices"                             // want depguard
 	_ "golang.org/x/exp/slog"                               // want depguard
-	_ "golang.org/x/net/context"                            // want depguard
 	_ "golang.org/x/xerrors"                                // want depguard
 	_ "google.golang.org/grpc"                              // want depguard
 	_ "google.golang.org/grpc/codes"                        // want depguard

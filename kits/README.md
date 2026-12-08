@@ -21,7 +21,7 @@ A kit is what an agent needs to write one language well, and what a person needs
 - **Newest release only.** A kit targets the newest stable release of its language and tools, and uses everything that release has. It does not support older ones.
 - **A rule is on when it is nearly always right.** What it reports is a bug, a security hole, a leak, unfinished work, or a break of something the kit's tools rely on. A rule that is often wrong teaches people and agents to suppress it, and suppressions get copied.
 - **Formatting belongs to the formatter.** Layout and naming taste are not lint rules.
-- **One owner per finding.** When two linters report the same lines, one is on.
+- **One owner per finding.** When two rules report the same findings, one is on. Two rules that overlap only in part both stay: each reports what the other misses.
 - **One library per job.** An agent with two ways to do something uses both. The kit picks one, bans the rest, and says what to use in the message.
 - **Every message says what to do instead.**
 - **A reason is a fact.** It names what goes wrong, what was observed with the pinned tool, or what surveyed projects say. The reasons are written down next to the rule, and a rule without one does not load.

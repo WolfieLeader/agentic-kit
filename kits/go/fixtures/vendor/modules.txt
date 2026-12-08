@@ -331,12 +331,6 @@ golang.org/x/exp/slices
 # golang.org/x/exp/slog v0.0.0
 ## explicit; go 1.27
 golang.org/x/exp/slog
-# golang.org/x/net/context v0.0.0
-## explicit; go 1.27
-golang.org/x/net/context
-# golang.org/x/net/http2 v0.0.0
-## explicit; go 1.27
-golang.org/x/net/http2
 # golang.org/x/xerrors v0.0.0
 ## explicit; go 1.27
 golang.org/x/xerrors

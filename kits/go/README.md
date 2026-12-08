@@ -14,7 +14,7 @@ Targets Go 1.27 and golangci-lint v2.15.0, and nothing older.
 
 ## What the profiles enforce
 
-- **Every linter is on or off, with a reason.** A linter is on when its findings are bugs and nearly always right.
+- **Every linter is on or off, with a reason.** A linter is on when its findings are bugs and nearly always right, and no other linter already reports them.
 - **The stack**: the standard library first (`errors`, `slices`, `log/slog`, `uuid`, `encoding/json/v2`, `net/http` routing), then one library per job (pgx with sqlc, goose, connect, franz-go, valkey-go, testify). The alternatives are banned, and the message names the pick.
 - **Calls**: no `panic`, no `os.Exit` outside `main`, no root context outside `main` and tests, no process-wide logger or HTTP client, no `time.Sleep` in tests.
 - **Security**: gosec for the code (SAST). For dependencies (SCA), run `govulncheck ./...`.
@@ -32,6 +32,8 @@ golangci-lint run --config <path to>/kits/go/profiles/service.golangci.yml ./...
 golangci-lint fmt --config <path to>/kits/go/profiles/service.golangci.yml ./...
 ```
 
+A profile sets `run.relative-path-mode: gomod`: the paths in findings, and in any exclusion a project adds, are relative to the project's `go.mod`, wherever the profile file is.
+
 Installing a profile into a project, with the project's own exceptions and a check that it has not drifted, is the kit sync step of the [roadmap](../../ROADMAP.md).
 
 ## Change the kit
@@ -48,13 +50,28 @@ The tests prove that:
 - each profile reports exactly the lines the fixtures mark, and nothing in `fixtures/clean/`;
 - every linter that is on reports at least once, apart from the few listed in the test with the reason;
 - every pick is broken by a fixture, every banned path is reported, and every path a pick keeps is accepted;
+- a defect that two checks know is reported by one linter (`fixtures/flagged/owners.go`);
+- a source file with a mistake does not load: a path banned twice or under another banned path, two picks with one message, settings for a linter that is off;
+- every project a pick cites bans the same thing in the atlas;
 - a `go.mod` on an older Go release is rejected;
 - the kit's own code passes the `cli` profile;
-- online: every path in `picks.yaml` belongs to a module the Go module proxy knows.
+- online: every path in `picks.yaml` is a module the Go module proxy knows, or a folder in the newest version of one.
 
 ## Import bans are exact
 
 depguard matches a pattern as a string prefix: a ban on `github.com/pkg/errors` also bans `github.com/pkg/errorsx`, and a ban on `log` bans `log/slog`. The kit renders every banned path as two rules: the package itself (`path$`) and everything under it (`path/`). `fixtures/clean/imports.go` holds the paths that a prefix match would catch by accident.
+
+depguard also tests an import against one rule only, the nearest before it in sorted order. With rules for both `a/b` and `a/b/c`, an import of `a/b/d` is tested against `a/b/c` and passes. A banned path under another banned path therefore does not load.
+
+## One owner per finding
+
+staticcheck, govet, gocritic and gosec know some of the same defects. The profiles were run over the test data of golangci-lint, staticcheck, go-critic, the go vet analyzers and revive, and every pair of checks that reported the same line was compared. Where one check reported every line of the other, for the same defect, the other is off: `settings.yaml` names each one and its owner. Where two checks overlap only in part, both stay on, and `settings.yaml` lists the pairs.
+
+gocritic runs its `diagnostic` checks only. Naming the tag is not enough: `enabled-tags` adds to gocritic's default checks, and the defaults hold style checks, so the profiles turn the `style` tag off as well.
+
+## Known limits
+
+- musttag v0.14.0 stops the whole run with an error on `json.Unmarshal(f())`, where `f` returns both arguments. The error names musttag; pass the two values as two arguments.
 
 ## Moving to a new golangci-lint or Go
 

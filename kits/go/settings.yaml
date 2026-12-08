@@ -1,5 +1,16 @@
 # Settings shared by every profile. depguard and forbidigo are generated from picks.yaml.
 # Option names and defaults: golangci-lint v2.15.0, .golangci.reference.yml.
+#
+# One owner per finding. The profiles were run over the test data of golangci-lint v2.15.0,
+# staticcheck, go-critic, the go vet analyzers and revive. A check is off below when another check
+# reported every line it reported, for the same defect, there and on code written to vary the
+# defect; the comment names the check that keeps it, and fixtures/flagged/owners.go holds one case
+# of each. Checks that overlap only in part both stay on, because each reports bugs the other
+# misses: ineffassign with staticcheck SA4006, govet printf with SA5009 and SA1006, govet
+# unusedresult with SA4017, govet assign with SA4018, govet nilfunc with SA4031, govet ifaceassert
+# with SA5010, govet testinggoroutine with SA2002, govet lostcancel with gosec G118, gocritic
+# dupSubExpr with SA4000, and staticcheck SA1019 with a pick that bans a package its authors
+# also deprecated.
 formatters: [gofumpt, goimports]
 settings:
   errcheck:
@@ -16,15 +27,25 @@ settings:
     # The default is 30; golangci-lint's reference recommends 10 to 20.
     min-complexity: 20
   gocritic:
-    # Bugs only. The style, performance and opinionated tags stay off.
+    # Bugs only. enabled-tags adds to gocritic's default checks, and the defaults hold style checks
+    # (commentFormatting, ifElseChain, singleCaseSwitch), so the style tag is turned off as well.
+    # disable-all would be shorter, and golangci-lint refuses it next to disabled-checks.
     enabled-tags: [diagnostic]
+    disabled-tags: [style]
+    # staticcheck owns these: S1040 (sloppyTypeAssert) and SA4029 (badSorting). gosec G115 owns truncateCmp.
+    disabled-checks: [badSorting, sloppyTypeAssert, truncateCmp]
   gosec:
     # errcheck owns unchecked errors; G104 reports the same lines.
     excludes: [G104]
   govet:
     enable-all: true
-    # fieldalignment reorders struct fields to save bytes: a layout optimization, not a bug.
-    disable: [fieldalignment]
+    disable:
+      # Reorders struct fields to save bytes: a layout optimization, not a bug.
+      - fieldalignment
+      # gocritic badCall owns an append with nothing to append.
+      - appends
+      # staticcheck SA1028 owns a sort.Slice of something that is not a slice.
+      - sortslice
   modernize:
     # Replacing omitempty with omitzero changes the JSON a program writes.
     disable: [omitzero]
@@ -62,8 +83,21 @@ settings:
     static-msg: true
     key-naming-case: snake
   staticcheck:
-    # ST is naming and comment style. QF1001, QF1003 and QF1008 rewrite code that is a matter of taste.
-    checks: [all, -ST*, -QF1001, -QF1003, -QF1008]
+    checks:
+      - all
+      # Naming and comment style.
+      - -ST*
+      # Rewrites of code that is a matter of taste.
+      - -QF1001
+      - -QF1003
+      - -QF1008
+      # gocritic owns these: badCall (SA1018, SA4021), badLock (SA2001) and caseOrder (SA4020).
+      - -SA1018
+      - -SA2001
+      - -SA4020
+      - -SA4021
+      # govet shift owns a shift wider than the value.
+      - -SA9006
   usetesting:
     context-background: true
     context-todo: true

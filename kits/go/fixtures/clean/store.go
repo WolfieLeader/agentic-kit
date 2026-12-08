@@ -101,3 +101,14 @@ func Ping(ctx context.Context, client *http.Client, url string) (bool, error) {
 
 	return resp.StatusCode == http.StatusOK, nil
 }
+
+// Label names a value. A switch with one case is a matter of style, so no
+// rule reports it.
+func Label(v any) string {
+	switch v := v.(type) {
+	case string:
+		return v
+	}
+
+	return ""
+}

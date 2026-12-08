@@ -17,14 +17,16 @@
 #   allow-in  a path pattern where a call ban does not apply.
 #   only-in   a path pattern outside which a call ban does not apply.
 #   layers    the profiles a call ban is in: service, library, cli. Default: all.
-#   seen      surveyed projects that ban the same thing (atlases/go-lint/lint-patterns.md).
+#   seen      surveyed projects that ban the same thing. A test checks each against
+#             atlases/go-lint/lint-patterns.md.
 #
 # The kit targets the newest Go release and nothing older, so a pick uses whatever the standard
 # library has today. Facts about packages (maintainer, latest release, archived or not) are in
 # atlases/go-lint/toolchain.md, and were checked again on 2026-12-07.
 picks:
-  # The standard library first. A package the standard library itself marks as deprecated, such as
-  # io/ioutil, needs no pick: staticcheck reports it (SA1019).
+  # The standard library first. A package whose own authors mark it as deprecated in favor of the
+  # standard library, such as io/ioutil and golang.org/x/net/context, needs no pick: staticcheck
+  # reports it (SA1019).
   - id: errors
     job: Wrap, join and match errors
     use: errors and fmt.Errorf with %w
@@ -54,13 +56,6 @@ picks:
     imports: [math/rand$]
     keep: [math/rand/v2]
     seen: [vitessio/vitess, cilium/cilium, mattermost/mattermost, caarlos0/env, tikv/pd]
-  - id: context
-    job: Cancellation and deadlines
-    use: context
-    why: context is in the standard library.
-    imports: [golang.org/x/net/context]
-    keep: [golang.org/x/net/http2]
-    seen: [dapr/dapr, hyperledger/fabric, grafana/dskit]
   - id: logging
     job: Logging
     use: log/slog, with the *slog.Logger passed in
@@ -277,7 +272,7 @@ picks:
     imports: [github.com/golang/mock]
     covers: [github.com/golang/mock/gomock]
     keep: [go.uber.org/mock/gomock]
-    seen: [ava-labs/avalanchego, DataDog/datadog-agent]
+    seen: [ava-labs/avalanchego]
 
   # Calls.
   - id: print-builtin
@@ -285,14 +280,14 @@ picks:
     use: a *slog.Logger, or fmt.Fprint to a writer the caller passes
     why: The builtins print and println write to standard error, and the language specification does not promise to keep them.
     call: ^print(ln)?$
-    seen: [bufbuild/buf, connectrpc/connect-go, hashicorp/vault]
+    seen: [bufbuild/buf, connectrpc/connect-go, gofiber/fiber]
   - id: fmt-print
     job: Write output from a service or a library
     use: a *slog.Logger, or return the value
     why: A service writes structured logs, and a library does not write to standard output.
     call: ^fmt\.Print(f|ln)?$
     layers: [service, library]
-    seen: [bufbuild/buf, cert-manager/cert-manager, go-gitea/gitea]
+    seen: [bufbuild/buf, cert-manager/cert-manager, go-gitea/gitea, hashicorp/vault]
   - id: default-logger
     job: Get a logger
     use: the *slog.Logger passed to the constructor
@@ -304,14 +299,13 @@ picks:
     use: a returned error
     why: A panic takes the whole process down; an error lets the caller decide.
     call: ^panic$
-    seen: [moov-io/infra, connectrpc/connect-go, grafana/loki]
+    seen: [bufbuild/protovalidate-go, connectrpc/connect-go, temporalio/temporal, moov-io/infra]
   - id: os-exit
     job: End the process
     use: a returned error; only main decides to exit
     why: os.Exit skips every deferred call.
     call: ^os\.Exit$
     allow-in: (^|/)main\.go$
-    seen: [ghostunnel/ghostunnel, pulumi/pulumi]
   - id: root-context
     job: Get a context
     use: the caller's context, or context.WithoutCancel when work must outlive the caller
@@ -325,9 +319,9 @@ picks:
     call: ^http\.DefaultClient$
   - id: local-time
     job: Time zones in a service
-    use: time.UTC, or a zone loaded by name with time.LoadLocation
-    why: time.Local is whatever zone the host is set to, so the same code gives different results on different machines.
-    call: ^time\.Local$
+    use: time.UTC and t.UTC(), or a zone loaded by name with time.LoadLocation
+    why: The local zone is whatever the host is set to, so the same code gives different results on different machines.
+    call: ^time\.(Local|Time\.Local)$
     layers: [service]
   - id: sleep-in-tests
     job: Wait in a test

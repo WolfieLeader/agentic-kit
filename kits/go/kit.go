@@ -210,7 +210,30 @@ func (k *Kit) check() error {
 		}
 	}
 
-	problems = append(problems, k.checkMessages(), k.checkSettings())
+	problems = append(problems, k.checkNesting(), k.checkMessages(), k.checkSettings())
+
+	return errors.Join(problems...)
+}
+
+// checkNesting checks that no banned path is under another banned path.
+// depguard tests an import against one rule only, the nearest one before it
+// in sorted order, so a rule for a/b/c would hide a/b from an import of a/b/d.
+func (k *Kit) checkNesting() error {
+	var problems []error
+
+	for i := range k.Picks {
+		for _, path := range k.Picks[i].Imports {
+			inner := strings.TrimSuffix(path, "$")
+
+			for j := range k.Picks {
+				for _, outer := range k.Picks[j].Imports {
+					if !strings.HasSuffix(outer, "$") && strings.HasPrefix(inner, outer+"/") {
+						problems = append(problems, fmt.Errorf("picks.yaml: %s is under %s, which %s already bans", path, outer, k.Picks[j].ID))
+					}
+				}
+			}
+		}
+	}
 
 	return errors.Join(problems...)
 }
@@ -320,8 +343,18 @@ func checkPick(p *Pick) []error {
 		fail("why must be a sentence that ends with a period")
 	}
 
+	// forbidigo prints the message quoted, so a quote or a backslash in it
+	// would be escaped and the pick's exclusion would not find it.
+	if strings.ContainsAny(p.Use+p.Why, "\"\\") {
+		fail("use and why take no double quote and no backslash")
+	}
+
 	if p.Call == "" && (p.AllowIn != "" || p.OnlyIn != "" || len(p.Layers) > 0) {
 		fail("allow-in, only-in and layers apply to a call ban only")
+	}
+
+	if p.AllowIn != "" && p.OnlyIn != "" {
+		fail("set allow-in or only-in, not both")
 	}
 
 	if p.Call != "" && (len(p.Covers) > 0 || len(p.Keep) > 0) {
@@ -349,6 +382,12 @@ func (p *Pick) checkPaths() error {
 	for _, path := range slices.Concat(p.Imports, p.Covers, p.Keep) {
 		if !importPath.MatchString(path) {
 			problems = append(problems, fmt.Errorf("%q is not an import path", path))
+		}
+	}
+
+	for _, path := range slices.Concat(p.Covers, p.Keep) {
+		if strings.HasSuffix(path, "$") {
+			problems = append(problems, fmt.Errorf("%s: only a banned path ends with $", path))
 		}
 	}
 

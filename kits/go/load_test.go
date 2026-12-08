@@ -1,0 +1,174 @@
+package kit
+
+import (
+	"os"
+	"path"
+	"strings"
+	"testing"
+	"testing/fstest"
+)
+
+// sources returns the kit's three source files as a file system that a test
+// can change, keyed the way Load reads them.
+func sources(t *testing.T) fstest.MapFS {
+	t.Helper()
+
+	files := fstest.MapFS{}
+
+	for _, name := range []string{"decisions.yaml", "picks.yaml", "settings.yaml"} {
+		data, err := os.ReadFile(name)
+		if err != nil {
+			t.Fatalf("read %s: %v", name, err)
+		}
+
+		files[path.Join(dir, name)] = &fstest.MapFile{Data: data}
+	}
+
+	return files
+}
+
+// TestLoadRejects breaks one thing in the kit's sources at a time and expects
+// Load to name it.
+func TestLoadRejects(t *testing.T) {
+	t.Parallel()
+
+	const logFatal = `
+  - id: log-fatal
+    job: End the process
+    use: a returned error; only main decides to exit
+    why: os.Exit skips every deferred call.
+    call: ^log\.Fatal$
+`
+
+	tests := []struct {
+		name string
+		file string
+		old  string // the text to replace; empty appends
+		new  string
+		want string
+	}{
+		{
+			name: "a path under another banned path", file: "picks.yaml",
+			old: "imports: [go.uber.org/atomic]", new: "imports: [go.uber.org/atomic, go.uber.org/zap/zaptest$]",
+			want: "go.uber.org/zap/zaptest$ is under go.uber.org/zap, which logging already bans",
+		},
+		{
+			name: "a path banned twice", file: "picks.yaml",
+			old: "imports: [go.uber.org/atomic]", new: "imports: [go.uber.org/atomic, github.com/pkg/errors]",
+			want: "github.com/pkg/errors is banned by errors and by atomic",
+		},
+		{
+			name: "a kept path that is banned", file: "picks.yaml",
+			old: "keep: [math/rand/v2]", new: "keep: [math/rand/v2, go.uber.org/zap/zapcore]",
+			want: "go.uber.org/zap/zapcore is kept by one pick and banned by logging",
+		},
+		{
+			name: "a kept path marked exact", file: "picks.yaml",
+			old: "keep: [math/rand/v2]", new: "keep: [math/rand/v2$]",
+			want: "math/rand/v2$: only a banned path ends with $",
+		},
+		{
+			name: "two picks with one message", file: "picks.yaml",
+			new:  logFatal,
+			want: "the message of os-exit is part of the message of log-fatal",
+		},
+		{
+			name: "a quote in a message", file: "picks.yaml",
+			old: "why: os.Exit skips every deferred call.", new: `why: os.Exit skips every "deferred" call.`,
+			want: "os-exit: use and why take no double quote and no backslash",
+		},
+		{
+			name: "both scopes on one pick", file: "picks.yaml",
+			old: "    only-in: _test\\.go$\n", new: "    only-in: _test\\.go$\n    allow-in: x\n",
+			want: "sleep-in-tests: set allow-in or only-in, not both",
+		},
+		{
+			name: "an unknown field", file: "picks.yaml",
+			old: "    only-in: _test\\.go$\n", new: "    only-on: _test\\.go$\n",
+			want: "only-on",
+		},
+		{
+			name: "a state that is neither on nor off", file: "decisions.yaml",
+			old: "  - name: arangolint\n    state: off", new: "  - name: arangolint\n    state: later",
+			want: `arangolint: state is "later", want on or off`,
+		},
+		{
+			name: "settings for a generated linter", file: "settings.yaml",
+			old: "\nsettings:\n", new: "\nsettings:\n  depguard: {}\n",
+			want: "the settings of depguard are generated",
+		},
+		{
+			name: "settings for a linter that is off", file: "settings.yaml",
+			old: "\nsettings:\n", new: "\nsettings:\n  misspell: {}\n",
+			want: "misspell has settings and is not on",
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+
+			files := sources(t)
+			file := files[path.Join(dir, tt.file)]
+			text := string(file.Data)
+
+			if strings.Count(text, tt.old) != 1 && tt.old != "" {
+				t.Fatalf("%q is in %s %d times, want once", tt.old, tt.file, strings.Count(text, tt.old))
+			}
+
+			if tt.old == "" {
+				text += tt.new
+			} else {
+				text = strings.Replace(text, tt.old, tt.new, 1)
+			}
+
+			file.Data = []byte(text)
+
+			_, err := Load(files)
+			if err == nil || !strings.Contains(err.Error(), tt.want) {
+				t.Errorf("Load: got %v, want an error with %q", err, tt.want)
+			}
+		})
+	}
+}
+
+// TestProfileWithoutSettings renders a profile when settings.yaml configures
+// no linter: the generated settings still have to be written.
+func TestProfileWithoutSettings(t *testing.T) {
+	t.Parallel()
+
+	files := sources(t)
+	files[path.Join(dir, "settings.yaml")].Data = []byte("formatters: [gofumpt]\n")
+
+	k, err := Load(files)
+	if err != nil {
+		t.Fatalf("load: %v", err)
+	}
+
+	profile, err := k.Profile("service")
+	if err != nil {
+		t.Fatalf("render: %v", err)
+	}
+
+	if !strings.Contains(string(profile), "depguard:") {
+		t.Error("the profile has no depguard settings")
+	}
+}
+
+// TestStandInVersion checks that a stand-in module gets a version Go accepts
+// for its path: a major version only where the path names one.
+func TestStandInVersion(t *testing.T) {
+	t.Parallel()
+
+	for pkg, want := range map[string]string{
+		"github.com/pkg/errors":        "v0.0.0",
+		"github.com/jackc/pgx/v5":      "v5.0.0",
+		"gopkg.in/yaml.v3":             "v3.0.0",
+		"example.com/api/core/v1":      "v0.0.0",
+		"example.com/api/core/v1beta1": "v0.0.0",
+	} {
+		if got := standInVersion(pkg); got != want {
+			t.Errorf("standInVersion(%s) = %s, want %s", pkg, got, want)
+		}
+	}
+}

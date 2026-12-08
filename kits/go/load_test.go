@@ -145,9 +145,40 @@ func TestLoadRejects(t *testing.T) {
 			want: "checks.yaml: errcheck: the kit does not know how to tell this linter which checks run",
 		},
 		{
+			name: "checks of a linter that is off", file: "decisions.yaml",
+			old: "  - name: modernize\n    state: on\n", new: "  - name: modernize\n    state: off\n",
+			want: "checks.yaml: modernize has checks decided and is not on",
+		},
+		{
+			name: "a linter with checks that has none decided", file: "checks.yaml",
+			old: "\n  modernize:\n", new: "\n  mirror:\n",
+			want: "checks.yaml: modernize has checks of its own, and none is decided",
+		},
+		{
+			name: "a group with an unknown state and no checks", file: "checks.yaml",
+			old:  "    - state: off\n      why: \"Replacing omitempty with omitzero changes the JSON a program writes.\"\n      checks:\n        [omitzero]\n",
+			new:  "    - state: maybe\n      why: \"Replacing omitempty with omitzero changes the JSON a program writes.\"\n      checks: []\n",
+			want: "checks.yaml: modernize: group 2: state is \"maybe\", want on or off\nchecks.yaml: modernize: group 2 names no checks",
+		},
+		{
+			name: "a threshold that drops findings", file: "settings.yaml",
+			old: "\n  gosec:\n", new: "\n  gosec:\n    severity: high\n",
+			want: "settings.yaml: gosec: severity decides which checks report, which checks.yaml does",
+		},
+		{
+			name: "every revive rule at once", file: "settings.yaml",
+			old: "\n  revive:\n", new: "\n  revive:\n    enable-all-rules: true\n",
+			want: "settings.yaml: revive: enable-all-rules decides which checks report, which checks.yaml does",
+		},
+		{
+			name: "a revive rule that is named and disabled", file: "settings.yaml",
+			old: "      - name: datarace\n", new: "      - name: datarace\n        disabled: true\n",
+			want: "settings.yaml: revive: the rule datarace is disabled: turn it off in checks.yaml",
+		},
+		{
 			name: "settings that choose checks", file: "settings.yaml",
 			old: "\nsettings:\n", new: "\nsettings:\n  govet:\n    enable-all: true\n",
-			want: "settings.yaml: govet: enable-all chooses checks, which checks.yaml does",
+			want: "settings.yaml: govet: enable-all decides which checks report, which checks.yaml does",
 		},
 		{
 			name: "a revive rule that is not turned on", file: "settings.yaml",

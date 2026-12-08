@@ -304,7 +304,7 @@ func (k *Kit) linters(repo fs.FS) ([]byte, error) {
 func (k *Kit) checksPage(out *strings.Builder) {
 	fmt.Fprintf(out, "\n## Checks inside a linter\n\n")
 	fmt.Fprintf(out, "From `checks.yaml`. Each of these linters runs many checks, and each check is decided by name. ")
-	fmt.Fprintf(out, "A profile names the checks that run; nothing runs because it is a default or carries a tag.\n\n")
+	fmt.Fprintf(out, "A profile names the checks that run, and for modernize, which takes no such list, the ones that do not.\n\n")
 	fmt.Fprintf(out, "| Linter | On | Off |\n| --- | ---: | ---: |\n")
 
 	names := slices.Sorted(maps.Keys(k.Checks))

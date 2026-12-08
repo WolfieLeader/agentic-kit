@@ -2,8 +2,8 @@
 // configuration per role, the pages that explain every linter decision and
 // every pick, and the generated part of the fixtures.
 //
-// Run it from kits/go after changing decisions.yaml, picks.yaml or
-// settings.yaml:
+// Run it from kits/go after changing decisions.yaml, checks.yaml, picks.yaml
+// or settings.yaml:
 //
 //	go run ./cmd/render
 package main

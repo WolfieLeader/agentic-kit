@@ -6,7 +6,8 @@
 # staticcheck, go-critic, the go vet analyzers and revive. A check is off in checks.yaml when
 # another check reported every line it reported, for the same defect, there and on code written to
 # vary the defect; its reason names the check that keeps it, and fixtures/flagged/owners.go holds
-# one case of each. Checks that overlap only in part both stay on, because each reports bugs the other
+# one case of each among govet, staticcheck, gocritic and gosec. revive's rules were compared on
+# revive's own test data. Checks that overlap only in part both stay on, because each reports bugs the other
 # misses: ineffassign with staticcheck SA4006, govet printf with SA5009 and SA1006, govet
 # unusedresult with SA4017, govet assign with SA4018, govet nilfunc with SA4031, govet ifaceassert
 # with SA5010, govet testinggoroutine with SA2002, govet lostcancel with gosec G118, gocritic

@@ -177,7 +177,7 @@ linters:
     why: "Besides time.Local, which the local-time pick bans with a message that names the replacement, it reports string literals in Han script, which is not a bug."
   - name: govet
     state: on
-    why: "The Go team's own analyzers. Every one is on except the few that settings.yaml turns off, each with its reason."
+    why: "The Go team's own analyzers. checks.yaml has the ones that run and the few that do not, each with its reason."
   - name: grouper
     state: off
     why: "How declarations are grouped is taste; no bug follows from it."

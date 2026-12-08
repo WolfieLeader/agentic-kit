@@ -143,7 +143,7 @@ A profile holds the default picks and no exceptions. A profile and a synced conf
 The tests prove that:
 
 - every linter of the installed golangci-lint is decided, and the pinned versions are the installed ones;
-- every check inside govet, staticcheck, gocritic, gosec, modernize, testifylint and revive is decided, and a profile runs the ones that are on and no other;
+- every check inside govet, staticcheck, gocritic, gosec, modernize, testifylint and revive is decided, and a profile runs the ones that are on and no other (for modernize, see Known limits);
 - the generated files match their sources;
 - each profile reports exactly the lines the fixtures mark, and nothing in `fixtures/clean/`;
 - every linter that is on reports at least once, apart from the few listed in the test with the reason;
@@ -183,6 +183,7 @@ Inside those linters every check is decided by name in `checks.yaml`, and a prof
 ## Known limits
 
 - modernize takes only a list of the checks that do not run. A check a new release adds would run until the test above fails for it; for every other linter the profile lists what runs.
+- The test reads the checks of gosec, modernize and testifylint from the list golangci-lint validates a configuration against, which its authors keep by hand. A check they leave out of it is not seen: for gosec and testifylint it cannot run, because the profile names what runs, and for modernize it would.
 - Every listed build tag is set in the one run. Two files that are alternatives, one behind a tag and one behind its negation (`purego` and `!purego`) or behind two tags that exclude each other, cannot both be linted that way: the check refuses the first pair, and golangci-lint stops on the second with a type error. Such a project needs a run per set of tags, which the kit does not render yet.
 - golangci-lint lints for the platform it runs on. A file for another one (`//go:build windows`, `name_windows.go`, `!cgo`) is linted only by a run with that `GOOS`, `GOARCH` or `CGO_ENABLED`; the check does not know which platforms a project's CI covers.
 - A call ban sees names, not arguments: `time.LoadLocation("Local")` passes the ban on the local zone. So does a method reached through an embedded type, such as `Local` on a struct that embeds `time.Time`.
@@ -192,7 +193,7 @@ Inside those linters every check is decided by name in `checks.yaml`, and a prof
 - errcheck reports `defer f.Close()` on a file that was only read: it cannot tell that file from one that was written, where the error means lost data. Write `_ = f.Close()` with a `//nolint:errcheck` and the reason.
 - musttag does not know `sigs.k8s.io/yaml`, the choice for types with JSON tags.
 - rowserrcheck reports rows from pgx only in a package that imports `github.com/jackc/pgx/v5` itself. A package that reaches pgx through `pgxpool` alone is not checked.
-- `a != b` on two `time.Time` values is not reported, though it also compares the clock reading and the location. staticcheck QF1009 knows `==` only. revive's `time-equal` knows both and is off: it checks types without the module's dependencies, and in a package that imports one its findings for one file come and go between runs.
+- `a != b` on two `time.Time` values is not reported, though it also compares the clock reading and the location. staticcheck QF1009 knows `==` only. revive's `time-equal` knows both and is off: it checks types itself and cannot load a package outside the standard library, and in a package that imports one, the module's own included, its findings for one file come and go between runs.
 - musttag v0.14.0 stops the whole run with an error on `json.Unmarshal(f())`, where `f` returns both arguments. The error names musttag; pass the two values as two arguments.
 
 ## Moving to a new golangci-lint or Go

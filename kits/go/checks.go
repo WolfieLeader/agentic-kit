@@ -31,12 +31,13 @@ func checkLists() map[string]func(on, off []string) map[string]any {
 	}
 }
 
-// otherLists are the settings that would add checks to a linter or take some
-// away behind the groups: settings.yaml may not hold them.
+// otherLists are the settings that would add checks to a linter, take some
+// away or drop their findings behind the groups: settings.yaml may not hold
+// them.
 func otherLists() []string {
 	return []string{
-		"checks", "disable", "disable-all", "disabled-checks", "disabled-tags", "enable", "enable-all",
-		"enabled-checks", "enabled-tags", "excludes", "includes",
+		"checks", "confidence", "disable", "disable-all", "disabled-checks", "disabled-tags", "enable", "enable-all",
+		"enable-all-rules", "enable-default-rules", "enabled-checks", "enabled-tags", "excludes", "includes", "severity",
 	}
 }
 
@@ -79,8 +80,8 @@ func (k *Kit) settingsOf() map[string]any {
 }
 
 // checkChecks checks that checks.yaml decides the checks of the linters that
-// have their own, each check once, and that settings.yaml does not decide
-// any behind it.
+// have their own, each check once, that each of those linters is on, and that
+// settings.yaml does not decide any check behind it.
 func (k *Kit) checkChecks() error {
 	var problems []error
 
@@ -88,41 +89,62 @@ func (k *Kit) checkChecks() error {
 		problems = append(problems, fmt.Errorf("checks.yaml: "+format, args...))
 	}
 
-	for linter := range checkLists() {
+	for _, linter := range slices.Sorted(maps.Keys(checkLists())) {
 		if len(k.Checks[linter]) == 0 {
 			fail("%s has checks of its own, and none is decided", linter)
 		}
 	}
 
-	for linter, groups := range k.Checks {
+	for _, linter := range slices.Sorted(maps.Keys(k.Checks)) {
 		if _, known := checkLists()[linter]; !known {
 			fail("%s: the kit does not know how to tell this linter which checks run", linter)
 
 			continue
 		}
 
-		seen := map[string]bool{}
-
-		for i, group := range groups {
-			switch {
-			case group.State != stateOn && group.State != stateOff:
-				fail("%s: group %d: state is %q, want on or off", linter, i+1, group.State)
-			case !sentence(group.Why):
-				fail("%s: group %d: why must be a sentence that ends with a period", linter, i+1)
-			case len(group.Checks) == 0:
-				fail("%s: group %d names no checks", linter, i+1)
-			}
-
-			for _, check := range group.Checks {
-				if seen[check] {
-					fail("%s: %s is decided twice", linter, check)
-				}
-
-				seen[check] = true
-			}
+		// A linter that is off runs none of its checks, whatever its groups say.
+		if !slices.ContainsFunc(k.Decisions, func(d Decision) bool { return d.Name == linter && d.State == stateOn }) {
+			fail("%s has checks decided and is not on", linter)
 		}
 
+		problems = append(problems, checkGroups(linter, k.Checks[linter]))
 		problems = append(problems, k.checkOtherLists(linter))
+	}
+
+	return errors.Join(problems...)
+}
+
+// checkGroups checks the groups of one linter: a state, a reason and at
+// least one check each, and no check in two groups.
+func checkGroups(linter string, groups []Group) error {
+	var problems []error
+
+	fail := func(format string, args ...any) {
+		problems = append(problems, fmt.Errorf("checks.yaml: "+linter+": "+format, args...))
+	}
+
+	seen := map[string]bool{}
+
+	for i, group := range groups {
+		if group.State != stateOn && group.State != stateOff {
+			fail("group %d: state is %q, want on or off", i+1, group.State)
+		}
+
+		if !sentence(group.Why) {
+			fail("group %d: why must be a sentence that ends with a period", i+1)
+		}
+
+		if len(group.Checks) == 0 {
+			fail("group %d names no checks", i+1)
+		}
+
+		for _, check := range group.Checks {
+			if seen[check] {
+				fail("%s is decided twice", check)
+			}
+
+			seen[check] = true
+		}
 	}
 
 	return errors.Join(problems...)
@@ -137,7 +159,7 @@ func (k *Kit) checkOtherLists(linter string) error {
 
 	for _, key := range otherLists() {
 		if _, set := own[key]; set {
-			problems = append(problems, fmt.Errorf("settings.yaml: %s: %s chooses checks, which checks.yaml does", linter, key))
+			problems = append(problems, fmt.Errorf("settings.yaml: %s: %s decides which checks report, which checks.yaml does", linter, key))
 		}
 	}
 
@@ -152,6 +174,10 @@ func (k *Kit) checkOtherLists(linter string) error {
 		fields, _ := rule.(map[string]any)
 		name, _ := fields["name"].(string)
 		rules = append(rules, name)
+
+		if _, set := fields["disabled"]; set {
+			problems = append(problems, fmt.Errorf("settings.yaml: revive: the rule %s is disabled: turn it off in checks.yaml", name))
+		}
 	}
 
 	slices.Sort(rules)

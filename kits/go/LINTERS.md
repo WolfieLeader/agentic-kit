@@ -57,7 +57,7 @@ Every linter of golangci-lint v2.15.0 is on or off here, with the reason: 52 on,
 | `goprintffuncname` | off | It is a naming rule; govet's printf check detects printf wrappers whatever they are called. | Checks that printf-like functions are named with `f` at the end. | 65 | 47 | 4 |
 | `gosec` | on: all | Reports security mistakes: weak cryptography, injection, unsafe file and network use. | Inspects source code for security problems. | 121 | 106 | 11 |
 | `gosmopolitan` | off | Besides time.Local, which the local-time pick bans with a message that names the replacement, it reports string literals in Han script, which is not a bug. | Report certain i18n/l10n anti-patterns in your Go codebase. | 23 | 8 | 8 |
-| `govet` | on: all | The Go team's own analyzers. Every one is on except the few that settings.yaml turns off, each with its reason. | Vet examines Go source code and reports suspicious constructs. It is roughly the same as 'go vet' and uses its passes. | 268 | 165 | 3 |
+| `govet` | on: all | The Go team's own analyzers. checks.yaml has the ones that run and the few that do not, each with its reason. | Vet examines Go source code and reports suspicious constructs. It is roughly the same as 'go vet' and uses its passes. | 268 | 165 | 3 |
 | `grouper` | off | How declarations are grouped is taste; no bug follows from it. | Analyze expression groups. | 35 | 14 | 1 |
 | `iface` | off | Its default check reports two interfaces with the same methods, which mattermost keeps on purpose for type safety. | Detect the incorrect use of interfaces, helping developers avoid interface pollution. | 33 | 12 | 2 |
 | `importas` | off | It enforces configured import aliases, and the kit configures none. | Enforces consistent import aliases. | 66 | 44 | 1 |
@@ -124,7 +124,7 @@ Every linter of golangci-lint v2.15.0 is on or off here, with the reason: 52 on,
 
 ## Checks inside a linter
 
-From `checks.yaml`. Each of these linters runs many checks, and each check is decided by name. A profile names the checks that run; nothing runs because it is a default or carries a tag.
+From `checks.yaml`. Each of these linters runs many checks, and each check is decided by name. A profile names the checks that run, and for modernize, which takes no such list, the ones that do not.
 
 | Linter | On | Off |
 | --- | ---: | ---: |
@@ -167,7 +167,7 @@ From `checks.yaml`. Each of these linters runs many checks, and each check is de
 
 | Decision | Checks | Why |
 | --- | --- | --- |
-| on | `asmdecl`, `assign`, `atomic`, `bools`, `buildtag`, `cgocall`, `composites`, `copylocks`, `defers`, `directive`, `errorsas`, `framepointer`, `hostport`, `httpresponse`, `ifaceassert`, `inline`, `lostcancel`, `nilfunc`, `printf`, `shift`, `sigchanyzer`, `slog`, `stdmethods`, `stdversion`, `stringintconv`, `structtag`, `testinggoroutine`, `tests`, `timeformat`, `unmarshal`, `unreachable`, `unsafeptr`, `unusedresult`, `waitgroup` | The analyzers go vet runs by default: each reports a mistake the compiler accepts. |
+| on | `asmdecl`, `assign`, `atomic`, `bools`, `buildtag`, `cgocall`, `composites`, `copylocks`, `defers`, `directive`, `errorsas`, `framepointer`, `hostport`, `httpresponse`, `ifaceassert`, `inline`, `lostcancel`, `nilfunc`, `printf`, `shift`, `sigchanyzer`, `slog`, `stdmethods`, `stdversion`, `stringintconv`, `structtag`, `testinggoroutine`, `tests`, `timeformat`, `unmarshal`, `unreachable`, `unsafeptr`, `unusedresult`, `waitgroup` | The go vet analyzers golangci-lint runs by default: each reports a mistake the compiler accepts. |
 | on | `atomicalign`, `deepequalerrors`, `httpmux`, `nilness`, `reflectvaluecompare`, `unusedwrite` | Outside go vet's default set, and each reports a bug: an atomic value at an unaligned address, errors compared with reflect.DeepEqual, a routing pattern an older Go release reads differently, a nil pointer that is used, reflect.Value compared with ==, and a write to a copy that is never read. |
 | on | `shadow` | A variable declared again in an inner scope hides the outer one, and code after it reads the wrong value; go vet leaves it out of its default set, and a run on two real services reported nothing. |
 | off | `fieldalignment` | It reorders struct fields to save bytes: a layout optimization, not a bug. |
@@ -187,8 +187,8 @@ From `checks.yaml`. Each of these linters runs many checks, and each check is de
 
 | Decision | Checks | Why |
 | --- | --- | --- |
-| on | `datarace`, `defer`, `forbidden-call-in-wg-go` | Each reports a bug no other linter here reports: a data race on a captured variable, a deferred call that does not do what it reads as, and a call that ends the process inside WaitGroup.Go. |
-| on | `unreachable-code` | A statement after t.Fatal, t.Fatalf or t.FailNow never runs. govet unreachable reports the ones after a return or a panic, and does not know these three. |
+| on | `datarace`, `defer`, `forbidden-call-in-wg-go` | Each reports a bug no other linter here reports: a named result written from a goroutine, a deferred call that does not do what it reads as, and a call that ends the process inside WaitGroup.Go. |
+| on | `unreachable-code` | A statement after t.Fatal, t.Fatalf or t.FailNow never runs, and govet unreachable does not know those calls. It takes any value named t, b or f for a test, and after a return it reports the return where govet reports the line below. |
 | off | `add-constant`, `bare-return`, `blank-imports`, `comment-spacings`, `confusing-naming`, `confusing-results`, `context-as-argument`, `dot-imports`, `duplicated-imports`, `early-return`, `empty-lines`, `enforce-map-style`, `enforce-repeated-arg-type-style`, `enforce-slice-style`, `enforce-switch-style`, `epoch-naming`, `error-naming`, `error-return`, `error-strings`, `exported`, `filename-format`, `flag-parameter`, `get-return`, `if-return`, `import-alias-naming`, `import-shadowing`, `increment-decrement`, `indent-error-flow`, `multiline-if-init`, `nested-structs`, `package-comments`, `package-directory-mismatch`, `package-naming`, `receiver-naming`, `superfluous-else`, `time-naming`, `unexported-naming`, `unexported-return`, `var-naming` | Naming, comments, layout and the order of code: taste, and no bug follows. |
 | off | `bool-literal-in-expr`, `errorf`, `range`, `redundant-build-tag`, `redundant-import-alias`, `redundant-test-main-exit`, `unnecessary-if`, `unnecessary-stmt`, `use-any`, `use-slices-concat`, `use-slices-sort`, `use-waitgroup-go`, `useless-break`, `useless-fallthrough`, `var-declaration` | Each asks for a shorter or newer form with the same behaviour, which is no bug; staticcheck's simplifications and modernize are the kit's checks of that kind. |
 | off | `call-to-gc`, `inefficient-map-lookup`, `optimize-operands-order`, `unnecessary-format`, `use-errors-new` | Speed: the code is right as written. |
@@ -200,22 +200,22 @@ From `checks.yaml`. Each of these linters runs many checks, and each check is de
 | off | `context-keys-type`, `identical-ifelseif-conditions` | staticcheck owns each: SA1029 a context key of a basic type, SA4014 a condition repeated in an if chain. |
 | off | `identical-branches`, `identical-switch-conditions` | gocritic owns each: dupBranchBody two branches with one body, dupCase a case written twice. |
 | off | `use-fmt-print` | forbidigo owns print and println. |
-| off | `unhandled-error` | errcheck owns a dropped error, with the kit's one list of calls whose error may be dropped; this rule adds writes to a strings.Builder, which never fail. |
+| off | `unhandled-error` | errcheck owns a dropped error, with the kit's one list of calls whose error may be dropped; this rule adds the calls errcheck leaves out: writes to a strings.Builder, a bytes.Buffer or a hash, which never fail, and fmt.Fprintln to os.Stderr. |
 | off | `unchecked-type-assertion` | forcetypeassert owns an assertion without ok; this rule adds `v, _ := x.(T)`, which takes the zero value on purpose. |
 | off | `unused-parameter` | unparam owns a parameter that can go; this rule adds the ones an interface or a callback type fixes, where the only fix is a rename to _. |
 | off | `unconditional-recursion` | staticcheck SA5007 owns a function that only calls itself; this rule adds one that starts itself again with a go statement, which is a loop. |
 | off | `modifies-value-receiver` | staticcheck SA4005 owns a write to a value receiver that is lost; this rule adds a copy that is changed and then used, which is legal. |
 | off | `constant-logical-expr` | staticcheck SA4000 and gocritic dupSubExpr report an expression with the same operand on both sides; this rule also calls f != f on a float, the test for NaN, always false. |
-| off | `deep-exit` | forbidigo bans os.Exit and depguard the log package; what is left is flag.Parse outside main, which this rule also reports in a helper of the main package. |
+| off | `deep-exit` | forbidigo bans os.Exit and depguard the log package; what is left is syscall.Exit, and flag.Parse or flag.ExitOnError outside main, which this rule also reports in a helper of the main package. |
 | off | `struct-tag` | govet structtag and staticcheck SA5008 report a malformed tag; this rule reports the options of encoding/json/v2, the json the kit picks, as unknown. |
-| off | `empty-block` | staticcheck SA9003 and SA5002 report an empty branch and an empty loop that spins; this rule adds a branch that holds only a comment, which is legal. |
+| off | `empty-block` | staticcheck SA9003 and SA5002 report an empty branch and an empty loop that spins; this rule adds a branch left empty before an else, a counted loop with no body and a range loop that only sets its variable, which do nothing wrong. |
 | off | `marshal-receiver` | It reports an Unmarshal method on a value receiver, which loses what it read, and also a Marshal method on a pointer receiver, which encoding/json/v2 calls and whose fix recvcheck reports. It has no setting to keep the first alone. |
 | off | `time-date` | It reports time.Date(y, m+1, 0, ...), the way to the last day of a month. |
 | off | `unsecure-url-scheme` | An http:// literal is also a namespace or the identifier of a schema, which no request is sent to. |
 | off | `identical-ifelseif-branches`, `identical-switch-branches` | Two conditions that lead to the same code are a mapping the author wrote out, and joining them changes nothing the program does. |
 | off | `redefines-builtin-id` | Legal Go that is no mistake: a package may declare its own max or new. gocritic builtinShadowDecl and the predeclared linter are off for the same reason. |
 | off | `unused-receiver` | A method that does not use its receiver is how a type implements an interface. |
-| off | `time-equal` | Its findings come and go between runs. revive checks the types of a package itself, without the module's dependencies; when that fails, the first file to ask gets no findings, and which file is first changes. staticcheck QF1009 reports == on a time.Time, and nothing here reports !=. |
+| off | `time-equal` | Its findings come and go between runs. revive checks the types of a package itself and cannot load a package outside the standard library, the module's own included; when one is imported, the first file to ask gets no findings, and which file is first changes. staticcheck QF1009 reports == on a time.Time, and nothing here reports !=. |
 
 ### staticcheck
 
@@ -228,10 +228,11 @@ From `checks.yaml`. Each of these linters runs many checks, and each check is de
 | on | `SA5000`, `SA5001`, `SA5002`, `SA5003`, `SA5004`, `SA5005`, `SA5007`, `SA5008`, `SA5009`, `SA5010`, `SA5012` | Correctness: an assignment to a nil map, an empty loop that spins, a Close deferred before its error is checked. |
 | on | `SA9001`, `SA9002`, `SA9003`, `SA9004`, `SA9005`, `SA9007`, `SA9008`, `SA9009`, `SA9010` | Dubious constructs that are most likely wrong: a defer in a range loop, an empty branch. |
 | on | `S1000`, `S1001`, `S1002`, `S1003`, `S1004`, `S1005`, `S1006`, `S1007`, `S1008`, `S1009`, `S1010`, `S1011`, `S1012`, `S1016`, `S1017`, `S1018`, `S1019`, `S1020`, `S1021`, `S1023`, `S1024`, `S1025`, `S1028`, `S1029`, `S1030`, `S1031`, `S1032`, `S1033`, `S1034`, `S1035`, `S1036`, `S1037`, `S1038`, `S1039`, `S1040` | Each reports a longer way to write what the language or the standard library has one short form for; the kit has one way to write a thing, as it has one pick per job. |
-| on | `QF1002`, `QF1004`, `QF1005`, `QF1006`, `QF1007`, `QF1009`, `QF1010`, `QF1012` | Rewrites with one right result: strings.ReplaceAll, time.Time.Equal in place of ==, fmt.Fprintf in place of Write with Sprintf. |
+| on | `QF1009`, `QF1010` | Each reports a likely bug: == on a time.Time, which also compares the clock reading and the location, and a slice of bytes printed as numbers. |
+| on | `QF1002`, `QF1004`, `QF1005`, `QF1006`, `QF1007`, `QF1012` | Each asks for a shorter form with the same behaviour, as the simplifications above do: a tagged switch, strings.ReplaceAll, a multiplication for math.Pow, a loop condition for an if with a break, a declaration with its value, fmt.Fprintf for Write with Sprintf. |
 | off | `SA6000`, `SA6001`, `SA6002`, `SA6003`, `SA6005`, `SA6006` | Performance: the code is right as written. mirror and gocritic's performance checks are off for the same reason. |
 | off | `ST1000`, `ST1001`, `ST1003`, `ST1005`, `ST1006`, `ST1008`, `ST1011`, `ST1012`, `ST1013`, `ST1015`, `ST1016`, `ST1017`, `ST1018`, `ST1019`, `ST1020`, `ST1021`, `ST1022`, `ST1023` | The stylecheck group: naming, the wording of comments and error strings, the form of imports. |
-| off | `QF1001`, `QF1003`, `QF1008`, `QF1011` | Rewrites that are a matter of taste: De Morgan's law, an if chain as a switch, an embedded field left out of a selector, a type left out of a declaration. |
+| off | `QF1001`, `QF1003`, `QF1008`, `QF1011` | Rewrites to a form that is different and not plainly better: De Morgan's law, an if chain as a switch, an embedded field left out of a selector, a type left out of a declaration. |
 | off | `SA1018` | gocritic badCall owns a strings.Replace that replaces nothing. |
 | off | `SA2001` | gocritic badLock owns a lock that is released at once. |
 | off | `SA4020` | gocritic caseOrder owns a case that can never match. |

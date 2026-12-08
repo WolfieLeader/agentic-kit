@@ -2,7 +2,9 @@
 #
 # decisions.yaml turns a linter on. Seven of the linters that are on run many checks each, and a
 # check is decided like a linter: on when what it reports is a bug, acting on it is nearly always
-# right, and no other check that is on reports the same.
+# right, and no other check that is on reports the same. Three sets are on and report no bug:
+# staticcheck's simplifications, six of its quick fixes, and modernize. Each asks for the shorter
+# or newer form of a thing, and its group says so.
 #
 #   state   on or off.
 #   why     one sentence of fact, for every check of the group.
@@ -16,7 +18,7 @@
 checks:
   govet:
     - state: on
-      why: "The analyzers go vet runs by default: each reports a mistake the compiler accepts."
+      why: "The go vet analyzers golangci-lint runs by default: each reports a mistake the compiler accepts."
       checks:
         [asmdecl, assign, atomic, bools, buildtag, cgocall, composites, copylocks, defers, directive,
          errorsas, framepointer, hostport, httpresponse, ifaceassert, inline, lostcancel, nilfunc,
@@ -87,9 +89,13 @@ checks:
          S1016, S1017, S1018, S1019, S1020, S1021, S1023, S1024, S1025, S1028, S1029, S1030, S1031,
          S1032, S1033, S1034, S1035, S1036, S1037, S1038, S1039, S1040]
     - state: on
-      why: "Rewrites with one right result: strings.ReplaceAll, time.Time.Equal in place of ==, fmt.Fprintf in place of Write with Sprintf."
+      why: "Each reports a likely bug: == on a time.Time, which also compares the clock reading and the location, and a slice of bytes printed as numbers."
       checks:
-        [QF1002, QF1004, QF1005, QF1006, QF1007, QF1009, QF1010, QF1012]
+        [QF1009, QF1010]
+    - state: on
+      why: "Each asks for a shorter form with the same behaviour, as the simplifications above do: a tagged switch, strings.ReplaceAll, a multiplication for math.Pow, a loop condition for an if with a break, a declaration with its value, fmt.Fprintf for Write with Sprintf."
+      checks:
+        [QF1002, QF1004, QF1005, QF1006, QF1007, QF1012]
     - state: off
       why: "Performance: the code is right as written. mirror and gocritic's performance checks are off for the same reason."
       checks:
@@ -100,7 +106,7 @@ checks:
         [ST1000, ST1001, ST1003, ST1005, ST1006, ST1008, ST1011, ST1012, ST1013, ST1015, ST1016,
          ST1017, ST1018, ST1019, ST1020, ST1021, ST1022, ST1023]
     - state: off
-      why: "Rewrites that are a matter of taste: De Morgan's law, an if chain as a switch, an embedded field left out of a selector, a type left out of a declaration."
+      why: "Rewrites to a form that is different and not plainly better: De Morgan's law, an if chain as a switch, an embedded field left out of a selector, a type left out of a declaration."
       checks:
         [QF1001, QF1003, QF1008, QF1011]
     - state: off
@@ -239,11 +245,11 @@ checks:
         [suite-thelper]
   revive:
     - state: on
-      why: "Each reports a bug no other linter here reports: a data race on a captured variable, a deferred call that does not do what it reads as, and a call that ends the process inside WaitGroup.Go."
+      why: "Each reports a bug no other linter here reports: a named result written from a goroutine, a deferred call that does not do what it reads as, and a call that ends the process inside WaitGroup.Go."
       checks:
         [datarace, defer, forbidden-call-in-wg-go]
     - state: on
-      why: "A statement after t.Fatal, t.Fatalf or t.FailNow never runs. govet unreachable reports the ones after a return or a panic, and does not know these three."
+      why: "A statement after t.Fatal, t.Fatalf or t.FailNow never runs, and govet unreachable does not know those calls. It takes any value named t, b or f for a test, and after a return it reports the return where govet reports the line below."
       checks:
         [unreachable-code]
     - state: off
@@ -302,7 +308,7 @@ checks:
       checks:
         [use-fmt-print]
     - state: off
-      why: "errcheck owns a dropped error, with the kit's one list of calls whose error may be dropped; this rule adds writes to a strings.Builder, which never fail."
+      why: "errcheck owns a dropped error, with the kit's one list of calls whose error may be dropped; this rule adds the calls errcheck leaves out: writes to a strings.Builder, a bytes.Buffer or a hash, which never fail, and fmt.Fprintln to os.Stderr."
       checks:
         [unhandled-error]
     - state: off
@@ -326,7 +332,7 @@ checks:
       checks:
         [constant-logical-expr]
     - state: off
-      why: "forbidigo bans os.Exit and depguard the log package; what is left is flag.Parse outside main, which this rule also reports in a helper of the main package."
+      why: "forbidigo bans os.Exit and depguard the log package; what is left is syscall.Exit, and flag.Parse or flag.ExitOnError outside main, which this rule also reports in a helper of the main package."
       checks:
         [deep-exit]
     - state: off
@@ -334,7 +340,7 @@ checks:
       checks:
         [struct-tag]
     - state: off
-      why: "staticcheck SA9003 and SA5002 report an empty branch and an empty loop that spins; this rule adds a branch that holds only a comment, which is legal."
+      why: "staticcheck SA9003 and SA5002 report an empty branch and an empty loop that spins; this rule adds a branch left empty before an else, a counted loop with no body and a range loop that only sets its variable, which do nothing wrong."
       checks:
         [empty-block]
     - state: off
@@ -362,6 +368,6 @@ checks:
       checks:
         [unused-receiver]
     - state: off
-      why: "Its findings come and go between runs. revive checks the types of a package itself, without the module's dependencies; when that fails, the first file to ask gets no findings, and which file is first changes. staticcheck QF1009 reports == on a time.Time, and nothing here reports !=."
+      why: "Its findings come and go between runs. revive checks the types of a package itself and cannot load a package outside the standard library, the module's own included; when one is imported, the first file to ask gets no findings, and which file is first changes. staticcheck QF1009 reports == on a time.Time, and nothing here reports !=."
       checks:
         [time-equal]

@@ -150,9 +150,16 @@ func TestEveryCheckIsDecided(t *testing.T) {
 		}
 	}
 
+	enabled := k.Enabled("service")
+
 	for linter := range checkLists() {
 		_, debug := debugLists[linter]
 		_, verify := verifiedLists[linter]
+
+		// golangci-lint prints a linter's checks when it builds the linter, on or not.
+		if !slices.ContainsFunc(enabled, func(d Decision) bool { return d.Name == linter }) {
+			t.Errorf("%s has checks of its own, and the profile does not run it", linter)
+		}
 
 		if !debug && !verify {
 			t.Errorf("%s has checks of its own, and this test does not ask golangci-lint for them", linter)

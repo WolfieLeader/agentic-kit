@@ -1,0 +1,37 @@
+name: Go kit
+
+# Every pull request: the check reads every file of the repository.
+on:
+  pull_request:
+  push:
+    branches: [main]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: go-kit-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  check:
+    name: Check
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          # The secret scan reads every commit.
+          fetch-depth: 0
+      # Go, golangci-lint and the other tools, at the versions tools.tsv pins.
+      - name: Install the tools
+        run: |
+          PREFIX="$RUNNER_TEMP/tools" sh tools/ubuntu.sh
+          echo "$RUNNER_TEMP/tools/bin" >> "$GITHUB_PATH"
+      # The kit checks itself with the command a project runs.
+      - name: Check
+        working-directory: kits/go
+        run: go run ./cmd/kit check
+        env:
+          KIT_ONLINE: "1"

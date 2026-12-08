@@ -1,0 +1,395 @@
+// Command kit keeps a project's golangci-lint configuration in step with the
+// Go kit.
+//
+// A project describes its use of the kit in agentic-kit.yaml, next to its
+// go.mod: its role, the choices it takes, and its exceptions. Run from that
+// folder:
+//
+//	kit sync          writes .golangci.yml
+//	kit sync -check   fails when .golangci.yml is not what sync would write,
+//	                  when a //nolint comment goes around agentic-kit.yaml,
+//	                  or when golangci-lint skips a file that agentic-kit.yaml
+//	                  does not account for
+//	kit check         runs every check of the project: sync -check, the
+//	                  linters, the tests, and the scans for secrets and for
+//	                  vulnerable dependencies
+//	kit check -fast   runs the checks that only read files
+//	kit hooks         writes git hooks: check -fast before a commit, check
+//	                  before a push
+package main
+
+import (
+	"bytes"
+	"context"
+	"errors"
+	"flag"
+	"fmt"
+	"io"
+	"io/fs"
+	"os"
+	"path"
+	"slices"
+	"strings"
+
+	kit "github.com/WolfieLeader/agentic-kit/kits/go"
+)
+
+const usage = "usage: kit sync [-check] | kit check [-fast] | kit hooks"
+
+func main() {
+	if err := run(context.Background(), os.Args[1:], ".", os.Stdout); err != nil {
+		fmt.Fprintln(os.Stderr, "kit:", err)
+		os.Exit(1)
+	}
+}
+
+func run(ctx context.Context, args []string, dir string, out io.Writer) error {
+	if len(args) == 0 {
+		return errors.New(usage)
+	}
+
+	// Each command has at most one flag.
+	flags := flag.NewFlagSet("kit", flag.ContinueOnError)
+	flags.SetOutput(io.Discard)
+
+	var on *bool
+
+	switch args[0] {
+	case "sync":
+		on = flags.Bool("check", false, "fail when "+kit.ConfigFile+" is not what sync would write")
+	case "check":
+		on = flags.Bool("fast", false, "run the checks that only read files")
+	case "hooks":
+		on = new(bool)
+	default:
+		return errors.New(usage)
+	}
+
+	if err := flags.Parse(args[1:]); err != nil || flags.NArg() > 0 {
+		return errors.New(usage)
+	}
+
+	switch args[0] {
+	case "check":
+		return check(ctx, dir, *on, out)
+	case "hooks":
+		return hooks(ctx, dir, out)
+	}
+
+	root, err := os.OpenRoot(dir)
+	if err != nil {
+		return fmt.Errorf("open the project folder: %w", err)
+	}
+
+	return errors.Join(sync(root, *on, out), root.Close())
+}
+
+// sync renders the project's configuration and writes it, or with check
+// compares it with the one in the folder and reads the code for //nolint
+// comments that go around the project file.
+func sync(root *os.Root, check bool, out io.Writer) error {
+	project, want, err := render(root)
+	if err != nil {
+		return err
+	}
+
+	// A plain sync writes the configuration; only the check reads the code.
+	if !check {
+		project = nil
+	}
+
+	found, err := search(root.FS(), project)
+	if err != nil {
+		return err
+	}
+
+	if len(found.configs) > 0 {
+		return fmt.Errorf("golangci-lint would read %s instead of %s: remove it", strings.Join(found.configs, ", "), kit.ConfigFile)
+	}
+
+	if len(found.godoclint) > 0 {
+		return fmt.Errorf("godoclint would read %s instead of %s: remove it", strings.Join(found.godoclint, ", "), kit.ConfigFile)
+	}
+
+	have, err := root.ReadFile(kit.ConfigFile)
+
+	switch {
+	case errors.Is(err, fs.ErrNotExist) && check:
+		return fmt.Errorf("%s is missing: run `kit sync`", kit.ConfigFile)
+	case errors.Is(err, fs.ErrNotExist):
+	case err != nil:
+		return fmt.Errorf("read %s: %w", kit.ConfigFile, err)
+	case !bytes.HasPrefix(have, []byte(kit.ConfigMarker)):
+		return fmt.Errorf("%s was not written by kit sync: move what the project still needs into %s as exceptions, then remove it",
+			kit.ConfigFile, kit.ProjectFile)
+	case check:
+		return checked(have, want, found, out)
+	case bytes.Equal(have, want):
+		return say(out, "%s is up to date\n", kit.ConfigFile)
+	}
+
+	if err = root.WriteFile(kit.ConfigFile, want, 0o644); err != nil {
+		return fmt.Errorf("write %s: %w", kit.ConfigFile, err)
+	}
+
+	return say(out, "wrote %s\n", kit.ConfigFile)
+}
+
+// checked reports everything the check found, in one run: whoever fixes one
+// kind of problem sees the others too.
+func checked(have, want []byte, found findings, out io.Writer) error {
+	var problems []error
+
+	if !bytes.Equal(have, want) {
+		problems = append(problems, fmt.Errorf("%s is not what the kit renders from %s: run `kit sync` and review the change.\n%s",
+			kit.ConfigFile, kit.ProjectFile, difference(have, want)))
+	}
+
+	if len(found.comments) > 0 {
+		problems = append(problems, fmt.Errorf("the check refuses these //nolint comments:\n%s", strings.Join(found.comments, "\n")))
+	}
+
+	if len(found.unlinted) > 0 {
+		problems = append(problems, fmt.Errorf("%s does not say what golangci-lint leaves out:\n%s", kit.ProjectFile, strings.Join(found.unlinted, "\n")))
+	}
+
+	if err := errors.Join(problems...); err != nil {
+		return err
+	}
+
+	return say(out, "%s is up to date\n", kit.ConfigFile)
+}
+
+func say(out io.Writer, format string, args ...any) error {
+	if _, err := fmt.Fprintf(out, format, args...); err != nil {
+		return fmt.Errorf("write the result: %w", err)
+	}
+
+	return nil
+}
+
+// render reads the project file and returns it with the configuration the
+// kit renders from it.
+func render(root *os.Root) (*kit.Project, []byte, error) {
+	// Paths in the configuration are relative to go.mod, so both files live next to it.
+	if _, err := root.Stat("go.mod"); err != nil {
+		return nil, nil, fmt.Errorf("no go.mod here: run kit in the folder of the project's go.mod (%w)", err)
+	}
+
+	source, err := root.ReadFile(kit.ProjectFile)
+	if errors.Is(err, fs.ErrNotExist) {
+		return nil, nil, fmt.Errorf("no %s here. Write one next to go.mod, for example:\n\ngo:\n  role: service\n\nThe roles are %s",
+			kit.ProjectFile, strings.Join(kit.Roles(), ", "))
+	}
+
+	if err != nil {
+		return nil, nil, fmt.Errorf("read %s: %w", kit.ProjectFile, err)
+	}
+
+	project, err := kit.ParseProject(source)
+	if err != nil {
+		return nil, nil, err
+	}
+
+	k, err := kit.Built()
+	if err != nil {
+		return nil, nil, fmt.Errorf("load the kit: %w", err)
+	}
+
+	config, err := k.Config(project)
+
+	return project, config, err
+}
+
+// configExtensions are the file types golangci-lint v2.15.0 looks for, in the
+// order it tries them in a folder (viper v1.12.0, SupportedExts). The kit's
+// .golangci.yml comes after json, toml and yaml, so each of those would be
+// read instead of it.
+func configExtensions() []string {
+	return []string{"json", "toml", "yaml", "yml", "properties", "props", "prop", "hcl", "tfvars", "dotenv", "env", "ini"}
+}
+
+// godoclintFiles are the files godoclint v0.11.4 reads its rules from
+// (pkg/config/default.go). It looks for one before it takes the settings
+// golangci-lint hands it (pkg/config/builder.go): next to go.mod the file
+// replaces the kit's settings for the module, and in a folder below, there.
+func godoclintFiles() []string {
+	return []string{".godoc-lint.yaml", ".godoc-lint.yml", ".godoc-lint.json", ".godoclint.yaml", ".godoclint.yml", ".godoclint.json"}
+}
+
+// findings are what a search of the module turns up.
+type findings struct {
+	// configs are golangci-lint configuration files other than the kit's.
+	configs []string
+	// godoclint are godoclint's own configuration files.
+	godoclint []string
+	// comments are //nolint comments that go around the project file.
+	comments []string
+	// unlinted are files golangci-lint does not lint and the project file
+	// does not account for, and entries of the project file that account for
+	// nothing.
+	unlinted []string
+}
+
+// search walks the module for golangci-lint configuration files other than
+// the kit's: one next to it, or one in a folder below, which golangci-lint
+// reads first when it runs there. It also finds the files godoclint reads
+// for itself. With a project it also reads the Go files: for suppressions
+// that go around the project file, and for files that golangci-lint does not
+// lint. A folder with its own go.mod is another project.
+func search(module fs.FS, project *kit.Project) (findings, error) {
+	var (
+		found            findings
+		generated, plain []string
+	)
+
+	err := fs.WalkDir(module, ".", func(name string, entry fs.DirEntry, err error) error {
+		if err != nil {
+			return err
+		}
+
+		if entry.IsDir() {
+			return skipped(module, name)
+		}
+
+		// A file system that ignores case finds .Golangci.JSON for golangci-lint too.
+		ext, isConfig := strings.CutPrefix(strings.ToLower(entry.Name()), ".golangci.")
+		if isConfig && slices.Contains(configExtensions(), ext) && name != kit.ConfigFile {
+			found.configs = append(found.configs, name)
+		}
+
+		if slices.Contains(godoclintFiles(), strings.ToLower(entry.Name())) {
+			found.godoclint = append(found.godoclint, name)
+		}
+
+		if project == nil || path.Ext(name) != ".go" || unbuilt(name) {
+			return nil
+		}
+
+		source, err := fs.ReadFile(module, name)
+		if err != nil {
+			return err
+		}
+
+		head := readHeader(name, source)
+		if head.generated {
+			generated = append(generated, name)
+
+			return nil
+		}
+
+		plain = append(plain, name)
+
+		if why := head.unlinted(project.Tags); why != "" {
+			found.unlinted = append(found.unlinted, name+": "+why)
+		}
+
+		found.comments = append(found.comments, suppressions(name, source)...)
+
+		return nil
+	})
+	if err != nil {
+		return findings{}, fmt.Errorf("search the module: %w", err)
+	}
+
+	if project != nil {
+		found.unlinted = append(found.unlinted, unlisted(project, generated, plain)...)
+	}
+
+	return found, nil
+}
+
+// unbuilt reports whether the go command leaves a file out of ./..., and so
+// golangci-lint too: a file or a folder whose name begins with _ or a dot,
+// and a testdata folder (`go help packages`).
+func unbuilt(name string) bool {
+	return slices.ContainsFunc(strings.Split(name, "/"), func(element string) bool {
+		return element == "testdata" || strings.HasPrefix(element, "_") || strings.HasPrefix(element, ".")
+	})
+}
+
+// unlisted compares the files of the module with the ones the project lists
+// as generated. golangci-lint lints no file with the "Code generated" line,
+// so a file that carries it and is not listed is code nobody checks. A
+// pattern covers generated files and nothing else: one that matches a file
+// without the line would let that file take the line and go unchecked.
+func unlisted(project *kit.Project, generated, plain []string) []string {
+	var (
+		problems []string
+		used     = map[string]bool{}
+		wide     = map[string]bool{}
+	)
+
+	for _, name := range generated {
+		patterns := project.GeneratedBy(name)
+		if len(patterns) == 0 {
+			problems = append(problems, fmt.Sprintf("%s: carries the \"Code generated\" line, and no pattern under generated names it: "+
+				"add one if a generator writes this file, or remove the line", name))
+		}
+
+		for _, pattern := range patterns {
+			used[pattern] = true
+		}
+	}
+
+	for _, name := range plain {
+		for _, pattern := range project.GeneratedBy(name) {
+			if !wide[pattern] {
+				problems = append(problems, fmt.Sprintf("generated: %q also matches %s, which does not carry the \"Code generated\" line: "+
+					"name the generated files only", pattern, name))
+			}
+
+			wide[pattern] = true
+		}
+	}
+
+	for _, pattern := range project.Generated {
+		if !used[pattern] && !wide[pattern] {
+			problems = append(problems, fmt.Sprintf("generated: %q matches no generated file: remove it", pattern))
+		}
+	}
+
+	return problems
+}
+
+// skipped returns fs.SkipDir for a folder that holds no code of this module:
+// version control, dependencies, and other modules.
+func skipped(module fs.FS, name string) error {
+	if name == "." {
+		return nil
+	}
+
+	if slices.Contains([]string{".git", "vendor", "node_modules"}, path.Base(name)) {
+		return fs.SkipDir
+	}
+
+	if _, err := fs.Stat(module, path.Join(name, "go.mod")); err == nil {
+		return fs.SkipDir
+	}
+
+	return nil
+}
+
+// difference shows the first line where two configurations differ.
+func difference(have, want []byte) string {
+	haveLines, wantLines := strings.Split(string(have), "\n"), strings.Split(string(want), "\n")
+
+	for i := range max(len(haveLines), len(wantLines)) {
+		var a, b string
+
+		if i < len(haveLines) {
+			a = haveLines[i]
+		}
+
+		if i < len(wantLines) {
+			b = wantLines[i]
+		}
+
+		if a != b {
+			// Quoted, so a difference in white space or in line endings shows.
+			return fmt.Sprintf("line %d\n  in the file: %q\n  rendered:    %q", i+1, a, b)
+		}
+	}
+
+	return ""
+}

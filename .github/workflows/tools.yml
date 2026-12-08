@@ -1,0 +1,48 @@
+name: Tools
+
+on:
+  pull_request:
+    paths:
+      - tools/**
+      - kits/go/decisions.yaml
+      - .github/workflows/tools.yml
+  push:
+    branches: [main]
+    paths:
+      - tools/**
+      - kits/go/decisions.yaml
+      - .github/workflows/tools.yml
+
+permissions:
+  contents: read
+
+concurrency:
+  group: tools-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  install:
+    name: Install on ${{ matrix.runner }}
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 10
+    strategy:
+      fail-fast: false
+      matrix:
+        runner: [ubuntu-24.04, ubuntu-24.04-arm]
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Check the lists
+        run: sh tools/check.sh
+      - name: Install
+        run: |
+          PREFIX="$RUNNER_TEMP/tools" sh tools/ubuntu.sh
+          echo "$RUNNER_TEMP/tools/bin" >> "$GITHUB_PATH"
+      - name: Check that every tool runs
+        run: sh tools/check.sh installed "$RUNNER_TEMP/tools/bin"
+      - name: Lint the scripts with the installed tools
+        run: |
+          shellcheck tools/*.sh
+          shfmt -d tools/*.sh
+          actionlint

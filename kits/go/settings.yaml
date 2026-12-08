@@ -1,0 +1,143 @@
+# Settings shared by every profile. depguard and forbidigo are generated from picks.yaml, and
+# which checks run inside a linter from checks.yaml.
+# Option names and defaults: golangci-lint v2.15.0, .golangci.reference.yml.
+#
+# One owner per finding. The profiles were run over the test data of golangci-lint v2.15.0,
+# staticcheck, go-critic, the go vet analyzers and revive. A check is off in checks.yaml when
+# another check reported every line it reported, for the same defect, there and on code written to
+# vary the defect; its reason names the check that keeps it, and fixtures/flagged/owners.go holds
+# one case of each among govet, staticcheck, gocritic and gosec. revive's rules were compared on
+# revive's own test data. Checks that overlap only in part both stay on, because each reports bugs the other
+# misses: ineffassign with staticcheck SA4006, govet printf with SA5009 and SA1006, govet
+# unusedresult with SA4017, govet assign with SA4018, govet nilfunc with SA4031, govet ifaceassert
+# with SA5010, govet testinggoroutine with SA2002, govet lostcancel with gosec G118, gocritic
+# dupSubExpr with SA4000, govet unreachable with revive unreachable-code, and staticcheck SA1019
+# with a pick that bans a package its authors also deprecated.
+formatters: [gofumpt, goimports]
+settings:
+  errcheck:
+    # An error dropped on purpose is written `_ = f()` with a //nolint:errcheck and its reason.
+    check-blank: true
+    # Calls whose error nobody can act on, added to errcheck's own list. Without them the only
+    # answer to a finding is a suppression, and suppressions get copied.
+    exclude-functions:
+      # A body or a stream that was read loses nothing when its Close fails. This is for a value
+      # whose type is io.ReadCloser, such as the body of a response. A file is an *os.File and
+      # stays checked, whether it was written or read: errcheck cannot tell which.
+      - (io.ReadCloser).Close
+      # Close does not change Rows.Err, which says what went wrong and which rowserrcheck requires.
+      - (*database/sql.Rows).Close
+      # A deferred Rollback after Commit returns ErrTxDone or ErrTxClosed and does nothing:
+      # database/sql's own example defers it, and pgx documents it as safe.
+      - (*database/sql.Tx).Rollback
+      - (github.com/jackc/pgx/v5.Tx).Rollback
+      # A handler whose write fails has sent the status and has no one to tell: most often the
+      # client has gone.
+      - (net/http.ResponseWriter).Write
+      - io.WriteString(net/http.ResponseWriter)
+      - fmt.Fprint(net/http.ResponseWriter)
+      - fmt.Fprintf(net/http.ResponseWriter)
+      - fmt.Fprintln(net/http.ResponseWriter)
+      # A Format method has no error to return.
+      - (fmt.State).Write
+      - io.WriteString(fmt.State)
+      - fmt.Fprint(fmt.State)
+      - fmt.Fprintf(fmt.State)
+      - fmt.Fprintln(fmt.State)
+      # A directory handle holds no data to lose.
+      - (*os.Root).Close
+    # forcetypeassert owns unchecked type assertions: its message says what is wrong.
+    check-type-assertions: false
+  exhaustive:
+    # golangci-lint's reference file still writes `map`; v2.15.0 itself wants `mapliteral` and warns about `map`.
+    check: [switch, mapliteral]
+    # A default branch does not excuse a missing case.
+    default-signifies-exhaustive: false
+    # Except for these enums of the standard library. A Go release may add a jsontext.Kind, so
+    # the default branch is how a caller stays right; and a switch that names a few weekdays or
+    # months and a default is how such code is written.
+    # The reference file names this option ignore-enum-types. v2.15.0 reads that name with a
+    # warning that ignore-types replaced it, and `config verify` refuses it.
+    ignore-types: ['^encoding/json/jsontext\.Kind$', '^time\.(Weekday|Month)$']
+  gochecksumtype:
+    # A default branch does not excuse a missing variant, as for exhaustive. The linter's own default is true.
+    default-signifies-exhaustive: false
+  gocognit:
+    # The default is 30; golangci-lint's reference recommends 10 to 20.
+    min-complexity: 20
+  godox:
+    # Without BUG, godox's third default: `// BUG(who):` is how godoc records a known bug, and
+    # godox matches without regard to case, so it reports a line that begins "Bug reports go to".
+    keywords: [TODO, FIXME]
+  gosec:
+    config:
+      global:
+        # gosec's own comment, #nosec, names no linter and needs no reason. With this it is
+        # ignored: the one suppression is //nolint:gosec, which nolintlint checks.
+        nosec: true
+  musttag:
+    # musttag knows encoding/json v1 and gopkg.in/yaml.v3. These are the functions of the kit's
+    # picks, encoding/json/v2 and go.yaml.in/yaml/v4.
+    functions:
+      - { name: encoding/json/v2.Marshal, tag: json, arg-pos: 0 }
+      - { name: encoding/json/v2.MarshalWrite, tag: json, arg-pos: 1 }
+      - { name: encoding/json/v2.MarshalEncode, tag: json, arg-pos: 1 }
+      - { name: encoding/json/v2.Unmarshal, tag: json, arg-pos: 1 }
+      - { name: encoding/json/v2.UnmarshalRead, tag: json, arg-pos: 1 }
+      - { name: encoding/json/v2.UnmarshalDecode, tag: json, arg-pos: 1 }
+      - { name: go.yaml.in/yaml/v4.Marshal, tag: yaml, arg-pos: 0 }
+      - { name: go.yaml.in/yaml/v4.Unmarshal, tag: yaml, arg-pos: 1 }
+      - { name: go.yaml.in/yaml/v4.Dump, tag: yaml, arg-pos: 0 }
+      - { name: go.yaml.in/yaml/v4.Load, tag: yaml, arg-pos: 1 }
+      - { name: (*go.yaml.in/yaml/v4.Encoder).Encode, tag: yaml, arg-pos: 0 }
+      - { name: (*go.yaml.in/yaml/v4.Decoder).Decode, tag: yaml, arg-pos: 0 }
+      - { name: (*go.yaml.in/yaml/v4.Dumper).Dump, tag: yaml, arg-pos: 0 }
+      - { name: (*go.yaml.in/yaml/v4.Loader).Load, tag: yaml, arg-pos: 0 }
+  nestif:
+    min-complexity: 5
+  nolintlint:
+    allow-unused: false
+    require-explanation: true
+    require-specific: true
+  recvcheck:
+    # Added to the linter's own list (UnmarshalJSON, UnmarshalText and others): the method
+    # encoding/json/v2 calls to read a value, which needs a pointer receiver for the same reason.
+    exclusions: ["*.UnmarshalJSONFrom"]
+  reassign:
+    # Every variable of another package, not only errors (the default is EOF and Err*).
+    patterns: [".*"]
+  revive:
+    # Naming a rule turns revive's default rules off. checks.yaml has the reason of each; the rules
+    # here are the ones it turns on, with their arguments.
+    rules:
+      - name: datarace
+      - name: defer
+        arguments: [[return, immediate-recover]]
+      - name: forbidden-call-in-wg-go
+      - name: unreachable-code
+  rowserrcheck:
+    # database/sql is always checked. pgx, the driver the kit picks, only when it is named.
+    packages: [github.com/jackc/pgx/v5]
+  sloglint:
+    # slog.Info and friends use the process-wide logger.
+    no-global: all
+    # With a context in scope, InfoContext carries its trace and request values.
+    context: scope
+    # A message built at run time cannot be grouped or searched.
+    static-msg: true
+    key-naming-case: snake
+  usetesting:
+    context-background: true
+    context-todo: true
+    os-chdir: true
+    os-create-temp: true
+    os-mkdir-temp: true
+    os-setenv: true
+    os-temp-dir: true
+exclusions:
+  # Tests branch on many cases and build insecure fixtures on purpose.
+  - path: _test\.go$
+    linters: [gocognit, gosec]
+  # Setting flag.Usage is how the flag package documents changing a command's help text.
+  - linters: [reassign]
+    text: reassigning variable Usage in other package flag

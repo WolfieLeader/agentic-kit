@@ -1,0 +1,378 @@
+# Every linter of the pinned golangci-lint, decided.
+#
+# A linter is on when all three hold:
+#   1. What it reports is a bug, a security hole, a leak, unfinished work, or a break of something
+#      the kit's tools rely on (a pick, a log format, the form of a suppression).
+#   2. Acting on a finding is nearly always right. A linter that is often wrong teaches people and
+#      agents to suppress it, and suppressions get copied.
+#   3. It is not redundant: no other linter that is on reports the same findings. Where a linter
+#      has checks of its own, each is decided by name, in checks.yaml. Two checks that
+#      overlap only in part both stay on: each reports bugs the other misses.
+# Two exceptions to point 1, each a closed list. Points 2 and 3 hold for both.
+#   - Form. The kit holds code to the current form of the language, as it holds a job to one
+#     library. modernize (the analyzers behind `go fix`, atlases/go-lint/toolchain.md),
+#     staticcheck's simplifications (S1) and six of its quick fixes are on for that. No other
+#     check that only asks for another spelling is on: unconvert, usestdlibvars and the style
+#     checks of gocritic and revive are off.
+#   - Size. gocognit and nestif limit how hard a function is to follow. Every other limit on
+#     size or complexity is off: cyclop, funlen, gocyclo, maintidx, lll and revive's limits.
+# A check joins a list by a change to this paragraph.
+# Layout, blank lines and naming taste belong to the formatters (gofumpt, goimports) or to nobody.
+#
+#   state: on   the linter runs. `layers` says where: base (every profile, the default), service, library or cli.
+#   state: off  the linter does not run. `why` says why not.
+#
+# The tests fail when golangci-lint has a linter that is missing here, or the other way round.
+# "Reports the same lines" was observed with the pinned version: on code written to trigger both
+# linters, and on the test data of golangci-lint, staticcheck, go-critic, the go vet analyzers and revive.
+# Adoption figures and the reasons projects give are in atlases/go-lint/linters.md.
+# The kit targets the newest Go release and nothing older. `go` is the release a go.mod must name.
+go: "1.27"
+golangci-lint: v2.15.0
+linters:
+  - name: arangolint
+    state: off
+    why: "By its own description it holds opinionated practices for the ArangoDB client, not bugs; a project that uses ArangoDB decides on it then."
+  - name: asasalint
+    state: off
+    why: "In golangci-lint v2.15.0 it reports a []any passed as one variadic argument only when both functions spell the type interface{}; it misses every case written with any."
+  - name: asciicheck
+    state: on
+    why: "An identifier with a look-alike non-ASCII letter is a different identifier."
+  - name: bidichk
+    state: on
+    why: "Bidirectional control characters make code read differently from how it compiles."
+  - name: bodyclose
+    state: on
+    why: "A response body that is never closed leaks its connection."
+  - name: canonicalheader
+    state: off
+    why: "It suggests spellings such as X-Request-ID, which is not what http.CanonicalHeaderKey produces (X-Request-Id); http.Header.Get canonicalizes the key anyway."
+  - name: clickhouselint
+    state: on
+    why: "Reports mistakes with the ClickHouse driver's API. No effect in code that does not import it."
+  - name: containedctx
+    state: on
+    why: "A context stored in a struct outlives the call it belongs to; pass it as the first parameter."
+  - name: contextcheck
+    state: off
+    why: "It reports every call chain that reaches a new root context, including work that must outlive the request; traefik lists it as too many false positives. noctx and the root-context pick cover the common cases."
+  - name: copyloopvar
+    state: off
+    why: "Since Go 1.22 each iteration has its own variable, so the copy it reports is needless and never a bug; modernize (forvar) removes it."
+  - name: cyclop
+    state: off
+    why: "gocognit and nestif are the kit's complexity limits."
+  - name: decorder
+    state: off
+    why: "The order of declarations is taste; no bug follows from it."
+  - name: depguard
+    state: on
+    why: "Enforces the kit's picks: importing a replaced package fails, and the message names the pick."
+  - name: dogsled
+    state: off
+    why: "Several blank identifiers in one assignment is taste; no bug follows from it."
+  - name: dupl
+    state: off
+    why: "It reports code that is alike on purpose, such as table tests; traefik calls it too strict and form3tech-oss/f1 notes its false positives."
+  - name: dupword
+    state: off
+    why: "A repeated word in a comment is not a bug, and some repeats are right."
+  - name: durationcheck
+    state: on
+    why: "Multiplying two time.Duration values multiplies their units too: two seconds times one second is not two seconds."
+  - name: embeddedstructfieldcheck
+    state: off
+    why: "Where embedded fields sit in a struct is layout; no bug follows from it."
+  - name: err113
+    state: off
+    why: "It reports every errors.New inside a function and every fmt.Errorf without %w, and an error that no caller matches needs no package variable."
+  - name: errcheck
+    state: on
+    why: "An error that is dropped is a failure nobody handles. It also reports errors assigned to the blank identifier."
+  - name: errchkjson
+    state: off
+    why: "It knows encoding/json v1 only, and the kit's pick is encoding/json/v2."
+  - name: errname
+    state: off
+    why: "How error variables and types are named is taste; no bug follows from it."
+  - name: errorlint
+    state: on
+    why: "Comparing or type-asserting an error directly misses wrapped errors; errors.Is and errors.As see through %w. modernize then rewrites errors.As to errors.AsType."
+  - name: exhaustive
+    state: on
+    why: "A switch or a map over an enum that misses a member silently does nothing for it."
+  - name: exhaustruct
+    state: off
+    why: "Deprecated; exhaustruct_v5 replaces it."
+  - name: exhaustruct_v5
+    state: off
+    why: "It requires every field of every struct literal; mattermost notes that leaving fields at their zero value is intentional."
+  - name: exptostd
+    state: off
+    why: "depguard bans the golang.org/x/exp packages that moved to the standard library whole, and govet (inline) reports constraints.Ordered, which its package marks //go:fix inline; with exptostd on, both lines are reported twice."
+  - name: fatcontext
+    state: on
+    why: "A context reassigned inside a loop grows by one layer on every iteration."
+  - name: forbidigo
+    state: on
+    why: "Enforces the kit's picks for calls: the message names what to call instead."
+  - name: forcetypeassert
+    state: on
+    why: "An unchecked type assertion panics on the wrong type. errcheck can report the same line, but its message there is \"Error return value is not checked\"."
+  - name: funcorder
+    state: off
+    why: "The order of functions is taste; no bug follows from it."
+  - name: funlen
+    state: off
+    why: "gocognit and nestif are the kit's complexity limits; length alone says little."
+  - name: ginkgolinter
+    state: off
+    why: "The kit's pick for tests is the testing package with testify; ginkgo and gomega are banned."
+  - name: gocheckcompilerdirectives
+    state: on
+    why: "A //go: directive the compiler does not know is an ordinary comment, and the compiler ignores it without a word. It reports one that is followed by an argument."
+  - name: gochecknoglobals
+    state: off
+    why: "It reports package variables that never change as well as the ones that do (google/osv-scanner turned it off for that); reassign reports a write to another package's variable."
+  - name: gochecknoinits
+    state: on
+    why: "An init function runs at import, cannot return an error and cannot be called from a test; a constructor called from main can."
+  - name: gochecksumtype
+    state: on
+    why: "A type switch over a sum type (marked //sumtype:decl) that misses a variant silently does nothing for it."
+  - name: gocognit
+    state: on
+    why: "Limits how hard a function is to follow. docker/compose replaced gocyclo with it because cyclomatic complexity charges a flat guard clause the same as a nested branch."
+  - name: goconst
+    state: off
+    why: "It asks for a constant wherever a string repeats; connectrpc/connect-go lists it as too many false positives."
+  - name: gocritic
+    state: on
+    why: "Its diagnostic checks report code that is almost certainly wrong. Its style, performance and opinionated checks are off."
+  - name: gocyclo
+    state: off
+    why: "gocognit and nestif are the kit's complexity limits."
+  - name: godoclint
+    state: on
+    layers: [library]
+    why: "pkg.go.dev renders doc comments as a library's reference, and tools read a Deprecated: paragraph only in its standard form."
+  - name: godot
+    state: off
+    why: "Whether a comment ends with a period is taste; no bug follows from it."
+  - name: godox
+    state: on
+    why: "A TODO or FIXME left in the code is unfinished work that was reported as done; work that waits goes in the issue tracker. A BUG(who) note is documentation and passes."
+  - name: goheader
+    state: off
+    why: "The kit requires no file header."
+  - name: gomoddirectives
+    state: on
+    why: "A go.mod names the Go release the kit targets. replace and exclude apply only when the module is the main one, so whoever imports it builds without them; godebug changes how the runtime behaves, most often back to an older release; ignore hides a folder from ./..., and so from the linters; and a retraction is explained. A project that needs one writes an exception."
+  - name: gomodguard
+    state: off
+    why: "Deprecated, and depguard is the kit's one import ban."
+  - name: gomodguard_v2
+    state: off
+    why: "depguard is the kit's one import ban; two lists of banned modules would drift apart."
+  - name: goprintffuncname
+    state: off
+    why: "It is a naming rule; govet's printf check detects printf wrappers whatever they are called."
+  - name: gosec
+    state: on
+    why: "Reports security mistakes: weak cryptography, injection, unsafe file and network use."
+  - name: gosmopolitan
+    state: off
+    why: "Besides time.Local, which the local-time pick bans with a message that names the replacement, it reports string literals in Han script, which is not a bug."
+  - name: govet
+    state: on
+    why: "The Go team's own analyzers. checks.yaml has the ones that run and the few that do not, each with its reason."
+  - name: grouper
+    state: off
+    why: "How declarations are grouped is taste; no bug follows from it."
+  - name: iface
+    state: off
+    why: "Its default check reports two interfaces with the same methods, which mattermost keeps on purpose for type safety."
+  - name: importas
+    state: off
+    why: "It enforces configured import aliases, and the kit configures none."
+  - name: inamedparam
+    state: off
+    why: "Whether interface methods name their parameters is taste; no bug follows from it."
+  - name: ineffassign
+    state: on
+    why: "An assignment whose value is never read usually means the wrong variable was used."
+  - name: interfacebloat
+    state: off
+    why: "A limit on the number of methods is taste; riverqueue/river turned it off for an interface that needs more."
+  - name: intrange
+    state: off
+    why: "A loop over a range of integers reads better and counts the same; modernize (rangeint) rewrites it."
+  - name: iotamixing
+    state: on
+    why: "In a const block that mixes iota with explicit values, iota still counts every line, so the values are easy to get wrong."
+  - name: ireturn
+    state: off
+    why: "Returning an interface is often right; connectrpc/connect-go notes the advice to return structs is not ironclad."
+  - name: lll
+    state: off
+    why: "Line length is the formatter's business, and gofumpt does not limit it."
+  - name: loggercheck
+    state: off
+    why: "govet's slog analyzer reports the same lines for log/slog, the kit's logger."
+  - name: maintidx
+    state: off
+    why: "gocognit and nestif are the kit's complexity limits."
+  - name: makezero
+    state: on
+    why: "append to a slice made with a non-zero length leaves the zero values in front."
+  - name: mirror
+    state: off
+    why: "Choosing between the bytes and strings variant of a function saves an allocation; no bug follows from it."
+  - name: misspell
+    state: off
+    why: "A typo in a comment is not a bug, and a spelling check belongs on every file of a project, not only on Go files."
+  - name: mnd
+    state: off
+    why: "It reports every unnamed number; connectrpc/connect-go notes that status codes are clearer than constants."
+  - name: modernize
+    state: on
+    why: "Reports code that the current Go release has a simpler form for, and offers the fix."
+  - name: musttag
+    state: on
+    why: "A struct that is marshaled without field tags ties the wire format to Go field names, so a rename breaks it."
+  - name: nakedret
+    state: off
+    why: "A bare return with named results is legal Go, and no bug follows from one."
+  - name: nestif
+    state: on
+    why: "Deeply nested if statements hide the main path of a function; return early instead."
+  - name: nilerr
+    state: on
+    why: "Returning nil after finding a non-nil error hides the failure from the caller."
+  - name: nilnesserr
+    state: on
+    why: "Returning a different error variable, which is nil, after checking another one hides the failure."
+  - name: nilnil
+    state: on
+    why: "Returning a nil value with a nil error forces every caller to check for nil a second time."
+  - name: nlreturn
+    state: off
+    why: "Blank lines are the formatter's business."
+  - name: noctx
+    state: on
+    why: "A request or a query sent without a context cannot be cancelled and has no deadline."
+  - name: noinlineerr
+    state: off
+    why: "It forbids `if err := f(); err != nil`, which is idiomatic Go and keeps err in the smallest scope."
+  - name: nolintlint
+    state: on
+    why: "A suppression names its linter and gives a reason, and a suppression that suppresses nothing is removed."
+  - name: nonamedreturns
+    state: off
+    why: "Named results are legal Go and sometimes the clearest form; connectrpc/connect-go notes that named returns are fine."
+  - name: nosprintfhostport
+    state: on
+    why: "A host and a port joined with Sprintf break on IPv6 addresses; net.JoinHostPort handles them."
+  - name: paralleltest
+    state: off
+    why: "It demands t.Parallel in every test, and some tests cannot run in parallel; tparallel reports the inconsistent uses."
+  - name: perfsprint
+    state: off
+    why: "It trades fmt.Sprintf for faster calls; crossplane values readability more than performance that has not been measured."
+  - name: prealloc
+    state: off
+    why: "Preallocating a slice is an optimization; traefik lists it as too many false positives."
+  - name: predeclared
+    state: off
+    why: "Shadowing a predeclared name is legal Go; mattermost keeps a variable named copy on purpose."
+  - name: promlinter
+    state: on
+    why: "Prometheus metric names follow rules that dashboards and alerts rely on. No effect in code without Prometheus."
+  - name: protogetter
+    state: on
+    why: "Reading a field of a nil protobuf message panics; the generated getter returns the zero value."
+  - name: reassign
+    state: on
+    why: "Assigning to another package's variable changes it for the whole program, including tests that run in parallel."
+  - name: recvcheck
+    state: on
+    why: "A type with both value and pointer receivers gets copied by accident, which loses writes and copies locks."
+  - name: revive
+    state: on
+    why: "Four of its rules report bugs no other linter here reports: a deferred function that returns a value or calls recover too early, a named result written from a goroutine, a call that ends the process inside WaitGroup.Go, and a statement after t.Fatal. checks.yaml has the reason of each rule that is off."
+  - name: rowserrcheck
+    state: on
+    why: "A loop over rows that never checks rows.Err treats a failed read as the end of the result."
+  - name: sloglint
+    state: on
+    why: "log/slog is the kit's logger: constant messages keep logs groupable, snake_case keys keep them queryable, and a logger that is passed in can be captured by a test."
+  - name: spancheck
+    state: on
+    why: "A span that is never ended leaks and is never exported. No effect in code without OpenTelemetry."
+  - name: sqlclosecheck
+    state: on
+    why: "Rows or a statement that is never closed holds its connection."
+  - name: staticcheck
+    state: on
+    why: "Reports bugs and code that can be simpler. Its naming and comment style checks (ST) are off."
+  - name: tagalign
+    state: off
+    why: "How struct tags are aligned is the formatter's business."
+  - name: tagliatelle
+    state: off
+    why: "The case of a struct tag is set by the format a program reads; google/osv-scanner turned it off because it parses data from outside sources."
+  - name: testableexamples
+    state: on
+    why: "An example without an Output comment is compiled and never run, so nothing notices when it goes stale."
+  - name: testifylint
+    state: on
+    why: "testify is the kit's assertion library; these checks report assertions that pass by accident or fail without a useful message."
+  - name: testpackage
+    state: off
+    why: "Tests inside the package are fine; connectrpc/connect-go says the same."
+  - name: thelper
+    state: off
+    why: "t.Helper moves the reported line to the caller, which hides where a split-up test failed (lightningnetwork/lnd)."
+  - name: tparallel
+    state: on
+    why: "A test that calls t.Parallel while its subtests do not, or the other way round, does not run the way it reads."
+  - name: unconvert
+    state: off
+    why: "An unnecessary conversion changes nothing at run time, and it is not one of the three sets that hold code to one form (the rule above)."
+  - name: unparam
+    state: on
+    why: "A parameter that is never used, or a result that is always the same, makes a signature promise something the function does not do."
+  - name: unqueryvet
+    state: on
+    why: "SELECT * breaks when a column is added or reordered."
+  - name: unused
+    state: on
+    why: "Code that nothing uses is read and maintained for nothing."
+  - name: usestdlibvars
+    state: off
+    why: "Writing http.MethodGet instead of \"GET\" is no bug, and it is not one of the three sets that hold code to one form (the rule above)."
+  - name: usetesting
+    state: on
+    why: "os.Setenv, os.MkdirTemp, os.Chdir and context.Background in a test leak into the tests after it; the testing package has a version of each that cleans up."
+  - name: varnamelen
+    state: off
+    why: "Go favors short names in short scopes, and 21 of the surveyed configurations turn it off against 4 that run it."
+  - name: wastedassign
+    state: off
+    why: "ineffassign and staticcheck SA4006 report what it reports: on its own test data every line but one, an assignment inside a loop that never ends."
+  - name: whitespace
+    state: off
+    why: "Blank lines at the start and end of a block are layout; gofumpt already removes them in function bodies."
+  - name: wrapcheck
+    state: off
+    why: "It requires wrapping every error from another package; connectrpc/connect-go notes that errors do not always need wrapping."
+  - name: wsl
+    state: off
+    why: "Deprecated, and blank lines are the formatter's business."
+  - name: wsl_v5
+    state: off
+    why: "Blank lines are the formatter's business."
+  - name: zerologlint
+    state: off
+    why: "The kit's pick for logging is log/slog; zerolog is banned."

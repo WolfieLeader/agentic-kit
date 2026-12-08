@@ -1,0 +1,39 @@
+# Pinned Linux releases for ubuntu.sh: tool, version, architecture, URL, sha256, and the path of the
+# binary inside the archive (empty when the download is the binary itself).
+# Checksums were computed from the downloaded files on 2026-12-07 (typos-cli on 2026-12-08).
+go	go1.27.4	amd64	https://go.dev/dl/go1.27.4.linux-amd64.tar.gz	7226736c2339719cda28fbf3a54d71aa63bcefe376e98cef00034268dab24840	go
+go	go1.27.4	arm64	https://go.dev/dl/go1.27.4.linux-arm64.tar.gz	3392582988a273a87ab5043ee1b2c9c17a2c3c00580bf9326c47a2e0aaaeac92	go
+ripgrep	16.0.0	amd64	https://github.com/BurntSushi/ripgrep/releases/download/16.0.0/ripgrep-16.0.0-x86_64-unknown-linux-musl.tar.gz	54268ab4643c00a290a29b0086066d64b3f56236dd805ec64629a86f9bd29fd0	ripgrep-16.0.0-x86_64-unknown-linux-musl/rg
+ripgrep	16.0.0	arm64	https://github.com/BurntSushi/ripgrep/releases/download/16.0.0/ripgrep-16.0.0-aarch64-unknown-linux-musl.tar.gz	374f1886be881e8e8683d7107278f7af1b6017fda75eb97de71f5783f42b0110	ripgrep-16.0.0-aarch64-unknown-linux-musl/rg
+fd	v10.5.2	amd64	https://github.com/sharkdp/fd/releases/download/v10.5.2/fd-v10.5.2-x86_64-unknown-linux-musl.tar.gz	7e2d07fa2b8807642aaec67b7e2972a9fbe4db26fcb340a7372392db42b26694	fd-v10.5.2-x86_64-unknown-linux-musl/fd
+fd	v10.5.2	arm64	https://github.com/sharkdp/fd/releases/download/v10.5.2/fd-v10.5.2-aarch64-unknown-linux-musl.tar.gz	63ea52cb31586e6d98efa2f06d73d542f16c7d0c4af0f07b579aaf9714cf907a	fd-v10.5.2-aarch64-unknown-linux-musl/fd
+jq	jq-1.8.2	amd64	https://github.com/jqlang/jq/releases/download/jq-1.8.2/jq-linux-amd64	b1c22172dd303f3be49e935aa56aa48a8b7a46e0bc838b4997d3bb451495870f	
+jq	jq-1.8.2	arm64	https://github.com/jqlang/jq/releases/download/jq-1.8.2/jq-linux-arm64	8b85c817833814ddca00a144c33705546355afccf0cf39b188f3cdb48b852309	
+yq	v4.54.3	amd64	https://github.com/mikefarah/yq/releases/download/v4.54.3/yq_linux_amd64	129534601871538efe0ba4c5e62a34fb1d5f469bcb975c4fddeb467d82974973	
+yq	v4.54.3	arm64	https://github.com/mikefarah/yq/releases/download/v4.54.3/yq_linux_arm64	89f69310b61b68d1245065a1241d1fc843f7a36cd6103ffd77ad987613bd1b67	
+gh	v2.106.1	amd64	https://github.com/cli/cli/releases/download/v2.106.1/gh_2.106.1_linux_amd64.tar.gz	1bbab1a7006c882dcfb729ea48dd592958b0a681b38da26692018f941955266d	gh_2.106.1_linux_amd64/bin/gh
+gh	v2.106.1	arm64	https://github.com/cli/cli/releases/download/v2.106.1/gh_2.106.1_linux_arm64.tar.gz	b661012cb007e5bb27ddc95946c1a4280d266f93af0c99cae7623b7480b72024	gh_2.106.1_linux_arm64/bin/gh
+ast-grep	0.51.3	amd64	https://github.com/ast-grep/ast-grep/releases/download/0.51.3/app-x86_64-unknown-linux-gnu.zip	22803eb0c5bf83164fb7fd76d4721d355ecf0c8466ef47342c1ec7d80897ca47	ast-grep
+ast-grep	0.51.3	arm64	https://github.com/ast-grep/ast-grep/releases/download/0.51.3/app-aarch64-unknown-linux-gnu.zip	5b44fd68e78744934b359b07badce347d4197ed50b341d50f1f99d056ecedb08	ast-grep
+golangci-lint	v2.15.0	amd64	https://github.com/golangci/golangci-lint/releases/download/v2.15.0/golangci-lint-2.15.0-linux-amd64.tar.gz	9b7fe6a6bf6334b98decf8d86b11415ea7889afdabdd1959fdce23af2a9ebcea	golangci-lint-2.15.0-linux-amd64/golangci-lint
+golangci-lint	v2.15.0	arm64	https://github.com/golangci/golangci-lint/releases/download/v2.15.0/golangci-lint-2.15.0-linux-arm64.tar.gz	b4d8f17068b35ee6060cc2f69a16fb48740d706fbba81661c318649c114a6998	golangci-lint-2.15.0-linux-arm64/golangci-lint
+actionlint	v1.7.12	amd64	https://github.com/rhysd/actionlint/releases/download/v1.7.12/actionlint_1.7.12_linux_amd64.tar.gz	8aca8db96f1b94770f1b0d72b6dddcb1ebb8123cb3712530b08cc387b349a3d8	actionlint
+actionlint	v1.7.12	arm64	https://github.com/rhysd/actionlint/releases/download/v1.7.12/actionlint_1.7.12_linux_arm64.tar.gz	325e971b6ba9bfa504672e29be93c24981eeb1c07576d730e9f7c8805afff0c6	actionlint
+zizmor	v1.33.1	amd64	https://github.com/zizmorcore/zizmor/releases/download/v1.33.1/zizmor-x86_64-unknown-linux-gnu.tar.gz	3e6a301c7a820a2501915f5a9de8c0486da82bdec7965f068477538a98743d43	zizmor
+zizmor	v1.33.1	arm64	https://github.com/zizmorcore/zizmor/releases/download/v1.33.1/zizmor-aarch64-unknown-linux-gnu.tar.gz	aa487c792a7cbbe86e4f8dccd3b66de33b3b51813c090aaa0842d7ea08a3fc35	zizmor
+shellcheck	v0.12.0	amd64	https://github.com/koalaman/shellcheck/releases/download/v0.12.0/shellcheck-v0.12.0.linux.x86_64.tar.gz	11b3672390576d2dc9d7172d52d51a90f917100b07e0f840a1a96bcc6bc9294e	shellcheck-v0.12.0/shellcheck
+shellcheck	v0.12.0	arm64	https://github.com/koalaman/shellcheck/releases/download/v0.12.0/shellcheck-v0.12.0.linux.aarch64.tar.gz	67c620344c90f87fe229844d537bc45499c9e6bb93efeb136d0ccf05b6f51aed	shellcheck-v0.12.0/shellcheck
+shfmt	v3.15.0	amd64	https://github.com/mvdan/sh/releases/download/v3.15.0/shfmt_v3.15.0_linux_amd64	f2492d84c0608cccadabf7b1f94f0b669352f17c5d19ecac5f1418b6835f5e41	
+shfmt	v3.15.0	arm64	https://github.com/mvdan/sh/releases/download/v3.15.0/shfmt_v3.15.0_linux_arm64	80d76b688845a088c186a33842ab92678de473535e8c4a52a8777d0c69bd435a	
+hadolint	v2.16.1	amd64	https://github.com/hadolint/hadolint/releases/download/v2.16.1/hadolint-linux-x86_64	a61d39d96e6567f80066a978f37374116392ebae7024f1e09130eb1c96402244	
+hadolint	v2.16.1	arm64	https://github.com/hadolint/hadolint/releases/download/v2.16.1/hadolint-linux-arm64	1456de767eff1cdd566a4a2f73d600f98d9f7af7e010212de98b40a02e02802e	
+checkmake	v0.3.2	amd64	https://github.com/checkmake/checkmake/releases/download/v0.3.2/checkmake-v0.3.2.linux.amd64	e2effb876913f3ee2caef0ba35f6202c5e8a3cd55a077d8d2b9ce2034257b6af	
+checkmake	v0.3.2	arm64	https://github.com/checkmake/checkmake/releases/download/v0.3.2/checkmake-v0.3.2.linux.arm64	409167c4abb99407bd232c3bbd351b8a39df57997feafde5a08bddffb0f2dcb4	
+gitleaks	v8.30.1	amd64	https://github.com/gitleaks/gitleaks/releases/download/v8.30.1/gitleaks_8.30.1_linux_x64.tar.gz	551f6fc83ea457d62a0d98237cbad105af8d557003051f41f3e7ca7b3f2470eb	gitleaks
+gitleaks	v8.30.1	arm64	https://github.com/gitleaks/gitleaks/releases/download/v8.30.1/gitleaks_8.30.1_linux_arm64.tar.gz	e4a487ee7ccd7d3a7f7ec08657610aa3606637dab924210b3aee62570fb4b080	gitleaks
+typos-cli	v1.53.0	amd64	https://github.com/crate-ci/typos/releases/download/v1.53.0/typos-v1.53.0-x86_64-unknown-linux-musl.tar.gz	e9f7ad767336661a22b4977e929bdb8fef3d3d1ddb630e0cace651058e762681	./typos
+typos-cli	v1.53.0	arm64	https://github.com/crate-ci/typos/releases/download/v1.53.0/typos-v1.53.0-aarch64-unknown-linux-musl.tar.gz	836dc050ba38f728ec8ed35ecb6d47d2959a8a6a9f22003c2dac0e08e605f7e6	./typos
+lychee	lychee-v0.24.2	amd64	https://github.com/lycheeverse/lychee/releases/download/lychee-v0.24.2/lychee-x86_64-unknown-linux-musl.tar.gz	73657a111819a30c47c08352896796f23d64e4eb2b3ed39b6d32149241566fc5	lychee-x86_64-unknown-linux-musl/lychee
+lychee	lychee-v0.24.2	arm64	https://github.com/lycheeverse/lychee/releases/download/lychee-v0.24.2/lychee-aarch64-unknown-linux-musl.tar.gz	5d0b0e3aeab240f41920c633a6eaf97599be6eedda034b36e858ede7dba5e535	lychee-aarch64-unknown-linux-musl/lychee
+scc	v4.1.0	amd64	https://github.com/boyter/scc/releases/download/v4.1.0/scc_Linux_x86_64.tar.gz	c7328436d3027f4357d3d7853f7dc3ac2bbcb4ca08f1adad91a27c593884079b	scc
+scc	v4.1.0	arm64	https://github.com/boyter/scc/releases/download/v4.1.0/scc_Linux_arm64.tar.gz	6e0d2a1f8d3540ba7df185477dec40bb7340f1b214bfd303147de5cad2bd7b8b	scc

@@ -1,0 +1,378 @@
+# ariga.io/atlas v0.0.0
+## explicit; go 1.27
+ariga.io/atlas
+# connectrpc.com/connect v0.0.0
+## explicit; go 1.27
+connectrpc.com/connect
+# connectrpc.com/connect/v2 v2.0.0
+## explicit; go 1.27
+connectrpc.com/connect/v2
+# entgo.io/ent v0.0.0
+## explicit; go 1.27
+entgo.io/ent
+# github.com/DATA-DOG/go-sqlmock v0.0.0
+## explicit; go 1.27
+github.com/DATA-DOG/go-sqlmock
+# github.com/IBM/sarama v0.0.0
+## explicit; go 1.27
+github.com/IBM/sarama
+# github.com/Masterminds/squirrel v0.0.0
+## explicit; go 1.27
+github.com/Masterminds/squirrel
+# github.com/Shopify/sarama v0.0.0
+## explicit; go 1.27
+github.com/Shopify/sarama
+# github.com/aarondl/sqlboiler v0.0.0
+## explicit; go 1.27
+github.com/aarondl/sqlboiler
+# github.com/apex/log v0.0.0
+## explicit; go 1.27
+github.com/apex/log
+# github.com/aws/aws-sdk-go v0.0.0
+## explicit; go 1.27
+github.com/aws/aws-sdk-go
+# github.com/aws/aws-sdk-go-v2/aws v0.0.0
+## explicit; go 1.27
+github.com/aws/aws-sdk-go-v2/aws
+# github.com/aws/aws-sdk-go/aws/session v0.0.0
+## explicit; go 1.27
+github.com/aws/aws-sdk-go/aws/session
+# github.com/bufbuild/connect-go v0.0.0
+## explicit; go 1.27
+github.com/bufbuild/connect-go
+# github.com/bytedance/sonic v0.0.0
+## explicit; go 1.27
+github.com/bytedance/sonic
+# github.com/cockroachdb/errors v0.0.0
+## explicit; go 1.27
+github.com/cockroachdb/errors
+# github.com/confluentinc/confluent-kafka-go v0.0.0
+## explicit; go 1.27
+github.com/confluentinc/confluent-kafka-go
+# github.com/confluentinc/confluent-kafka-go/v2/kafka v0.0.0
+## explicit; go 1.27
+github.com/confluentinc/confluent-kafka-go/v2/kafka
+# github.com/dgrijalva/jwt-go v0.0.0
+## explicit; go 1.27
+github.com/dgrijalva/jwt-go
+# github.com/doug-martin/goqu v0.0.0
+## explicit; go 1.27
+github.com/doug-martin/goqu
+# github.com/form3tech-oss/jwt-go v0.0.0
+## explicit; go 1.27
+github.com/form3tech-oss/jwt-go
+# github.com/ghodss/yaml v0.0.0
+## explicit; go 1.27
+github.com/ghodss/yaml
+# github.com/gin-gonic/gin v0.0.0
+## explicit; go 1.27
+github.com/gin-gonic/gin
+# github.com/go-chi/chi v0.0.0
+## explicit; go 1.27
+github.com/go-chi/chi
+# github.com/go-chi/chi/v5 v5.0.0
+## explicit; go 1.27
+github.com/go-chi/chi/v5
+# github.com/go-kit/kit/log v0.0.0
+## explicit; go 1.27
+github.com/go-kit/kit/log
+# github.com/go-kit/log v0.0.0
+## explicit; go 1.27
+github.com/go-kit/log
+# github.com/go-pg/pg v0.0.0
+## explicit; go 1.27
+github.com/go-pg/pg
+# github.com/go-redis/redis v0.0.0
+## explicit; go 1.27
+github.com/go-redis/redis
+# github.com/goccy/go-json v0.0.0
+## explicit; go 1.27
+github.com/goccy/go-json
+# github.com/goccy/go-yaml v0.0.0
+## explicit; go 1.27
+github.com/goccy/go-yaml
+# github.com/gofiber/fiber v0.0.0
+## explicit; go 1.27
+github.com/gofiber/fiber
+# github.com/gofrs/uuid v0.0.0
+## explicit; go 1.27
+github.com/gofrs/uuid
+# github.com/gofrs/uuid/v5 v5.0.0
+## explicit; go 1.27
+github.com/gofrs/uuid/v5
+# github.com/gogo/protobuf v0.0.0
+## explicit; go 1.27
+github.com/gogo/protobuf
+# github.com/golang-jwt/jwt v0.0.0
+## explicit; go 1.27
+github.com/golang-jwt/jwt
+# github.com/golang-jwt/jwt/v4 v4.0.0
+## explicit; go 1.27
+github.com/golang-jwt/jwt/v4
+# github.com/golang-jwt/jwt/v5 v5.0.0
+## explicit; go 1.27
+github.com/golang-jwt/jwt/v5
+# github.com/golang-migrate/migrate v0.0.0
+## explicit; go 1.27
+github.com/golang-migrate/migrate
+# github.com/golang-migrate/migrate/v4 v4.0.0
+## explicit; go 1.27
+github.com/golang-migrate/migrate/v4
+# github.com/golang/glog v0.0.0
+## explicit; go 1.27
+github.com/golang/glog
+# github.com/golang/mock v0.0.0
+## explicit; go 1.27
+github.com/golang/mock
+# github.com/golang/mock/gomock v0.0.0
+## explicit; go 1.27
+github.com/golang/mock/gomock
+# github.com/golang/protobuf v0.0.0
+## explicit; go 1.27
+github.com/golang/protobuf
+# github.com/golang/protobuf/proto v0.0.0
+## explicit; go 1.27
+github.com/golang/protobuf/proto
+# github.com/gomodule/redigo v0.0.0
+## explicit; go 1.27
+github.com/gomodule/redigo
+# github.com/google/uuid v0.0.0
+## explicit; go 1.27
+github.com/google/uuid
+# github.com/google/wire v0.0.0
+## explicit; go 1.27
+github.com/google/wire
+# github.com/gorilla/mux v0.0.0
+## explicit; go 1.27
+github.com/gorilla/mux
+# github.com/hashicorp/go-multierror v0.0.0
+## explicit; go 1.27
+github.com/hashicorp/go-multierror
+# github.com/jackc/pgx v0.0.0
+## explicit; go 1.27
+github.com/jackc/pgx
+# github.com/jackc/pgx/v4 v4.0.0
+## explicit; go 1.27
+github.com/jackc/pgx/v4
+# github.com/jackc/pgx/v4/pgxpool v0.0.0
+## explicit; go 1.27
+github.com/jackc/pgx/v4/pgxpool
+# github.com/jackc/pgx/v5 v5.0.0
+## explicit; go 1.27
+github.com/jackc/pgx/v5
+# github.com/jackc/pgx/v5/pgxpool v0.0.0
+## explicit; go 1.27
+github.com/jackc/pgx/v5/pgxpool
+# github.com/jmoiron/sqlx v0.0.0
+## explicit; go 1.27
+github.com/jmoiron/sqlx
+# github.com/json-iterator/go v0.0.0
+## explicit; go 1.27
+github.com/json-iterator/go
+# github.com/julienschmidt/httprouter v0.0.0
+## explicit; go 1.27
+github.com/julienschmidt/httprouter
+# github.com/labstack/echo v0.0.0
+## explicit; go 1.27
+github.com/labstack/echo
+# github.com/labstack/echo/v4 v4.0.0
+## explicit; go 1.27
+github.com/labstack/echo/v4
+# github.com/lib/pq v0.0.0
+## explicit; go 1.27
+github.com/lib/pq
+# github.com/mailru/easyjson v0.0.0
+## explicit; go 1.27
+github.com/mailru/easyjson
+# github.com/oklog/ulid v0.0.0
+## explicit; go 1.27
+github.com/oklog/ulid
+# github.com/onsi/ginkgo v0.0.0
+## explicit; go 1.27
+github.com/onsi/ginkgo
+# github.com/onsi/ginkgo/v2 v2.0.0
+## explicit; go 1.27
+github.com/onsi/ginkgo/v2
+# github.com/onsi/gomega v0.0.0
+## explicit; go 1.27
+github.com/onsi/gomega
+# github.com/pashagolub/pgxmock v0.0.0
+## explicit; go 1.27
+github.com/pashagolub/pgxmock
+# github.com/pborman/uuid v0.0.0
+## explicit; go 1.27
+github.com/pborman/uuid
+# github.com/pkg/errors v0.0.0
+## explicit; go 1.27
+github.com/pkg/errors
+# github.com/pressly/goose/v3 v3.0.0
+## explicit; go 1.27
+github.com/pressly/goose/v3
+# github.com/redis/go-redis v0.0.0
+## explicit; go 1.27
+github.com/redis/go-redis
+# github.com/redis/go-redis/v9 v9.0.0
+## explicit; go 1.27
+github.com/redis/go-redis/v9
+# github.com/redis/rueidis v0.0.0
+## explicit; go 1.27
+github.com/redis/rueidis
+# github.com/rs/xid v0.0.0
+## explicit; go 1.27
+github.com/rs/xid
+# github.com/rs/zerolog v0.0.0
+## explicit; go 1.27
+github.com/rs/zerolog
+# github.com/rubenv/sql-migrate v0.0.0
+## explicit; go 1.27
+github.com/rubenv/sql-migrate
+# github.com/samber/lo v0.0.0
+## explicit; go 1.27
+github.com/samber/lo
+# github.com/satori/go.uuid v0.0.0
+## explicit; go 1.27
+github.com/satori/go.uuid
+# github.com/segmentio/encoding v0.0.0
+## explicit; go 1.27
+github.com/segmentio/encoding
+# github.com/segmentio/kafka-go v0.0.0
+## explicit; go 1.27
+github.com/segmentio/kafka-go
+# github.com/segmentio/ksuid v0.0.0
+## explicit; go 1.27
+github.com/segmentio/ksuid
+# github.com/sirupsen/logrus v0.0.0
+## explicit; go 1.27
+github.com/sirupsen/logrus
+# github.com/smartystreets/goconvey v0.0.0
+## explicit; go 1.27
+github.com/smartystreets/goconvey
+# github.com/stretchr/testify/assert v0.0.0
+## explicit; go 1.27
+github.com/stretchr/testify/assert
+# github.com/stretchr/testify/mock v0.0.0
+## explicit; go 1.27
+github.com/stretchr/testify/mock
+# github.com/stretchr/testify/suite v0.0.0
+## explicit; go 1.27
+github.com/stretchr/testify/suite
+# github.com/testcontainers/testcontainers-go v0.0.0
+## explicit; go 1.27
+github.com/testcontainers/testcontainers-go
+# github.com/thoas/go-funk v0.0.0
+## explicit; go 1.27
+github.com/thoas/go-funk
+# github.com/twitchtv/twirp v0.0.0
+## explicit; go 1.27
+github.com/twitchtv/twirp
+# github.com/twmb/franz-go/pkg/kgo v0.0.0
+## explicit; go 1.27
+github.com/twmb/franz-go/pkg/kgo
+# github.com/uptrace/bun v0.0.0
+## explicit; go 1.27
+github.com/uptrace/bun
+# github.com/valkey-io/valkey-glide v0.0.0
+## explicit; go 1.27
+github.com/valkey-io/valkey-glide
+# github.com/valkey-io/valkey-go v0.0.0
+## explicit; go 1.27
+github.com/valkey-io/valkey-go
+# github.com/valyala/fasthttp v0.0.0
+## explicit; go 1.27
+github.com/valyala/fasthttp
+# github.com/volatiletech/sqlboiler v0.0.0
+## explicit; go 1.27
+github.com/volatiletech/sqlboiler
+# go.uber.org/atomic v0.0.0
+## explicit; go 1.27
+go.uber.org/atomic
+# go.uber.org/automaxprocs v0.0.0
+## explicit; go 1.27
+go.uber.org/automaxprocs
+# go.uber.org/dig v0.0.0
+## explicit; go 1.27
+go.uber.org/dig
+# go.uber.org/fx v0.0.0
+## explicit; go 1.27
+go.uber.org/fx
+# go.uber.org/mock/gomock v0.0.0
+## explicit; go 1.27
+go.uber.org/mock/gomock
+# go.uber.org/multierr v0.0.0
+## explicit; go 1.27
+go.uber.org/multierr
+# go.uber.org/zap v0.0.0
+## explicit; go 1.27
+go.uber.org/zap
+# go.uber.org/zap/zapcore v0.0.0
+## explicit; go 1.27
+go.uber.org/zap/zapcore
+# go.yaml.in/yaml/v2 v2.0.0
+## explicit; go 1.27
+go.yaml.in/yaml/v2
+# go.yaml.in/yaml/v3 v3.0.0
+## explicit; go 1.27
+go.yaml.in/yaml/v3
+# go.yaml.in/yaml/v4 v4.0.0
+## explicit; go 1.27
+go.yaml.in/yaml/v4
+# golang.org/x/crypto/argon2 v0.0.0
+## explicit; go 1.27
+golang.org/x/crypto/argon2
+# golang.org/x/crypto/hkdf v0.0.0
+## explicit; go 1.27
+golang.org/x/crypto/hkdf
+# golang.org/x/crypto/pbkdf2 v0.0.0
+## explicit; go 1.27
+golang.org/x/crypto/pbkdf2
+# golang.org/x/crypto/sha3 v0.0.0
+## explicit; go 1.27
+golang.org/x/crypto/sha3
+# golang.org/x/exp/constraints v0.0.0
+## explicit; go 1.27
+golang.org/x/exp/constraints
+# golang.org/x/exp/maps v0.0.0
+## explicit; go 1.27
+golang.org/x/exp/maps
+# golang.org/x/exp/slices v0.0.0
+## explicit; go 1.27
+golang.org/x/exp/slices
+# golang.org/x/exp/slog v0.0.0
+## explicit; go 1.27
+golang.org/x/exp/slog
+# golang.org/x/xerrors v0.0.0
+## explicit; go 1.27
+golang.org/x/xerrors
+# google.golang.org/grpc v0.0.0
+## explicit; go 1.27
+google.golang.org/grpc
+# google.golang.org/grpc/codes v0.0.0
+## explicit; go 1.27
+google.golang.org/grpc/codes
+# google.golang.org/protobuf/proto v0.0.0
+## explicit; go 1.27
+google.golang.org/protobuf/proto
+# gopkg.in/yaml.v2 v2.0.0
+## explicit; go 1.27
+gopkg.in/yaml.v2
+# gopkg.in/yaml.v3 v3.0.0
+## explicit; go 1.27
+gopkg.in/yaml.v3
+# gorm.io/gorm v0.0.0
+## explicit; go 1.27
+gorm.io/gorm
+# gorm.io/gorm/clause v0.0.0
+## explicit; go 1.27
+gorm.io/gorm/clause
+# gotest.tools v0.0.0
+## explicit; go 1.27
+gotest.tools
+# gotest.tools/v3/assert v0.0.0
+## explicit; go 1.27
+gotest.tools/v3/assert
+# sigs.k8s.io/yaml v0.0.0
+## explicit; go 1.27
+sigs.k8s.io/yaml
+# xorm.io/xorm v0.0.0
+## explicit; go 1.27
+xorm.io/xorm

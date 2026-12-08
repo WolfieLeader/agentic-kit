@@ -16,6 +16,24 @@ settings:
   errcheck:
     # An error dropped on purpose is written `_ = f()` with a //nolint:errcheck and its reason.
     check-blank: true
+    # Calls whose error nobody can act on, added to errcheck's own list. Without them the only
+    # answer to a finding is a suppression, and suppressions get copied.
+    exclude-functions:
+      # A body or a stream that was read loses nothing when its Close fails. A file that was
+      # written is an *os.File, which stays checked.
+      - (io.ReadCloser).Close
+      # Close does not change Rows.Err, which says what went wrong and which rowserrcheck requires.
+      - (*database/sql.Rows).Close
+      # A deferred Rollback after Commit returns ErrTxDone or ErrTxClosed and does nothing:
+      # database/sql's own example defers it, and pgx documents it as safe.
+      - (*database/sql.Tx).Rollback
+      - (github.com/jackc/pgx/v5.Tx).Rollback
+      # When a write to a response fails the client has gone, and there is no one to tell.
+      - (net/http.ResponseWriter).Write
+      # A Format method has no error to return.
+      - (fmt.State).Write
+      # A directory handle holds no data to lose.
+      - (*os.Root).Close
     # forcetypeassert owns unchecked type assertions: its message says what is wrong.
     check-type-assertions: false
   exhaustive:
@@ -149,6 +167,10 @@ settings:
       - -SA4021
       # govet shift owns a shift wider than the value.
       - -SA9006
+  testifylint:
+    # A blank import of a testify package does nothing, which is no bug. depguard reports the
+    # testify packages the picks ban, and one line gets one finding.
+    disable: [blank-import]
   usetesting:
     context-background: true
     context-todo: true

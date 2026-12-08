@@ -22,9 +22,11 @@ var (
 )
 
 // suppressions returns the //nolint comments of a Go file that go around the
-// project file: one that names a guarded linter, and one that names every
-// linter or none. nolintlint reports the last two, but a comment that names
-// nolintlint would hide that report.
+// project file: one that names a guarded linter, one that names every linter
+// or none, and one on a line of its own. nolintlint reports the second kind,
+// but a comment that names nolintlint would hide that report. The third kind
+// is not for one line: golangci-lint stretches it over whatever starts on
+// the next line, a whole function or, above the package clause, the file.
 func suppressions(name string, source []byte) []string {
 	var (
 		scan     scanner.Scanner
@@ -32,6 +34,7 @@ func suppressions(name string, source []byte) []string {
 		fileSet  = token.NewFileSet()
 		file     = fileSet.AddFile(name, fileSet.Base(), len(source))
 		inHeader = true
+		codeLine int // the line of the last token that is not a comment
 	)
 
 	// A file that does not parse is the compiler's to report: no error handler.
@@ -39,20 +42,30 @@ func suppressions(name string, source []byte) []string {
 
 	for {
 		pos, tok, text := scan.Scan()
+		line := fileSet.Position(pos).Line
 
 		switch {
 		case tok == token.EOF:
 			return found
-		case tok == token.PACKAGE:
-			inHeader = false
 		case tok == token.COMMENT && inHeader && generated.MatchString(text):
 			return nil
-		case tok == token.COMMENT:
-			if names := guarded(text); names != "" {
-				found = append(found, fmt.Sprintf("%s:%d: //nolint names %s", name, fileSet.Position(pos).Line, names))
-			}
+		case tok != token.COMMENT:
+			// The scanner ends a line of code with a semicolon of its own,
+			// placed where a comment at the end of that line begins.
+			inHeader = inHeader && tok != token.PACKAGE
+			codeLine = line
+		case !suppresses(text):
+		case guarded(text) != "":
+			found = append(found, fmt.Sprintf("%s:%d: //nolint names %s", name, line, guarded(text)))
+		case codeLine != line:
+			found = append(found, fmt.Sprintf("%s:%d: //nolint is on a line of its own", name, line))
 		}
 	}
+}
+
+// suppresses reports whether golangci-lint reads a comment as a suppression.
+func suppresses(comment string) bool {
+	return directive.MatchString(strings.TrimLeft(comment, "/ "))
 }
 
 // guarded returns what a comment suppresses that it may not, or "". It reads

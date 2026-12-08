@@ -38,6 +38,7 @@ require (
 	github.com/go-pg/pg v0.0.0
 	github.com/go-redis/redis v0.0.0
 	github.com/goccy/go-json v0.0.0
+	github.com/goccy/go-yaml v0.0.0
 	github.com/gofiber/fiber v0.0.0
 	github.com/gofrs/uuid v0.0.0
 	github.com/gofrs/uuid/v5 v5.0.0
@@ -91,6 +92,8 @@ require (
 	github.com/sirupsen/logrus v0.0.0
 	github.com/smartystreets/goconvey v0.0.0
 	github.com/stretchr/testify/assert v0.0.0
+	github.com/stretchr/testify/mock v0.0.0
+	github.com/stretchr/testify/suite v0.0.0
 	github.com/testcontainers/testcontainers-go v0.0.0
 	github.com/thoas/go-funk v0.0.0
 	github.com/twitchtv/twirp v0.0.0
@@ -129,5 +132,6 @@ require (
 	gorm.io/gorm/clause v0.0.0
 	gotest.tools v0.0.0
 	gotest.tools/v3/assert v0.0.0
+	sigs.k8s.io/yaml v0.0.0
 	xorm.io/xorm v0.0.0
 )

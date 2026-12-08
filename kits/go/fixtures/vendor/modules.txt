@@ -88,6 +88,9 @@ github.com/go-redis/redis
 # github.com/goccy/go-json v0.0.0
 ## explicit; go 1.27
 github.com/goccy/go-json
+# github.com/goccy/go-yaml v0.0.0
+## explicit; go 1.27
+github.com/goccy/go-yaml
 # github.com/gofiber/fiber v0.0.0
 ## explicit; go 1.27
 github.com/gofiber/fiber
@@ -247,6 +250,12 @@ github.com/smartystreets/goconvey
 # github.com/stretchr/testify/assert v0.0.0
 ## explicit; go 1.27
 github.com/stretchr/testify/assert
+# github.com/stretchr/testify/mock v0.0.0
+## explicit; go 1.27
+github.com/stretchr/testify/mock
+# github.com/stretchr/testify/suite v0.0.0
+## explicit; go 1.27
+github.com/stretchr/testify/suite
 # github.com/testcontainers/testcontainers-go v0.0.0
 ## explicit; go 1.27
 github.com/testcontainers/testcontainers-go
@@ -361,6 +370,9 @@ gotest.tools
 # gotest.tools/v3/assert v0.0.0
 ## explicit; go 1.27
 gotest.tools/v3/assert
+# sigs.k8s.io/yaml v0.0.0
+## explicit; go 1.27
+sigs.k8s.io/yaml
 # xorm.io/xorm v0.0.0
 ## explicit; go 1.27
 xorm.io/xorm

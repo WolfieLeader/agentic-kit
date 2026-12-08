@@ -1,6 +1,7 @@
 package kit
 
 import (
+	"fmt"
 	"os"
 	"path/filepath"
 	"regexp"
@@ -380,6 +381,58 @@ func TestNolintGoesAroundThePicks(t *testing.T) {
 
 	if got := linters(" //nolint:depguard // The old generator is fine here."); len(got) != 0 {
 		t.Errorf("with the comment: got %v; if depguard still reports, the check need not read the code", got)
+	}
+}
+
+// TestNolintOnItsOwnLineCoversWhatFollows shows why kit sync -check refuses a
+// suppression on a line of its own: golangci-lint stretches it over the whole
+// function below it, and above the package clause over the file, so a
+// finding far from the comment goes with it.
+func TestNolintOnItsOwnLineCoversWhatFollows(t *testing.T) {
+	config := configFor(t, load(t), "go:\n  role: service\n")
+
+	const (
+		reason = "//nolint:gosec // A game, not a secret.\n"
+		source = "// Package app rolls dice.\n%spackage app\n\nimport \"math/rand/v2\"\n\n" +
+			"// Roll returns a number from one to six.\n%sfunc Roll() int {\n\tconst sides = 6\n\n\treturn rand.IntN(sides) + 1\n}\n\n" +
+			"// Flip returns heads or tails.\nfunc Flip() bool {\n\treturn rand.IntN(2) == 0\n}\n"
+	)
+
+	lines := func(abovePackage, aboveRoll string) []int {
+		dir := t.TempDir()
+
+		for name, content := range map[string]string{
+			"go.mod": "module example.com/app\n\ngo 1.27.0\n",
+			"app.go": fmt.Sprintf(source, abovePackage, aboveRoll),
+		} {
+			if err := os.WriteFile(filepath.Join(dir, name), []byte(content), 0o600); err != nil {
+				t.Fatalf("write %s: %v", name, err)
+			}
+		}
+
+		var found []int
+
+		for _, r := range lint(t, config, dir, "./...") {
+			if r.linter == "gosec" {
+				found = append(found, r.line)
+			}
+		}
+
+		slices.Sort(found)
+
+		return found
+	}
+
+	if got := lines("", ""); len(got) != 2 {
+		t.Fatalf("without a comment: gosec reports lines %v, want one in each function", got)
+	}
+
+	if got := lines("", reason); len(got) != 1 {
+		t.Errorf("above Roll: gosec reports lines %v, want the one in Flip only", got)
+	}
+
+	if got := lines(reason, ""); len(got) != 0 {
+		t.Errorf("above the package clause: gosec reports lines %v, want none", got)
 	}
 }
 

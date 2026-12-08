@@ -23,3 +23,16 @@ func TestPing(t *testing.T) {
 		t.Fatal("Ping reported the server as down")
 	}
 }
+
+// unreadable is a fake body. A fake that is called when it must not be stops the test with a panic.
+type unreadable struct{}
+
+func (unreadable) Read([]byte) (int, error) { panic("the body was read") }
+
+func (unreadable) Close() error { return nil }
+
+func TestDiscardDoesNotRead(t *testing.T) {
+	t.Parallel()
+
+	Discard(unreadable{})
+}

@@ -31,3 +31,8 @@ func TestEnvironment(t *testing.T) {
 func ExampleHex() { // want testableexamples
 	_ = Hex(Red)
 }
+
+// TestMain calls os.Exit, which the test wrapper does by itself when TestMain returns.
+func TestMain(m *testing.M) {
+	os.Exit(m.Run()) // want forbidigo
+}

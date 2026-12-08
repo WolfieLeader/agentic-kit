@@ -93,7 +93,7 @@ func sync(root *os.Root, check bool, out io.Writer) error {
 		return fmt.Errorf("%s is not what the kit renders from %s: run `kit sync` and review the change.\n%s",
 			kit.ConfigFile, kit.ProjectFile, difference(have, want))
 	case len(found.comments) > 0:
-		return fmt.Errorf("a //nolint comment may not name %s, every linter or none: write an exception in %s instead.\n%s",
+		return fmt.Errorf("a //nolint comment goes at the end of the line it is for, and may not name %s, every linter or none: write an exception in %s instead.\n%s",
 			strings.Join(kit.Guarded(), ", "), kit.ProjectFile, strings.Join(found.comments, "\n"))
 	case bytes.Equal(have, want):
 		return say(out, "%s is up to date\n", kit.ConfigFile)

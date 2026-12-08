@@ -71,7 +71,7 @@ func Names(ctx context.Context, db *sql.DB) ([]string, error) {
 		return nil, fmt.Errorf("query: %w", err)
 	}
 
-	defer func() { _ = rows.Close() }() // want errcheck
+	defer rows.Close()
 
 	var names []string
 

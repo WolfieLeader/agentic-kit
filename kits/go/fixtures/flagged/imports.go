@@ -35,6 +35,7 @@ import (
 	_ "github.com/go-pg/pg"                                 // want depguard
 	_ "github.com/go-redis/redis"                           // want depguard
 	_ "github.com/goccy/go-json"                            // want depguard
+	_ "github.com/goccy/go-yaml"                            // want depguard
 	_ "github.com/gofiber/fiber"                            // want depguard
 	_ "github.com/gofrs/uuid"                               // want depguard
 	_ "github.com/gofrs/uuid/v5"                            // want depguard
@@ -83,6 +84,8 @@ import (
 	_ "github.com/segmentio/ksuid"                          // want depguard
 	_ "github.com/sirupsen/logrus"                          // want depguard
 	_ "github.com/smartystreets/goconvey"                   // want depguard
+	_ "github.com/stretchr/testify/mock"                    // want depguard
+	_ "github.com/stretchr/testify/suite"                   // want depguard
 	_ "github.com/thoas/go-funk"                            // want depguard
 	_ "github.com/twitchtv/twirp"                           // want depguard
 	_ "github.com/uptrace/bun"                              // want depguard
@@ -113,5 +116,6 @@ import (
 	_ "gorm.io/gorm/clause"                                 // want depguard
 	_ "gotest.tools"                                        // want depguard
 	_ "gotest.tools/v3/assert"                              // want depguard
+	_ "sigs.k8s.io/yaml"                                    // want depguard
 	_ "xorm.io/xorm"                                        // want depguard
 )

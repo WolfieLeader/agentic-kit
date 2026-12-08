@@ -15,6 +15,21 @@ func Remove(path string) {
 	os.Remove(path) // want errcheck
 }
 
+// Save writes a file and never learns that the last bytes did not reach the disk.
+func Save(root *os.Root, name string, data []byte) error {
+	file, err := root.Create(name)
+	if err != nil {
+		return fmt.Errorf("create %s: %w", name, err)
+	}
+	defer file.Close() // want errcheck
+
+	if _, err := file.Write(data); err != nil {
+		return fmt.Errorf("write %s: %w", name, err)
+	}
+
+	return nil
+}
+
 // Discard drops an error through the blank identifier.
 func Discard(c io.Closer) {
 	_ = c.Close() // want errcheck

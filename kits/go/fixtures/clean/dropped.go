@@ -85,15 +85,23 @@ func Finish(ctx context.Context, tx pgx.Tx) error {
 	return nil
 }
 
-// Health answers a probe. When the write fails the client has gone, and there is no one to tell.
+// Health answers a probe. A handler whose write fails has sent the status and has no one to tell.
 func Health(w http.ResponseWriter, _ *http.Request) {
 	w.WriteHeader(http.StatusOK)
 	w.Write([]byte("ok"))
+	io.WriteString(w, " ")
+	fmt.Fprint(w, http.StatusOK)
+	fmt.Fprintf(w, " %s", http.StatusText(http.StatusOK))
+	fmt.Fprintln(w)
 }
 
 // Format writes the level for the fmt verbs. A Format method has no error to return.
-func (l Level) Format(state fmt.State, _ rune) {
+func (l Level) Format(state fmt.State, verb rune) {
 	state.Write([]byte(l.name))
+	io.WriteString(state, " ")
+	fmt.Fprint(state, verb)
+	fmt.Fprintf(state, "%d", len(l.name))
+	fmt.Fprintln(state)
 }
 
 // Has reports whether a folder holds a file. A directory handle has no data to lose on Close.

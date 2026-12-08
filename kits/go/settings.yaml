@@ -19,8 +19,9 @@ settings:
     # Calls whose error nobody can act on, added to errcheck's own list. Without them the only
     # answer to a finding is a suppression, and suppressions get copied.
     exclude-functions:
-      # A body or a stream that was read loses nothing when its Close fails. A file that was
-      # written is an *os.File, which stays checked.
+      # A body or a stream that was read loses nothing when its Close fails. This is for a value
+      # whose type is io.ReadCloser, such as the body of a response. A file is an *os.File and
+      # stays checked, whether it was written or read: errcheck cannot tell which.
       - (io.ReadCloser).Close
       # Close does not change Rows.Err, which says what went wrong and which rowserrcheck requires.
       - (*database/sql.Rows).Close
@@ -28,10 +29,19 @@ settings:
       # database/sql's own example defers it, and pgx documents it as safe.
       - (*database/sql.Tx).Rollback
       - (github.com/jackc/pgx/v5.Tx).Rollback
-      # When a write to a response fails the client has gone, and there is no one to tell.
+      # A handler whose write fails has sent the status and has no one to tell: most often the
+      # client has gone.
       - (net/http.ResponseWriter).Write
+      - io.WriteString(net/http.ResponseWriter)
+      - fmt.Fprint(net/http.ResponseWriter)
+      - fmt.Fprintf(net/http.ResponseWriter)
+      - fmt.Fprintln(net/http.ResponseWriter)
       # A Format method has no error to return.
       - (fmt.State).Write
+      - io.WriteString(fmt.State)
+      - fmt.Fprint(fmt.State)
+      - fmt.Fprintf(fmt.State)
+      - fmt.Fprintln(fmt.State)
       # A directory handle holds no data to lose.
       - (*os.Root).Close
     # forcetypeassert owns unchecked type assertions: its message says what is wrong.

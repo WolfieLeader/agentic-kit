@@ -110,7 +110,7 @@ picks:
   - id: yaml
     job: YAML
     use: go.yaml.in/yaml/v4
-    why: gopkg.in/yaml.v3 is archived; go.yaml.in/yaml is the YAML organization's fork, and v4 is the major it develops.
+    why: go.yaml.in/yaml is the YAML organization's library and v4 is the major it develops; gopkg.in/yaml.v3, which it continues, is archived.
     imports:
       - gopkg.in/yaml.v2
       - gopkg.in/yaml.v3
@@ -121,6 +121,24 @@ picks:
       - github.com/goccy/go-yaml
     keep: [go.yaml.in/yaml/v4]
     seen: [anchore/syft, authzed/spicedb, canonical/lxd, open-telemetry/opentelemetry-collector, karmada-io/karmada]
+  # A choice for a project whose types carry JSON tags only, as the Kubernetes API types do.
+  # sigs.k8s.io/yaml's README: it converts YAML to JSON and then uses json.Marshal and
+  # json.Unmarshal, so it reuses the JSON struct tags (read on 2026-12-08).
+  - id: yaml-through-json
+    instead-of: yaml
+    job: YAML for types with JSON tags
+    use: sigs.k8s.io/yaml
+    why: sigs.k8s.io/yaml converts through JSON, so a type that has JSON tags only keeps its field names; go.yaml.in/yaml reads yaml tags and would rename them.
+    imports:
+      - gopkg.in/yaml.v2
+      - gopkg.in/yaml.v3
+      - github.com/ghodss/yaml
+      - go.yaml.in/yaml/v2
+      - go.yaml.in/yaml/v3
+      - go.yaml.in/yaml/v4
+      - github.com/goccy/go-yaml
+    keep: [sigs.k8s.io/yaml]
+    seen: [envoyproxy/gateway, karmada-io/karmada]
   - id: crypto
     job: SHA-3, HKDF and PBKDF2
     use: crypto/sha3, crypto/hkdf and crypto/pbkdf2
@@ -332,7 +350,7 @@ picks:
   - id: panic
     job: Report a failure
     use: a returned error
-    why: A panic takes the whole process down; an error lets the caller decide. A test may panic, in a fake that must not be called.
+    why: A panic takes the whole process down; an error lets the caller decide. A _test.go file may panic, in a fake that must not be called.
     call: ^panic$
     allow-in: _test\.go$
     seen: [bufbuild/protovalidate-go, connectrpc/connect-go, temporalio/temporal, moov-io/infra]

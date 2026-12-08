@@ -45,7 +45,7 @@ func TestProjectRejects(t *testing.T) {
 		"no role":         {"go:\n  choose: [redis]\n", `role is "", want one of service, library, cli`},
 		"an unknown role": {"go:\n  role: server\n", `role is "server"`},
 		"a choice that is none": {
-			"go:\n  role: service\n  choose: [mysql]\n", `choose: "mysql" is not a choice; the choices are redis`,
+			"go:\n  role: service\n  choose: [mysql]\n", `choose: "mysql" is not a choice; the choices are yaml-through-json, redis`,
 		},
 		"a default pick as a choice": {
 			"go:\n  role: service\n  choose: [valkey]\n", `choose: "valkey" is not a choice`,
@@ -433,6 +433,43 @@ func TestNolintOnItsOwnLineCoversWhatFollows(t *testing.T) {
 
 	if got := lines(reason, ""); len(got) != 0 {
 		t.Errorf("above the package clause: gosec reports lines %v, want none", got)
+	}
+}
+
+// TestNolintStretchesUnderAnAlignedComment shows that a suppression at the
+// end of a line is not always for that line alone: gofmt aligns the comment
+// on the next import under it, golangci-lint takes that comment for what the
+// suppression is above, and the finding on the second line goes too.
+func TestNolintStretchesUnderAnAlignedComment(t *testing.T) {
+	config := configFor(t, load(t), "go:\n  role: service\n")
+
+	const source = "// Package app hashes for old peers.\npackage app\n\nimport (\n" +
+		"\t\"crypto/md5\"  //nolint:gosec // A checksum, not a signature.\n\t\"crypto/sha1\"%s\n)\n\n" +
+		"// Sizes are the sizes of the two hashes.\nconst Sizes = md5.Size + sha1.Size\n"
+
+	hashReported := func(second string) bool {
+		dir := t.TempDir()
+
+		for name, content := range map[string]string{
+			"go.mod": "module example.com/app\n\ngo 1.27.0\n",
+			"app.go": fmt.Sprintf(source, second),
+		} {
+			if err := os.WriteFile(filepath.Join(dir, name), []byte(content), 0o600); err != nil {
+				t.Fatalf("write %s: %v", name, err)
+			}
+		}
+
+		return slices.ContainsFunc(lint(t, config, dir, "./..."), func(r reported) bool {
+			return r.linter == "gosec" && r.line == 6
+		})
+	}
+
+	if !hashReported("") {
+		t.Fatal("gosec does not report the import of crypto/sha1 on line 6")
+	}
+
+	if hashReported(" // Old peers send these.") {
+		t.Error("gosec still reports line 6 under an aligned comment; if it does, the check need not refuse this")
 	}
 }
 

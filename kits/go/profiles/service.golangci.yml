@@ -187,33 +187,33 @@ linters:
             pkg: github.com/segmentio/encoding$
           - desc: use encoding/json/v2. encoding/json/v2 is in the standard library since Go 1.27; unlike v1 it rejects duplicate names and invalid UTF-8 and matches names by exact case.
             pkg: github.com/segmentio/encoding/
-          - desc: use go.yaml.in/yaml/v4. gopkg.in/yaml.v3 is archived; go.yaml.in/yaml is the YAML organization's fork, and v4 is the major it develops.
+          - desc: use go.yaml.in/yaml/v4. go.yaml.in/yaml is the YAML organization's library and v4 is the major it develops; gopkg.in/yaml.v3, which it continues, is archived.
             pkg: gopkg.in/yaml.v2$
-          - desc: use go.yaml.in/yaml/v4. gopkg.in/yaml.v3 is archived; go.yaml.in/yaml is the YAML organization's fork, and v4 is the major it develops.
+          - desc: use go.yaml.in/yaml/v4. go.yaml.in/yaml is the YAML organization's library and v4 is the major it develops; gopkg.in/yaml.v3, which it continues, is archived.
             pkg: gopkg.in/yaml.v2/
-          - desc: use go.yaml.in/yaml/v4. gopkg.in/yaml.v3 is archived; go.yaml.in/yaml is the YAML organization's fork, and v4 is the major it develops.
+          - desc: use go.yaml.in/yaml/v4. go.yaml.in/yaml is the YAML organization's library and v4 is the major it develops; gopkg.in/yaml.v3, which it continues, is archived.
             pkg: gopkg.in/yaml.v3$
-          - desc: use go.yaml.in/yaml/v4. gopkg.in/yaml.v3 is archived; go.yaml.in/yaml is the YAML organization's fork, and v4 is the major it develops.
+          - desc: use go.yaml.in/yaml/v4. go.yaml.in/yaml is the YAML organization's library and v4 is the major it develops; gopkg.in/yaml.v3, which it continues, is archived.
             pkg: gopkg.in/yaml.v3/
-          - desc: use go.yaml.in/yaml/v4. gopkg.in/yaml.v3 is archived; go.yaml.in/yaml is the YAML organization's fork, and v4 is the major it develops.
+          - desc: use go.yaml.in/yaml/v4. go.yaml.in/yaml is the YAML organization's library and v4 is the major it develops; gopkg.in/yaml.v3, which it continues, is archived.
             pkg: github.com/ghodss/yaml$
-          - desc: use go.yaml.in/yaml/v4. gopkg.in/yaml.v3 is archived; go.yaml.in/yaml is the YAML organization's fork, and v4 is the major it develops.
+          - desc: use go.yaml.in/yaml/v4. go.yaml.in/yaml is the YAML organization's library and v4 is the major it develops; gopkg.in/yaml.v3, which it continues, is archived.
             pkg: github.com/ghodss/yaml/
-          - desc: use go.yaml.in/yaml/v4. gopkg.in/yaml.v3 is archived; go.yaml.in/yaml is the YAML organization's fork, and v4 is the major it develops.
+          - desc: use go.yaml.in/yaml/v4. go.yaml.in/yaml is the YAML organization's library and v4 is the major it develops; gopkg.in/yaml.v3, which it continues, is archived.
             pkg: go.yaml.in/yaml/v2$
-          - desc: use go.yaml.in/yaml/v4. gopkg.in/yaml.v3 is archived; go.yaml.in/yaml is the YAML organization's fork, and v4 is the major it develops.
+          - desc: use go.yaml.in/yaml/v4. go.yaml.in/yaml is the YAML organization's library and v4 is the major it develops; gopkg.in/yaml.v3, which it continues, is archived.
             pkg: go.yaml.in/yaml/v2/
-          - desc: use go.yaml.in/yaml/v4. gopkg.in/yaml.v3 is archived; go.yaml.in/yaml is the YAML organization's fork, and v4 is the major it develops.
+          - desc: use go.yaml.in/yaml/v4. go.yaml.in/yaml is the YAML organization's library and v4 is the major it develops; gopkg.in/yaml.v3, which it continues, is archived.
             pkg: go.yaml.in/yaml/v3$
-          - desc: use go.yaml.in/yaml/v4. gopkg.in/yaml.v3 is archived; go.yaml.in/yaml is the YAML organization's fork, and v4 is the major it develops.
+          - desc: use go.yaml.in/yaml/v4. go.yaml.in/yaml is the YAML organization's library and v4 is the major it develops; gopkg.in/yaml.v3, which it continues, is archived.
             pkg: go.yaml.in/yaml/v3/
-          - desc: use go.yaml.in/yaml/v4. gopkg.in/yaml.v3 is archived; go.yaml.in/yaml is the YAML organization's fork, and v4 is the major it develops.
+          - desc: use go.yaml.in/yaml/v4. go.yaml.in/yaml is the YAML organization's library and v4 is the major it develops; gopkg.in/yaml.v3, which it continues, is archived.
             pkg: sigs.k8s.io/yaml$
-          - desc: use go.yaml.in/yaml/v4. gopkg.in/yaml.v3 is archived; go.yaml.in/yaml is the YAML organization's fork, and v4 is the major it develops.
+          - desc: use go.yaml.in/yaml/v4. go.yaml.in/yaml is the YAML organization's library and v4 is the major it develops; gopkg.in/yaml.v3, which it continues, is archived.
             pkg: sigs.k8s.io/yaml/
-          - desc: use go.yaml.in/yaml/v4. gopkg.in/yaml.v3 is archived; go.yaml.in/yaml is the YAML organization's fork, and v4 is the major it develops.
+          - desc: use go.yaml.in/yaml/v4. go.yaml.in/yaml is the YAML organization's library and v4 is the major it develops; gopkg.in/yaml.v3, which it continues, is archived.
             pkg: github.com/goccy/go-yaml$
-          - desc: use go.yaml.in/yaml/v4. gopkg.in/yaml.v3 is archived; go.yaml.in/yaml is the YAML organization's fork, and v4 is the major it develops.
+          - desc: use go.yaml.in/yaml/v4. go.yaml.in/yaml is the YAML organization's library and v4 is the major it develops; gopkg.in/yaml.v3, which it continues, is archived.
             pkg: github.com/goccy/go-yaml/
           - desc: use crypto/sha3, crypto/hkdf and crypto/pbkdf2. The standard library has these packages.
             pkg: golang.org/x/crypto/sha3$
@@ -460,7 +460,15 @@ linters:
       - (*database/sql.Tx).Rollback
       - (github.com/jackc/pgx/v5.Tx).Rollback
       - (net/http.ResponseWriter).Write
+      - io.WriteString(net/http.ResponseWriter)
+      - fmt.Fprint(net/http.ResponseWriter)
+      - fmt.Fprintf(net/http.ResponseWriter)
+      - fmt.Fprintln(net/http.ResponseWriter)
       - (fmt.State).Write
+      - io.WriteString(fmt.State)
+      - fmt.Fprint(fmt.State)
+      - fmt.Fprintf(fmt.State)
+      - fmt.Fprintln(fmt.State)
       - (*os.Root).Close
     exhaustive:
       check:
@@ -482,7 +490,7 @@ linters:
       - msg: use the *slog.Logger passed to the constructor. The default logger is a process-wide variable, so a test cannot capture what one component logs.
         pattern: ^slog\.Default$
         pkg: ^log/slog$
-      - msg: use a returned error. A panic takes the whole process down; an error lets the caller decide. A test may panic, in a fake that must not be called.
+      - msg: use a returned error. A panic takes the whole process down; an error lets the caller decide. A _test.go file may panic, in a fake that must not be called.
         pattern: ^panic$
         pkg: ^$
       - msg: use a returned error; only main decides to exit. os.Exit skips every deferred call.
@@ -655,7 +663,7 @@ linters:
     - linters:
       - forbidigo
       path: _test\.go$
-      text: use a returned error\. A panic takes the whole process down; an error lets the caller decide\. A test may panic, in a fake that must not be called\.
+      text: use a returned error\. A panic takes the whole process down; an error lets the caller decide\. A _test\.go file may panic, in a fake that must not be called\.
     - linters:
       - forbidigo
       path: (^|/)main\.go$

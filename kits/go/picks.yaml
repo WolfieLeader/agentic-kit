@@ -225,7 +225,7 @@ picks:
     covers: [github.com/confluentinc/confluent-kafka-go/v2/kafka]
     keep: [github.com/twmb/franz-go/pkg/kgo]
   - id: valkey
-    job: Valkey and Redis client
+    job: Valkey client
     use: github.com/valkey-io/valkey-go
     why: valkey-go is the Valkey project's own pure-Go client; go-redis lists only Redis versions as supported, and valkey-glide needs cgo.
     imports:

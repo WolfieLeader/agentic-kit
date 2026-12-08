@@ -87,7 +87,7 @@ Now:
 1. Go kit: decisions for all 115 golangci-lint linters, the stack, a profile per role, fixtures and CI.
 2. Tools for agents: the Brewfile and the Ubuntu installer.
 3. Kit sync for Go: a project's own exceptions, and a drift check.
-4. Check entrypoint and git hooks, with the dependency scan, the secret scan and the build-file linters.
+4. Check entrypoint and git hooks, with the dependency scan, the secret scan, the build-file linters and a spelling check over every file.
 
 Next:
 

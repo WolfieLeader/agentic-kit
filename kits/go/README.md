@@ -11,11 +11,14 @@ Targets Go 1.27 and golangci-lint v2.15.0, and nothing older.
 | `picks.yaml` | The source of the stack. |
 | `settings.yaml` | Linter settings shared by every profile. |
 | `fixtures/` | A Go module the profiles are tested on: code that must be flagged, and code that must pass. |
+| `cmd/kit` | `kit sync`: renders a project's `.golangci.yml` from its `agentic-kit.yaml`, and checks that the two still agree. |
+| `agentic-kit.yaml`, `.golangci.yml` | The kit's own code as a project of the kit. |
 
 ## What the profiles enforce
 
 - **Every linter is on or off, with a reason.** A linter is on when its findings are bugs and nearly always right, and no other linter already reports them.
 - **The stack**: the standard library first (`errors`, `slices`, `log/slog`, `uuid`, `encoding/json/v2`, `net/http` routing), then one library per job (pgx with sqlc, goose, connect, franz-go, valkey-go, testify). The alternatives are banned, and the message names the pick.
+- **Choices**: where the pick depends on what the project runs, the project chooses. A project on a Redis server takes go-redis instead of valkey-go. It gets one of the two and the other is banned, so it never has both.
 - **Calls**: no `panic`, no `os.Exit` outside `main`, no root context outside `main` and tests, no process-wide logger or HTTP client, no `time.Sleep` in tests.
 - **Security**: gosec for the code (SAST). For dependencies (SCA), run `govulncheck ./...`.
 - **Suppressions**: a `//nolint` names its linter and gives a reason.
@@ -23,7 +26,58 @@ Targets Go 1.27 and golangci-lint v2.15.0, and nothing older.
 
 The roles differ in a few rules: a command may print and may use the local time zone; a library's doc comments are checked.
 
-## Use a profile
+## Use the kit in a project
+
+1. Add the command to the project's module as a tool. `go.mod` pins the version of the kit.
+
+   ```sh
+   go get -tool github.com/WolfieLeader/agentic-kit/kits/go/cmd/kit@latest
+   ```
+
+2. Write `agentic-kit.yaml` next to `go.mod`. Only `role` is required.
+
+   ```yaml
+   go:
+     role: service # service, library or cli
+     choose: [redis] # a choice from STACK.md, instead of a default pick
+     exceptions: # where the project differs from the kit, each with its reason
+       - import: google.golang.org/grpc
+         path: ^internal/vendorsdk/
+         why: The vendor's client takes grpc dial options.
+       - pick: panic
+         path: ^internal/must/
+         why: Must is called with constants at start-up.
+       - linter: gosec
+         text: ^G501
+         path: ^internal/checksum/
+         why: The checksum is not a security measure.
+   ```
+
+3. Run `go tool kit sync`. It writes `.golangci.yml`, which golangci-lint finds on its own. Commit both files.
+4. Run `go tool kit sync -check` in CI and before a commit. It fails when `.golangci.yml` is not what the kit renders from `agentic-kit.yaml`.
+
+### Exceptions
+
+An exception names one thing, and lifts that and nothing else.
+
+| Key | What it lifts |
+| --- | --- |
+| `import` | A banned import path and everything under it, or that package only when the path ends with `$`. The other paths of the same pick stay banned. |
+| `pick` | A call ban, by its id in [STACK.md](STACK.md#calls). |
+| `linter` | Findings of one linter. It needs a `text`, a `path` or both: a project does not turn a linter off. |
+
+`path` is a pattern over the file's path, relative to `go.mod`; without it the exception holds in every file. `text` is a pattern over the linter's message. `why` is required. An exception that names nothing the kit reports is refused: an import no pick bans, a pick that is not in the role's profile, a linter that is off.
+
+### What the check catches
+
+- `.golangci.yml` was edited by hand.
+- `agentic-kit.yaml` changed and `kit sync` was not run.
+- The kit's version in `go.mod` changed and it renders something else. Run `kit sync` and review the difference.
+- Another golangci-lint configuration is in the module. golangci-lint v2.15.0 reads `.golangci.json`, `.golangci.toml` and `.golangci.yaml` before `.golangci.yml` in the same folder, and a configuration in a folder below when it runs there. A folder with its own `go.mod` is another project and is left alone.
+
+`kit sync` does not overwrite a `.golangci.yml` it did not write.
+
+### Without the command
 
 golangci-lint reads one configuration file and has no `extends`, so a profile is complete. Run one against a module:
 
@@ -32,9 +86,7 @@ golangci-lint run --config <path to>/kits/go/profiles/service.golangci.yml ./...
 golangci-lint fmt --config <path to>/kits/go/profiles/service.golangci.yml ./...
 ```
 
-A profile sets `run.relative-path-mode: gomod`: the paths in findings, and in any exclusion a project adds, are relative to the project's `go.mod`, wherever the profile file is.
-
-Installing a profile into a project, with the project's own exceptions and a check that it has not drifted, is the kit sync step of the [roadmap](../../ROADMAP.md).
+A profile holds the default picks and no exceptions. A profile and a synced configuration set `run.relative-path-mode: gomod`: the paths in findings and in exceptions are relative to the project's `go.mod`, wherever the configuration file is.
 
 ## Change the kit
 
@@ -54,7 +106,12 @@ The tests prove that:
 - a source file with a mistake does not load: a path banned twice or under another banned path, two picks with one message, settings for a linter that is off;
 - every project a pick cites bans the same thing in the atlas;
 - a `go.mod` on an older Go release is rejected;
-- the kit's own code passes the `cli` profile;
+- a profile that takes a choice reports what the choice bans and accepts what it keeps, including the package the default bans;
+- an exception lifts exactly the findings it names: no other finding goes, and none is added;
+- a project file with a mistake is refused: an unknown key or role, an exception without a reason, one that names nothing the kit reports, a linter turned off;
+- `kit sync -check` fails after a hand edit and after a change of the project file, and `kit sync` refuses a configuration it did not write and one that golangci-lint would read instead;
+- the installed golangci-lint does read those other configurations first;
+- the kit's own code passes the configuration synced from its `agentic-kit.yaml`;
 - online: every path in `picks.yaml` is a module the Go module proxy knows, or a folder in the newest version of one.
 
 ## Import bans are exact

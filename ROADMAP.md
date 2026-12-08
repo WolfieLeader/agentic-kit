@@ -7,7 +7,7 @@ agentic-kit gives coding agents what they need to build a project to a high stan
 - **Start slim.** The list below is a map, not a promise to build everything at once. One kit is finished, tested and useful before the next one starts.
 - **Atlas first.** An [atlas](atlases/README.md) records what public projects and companies do, with sources. A [kit](kits/README.md) makes decisions and cites the atlas for each one. No kit is written before its atlas.
 - **Newest release only.** A kit targets the newest stable release of its language, runtime and frameworks, and uses everything that release has. Older releases are not supported.
-- **Opinionated.** One pick per job: a library, a tool, a way to do it. What the pick replaces is banned, and the ban's message names the pick. An agent with two ways to do something uses both.
+- **Opinionated.** One pick per job: a library, a tool, a way to do it. What the pick replaces is banned, and the ban's message names the pick. An agent with two ways to do something uses both. Where the pick depends on what a project runs, the project chooses one, and the other is banned.
 - **Every kit has the same parts**: an atlas, decisions for every rule of every linter, a stack of picks, layers, fixtures, security checks (SAST and SCA), and the same check commands. [kits/README.md](kits/README.md) describes them and how a kit decides.
 - **Layers, not presets.** A project picks one layer per axis (for example a runtime, a UI library and a role). A later layer may tighten an earlier one. It may loosen one only with a written reason.
 - **Upgrades are decided.** When a linter gains a rule, the kit's tests fail until that rule is on or off with a reason.
@@ -117,3 +117,4 @@ Nothing on this page is dropped. The order only says what is built first.
 | [Go lint atlas](atlases/go-lint/README.md) | done |
 | [Go kit](kits/go/README.md) | in review |
 | [Tools for agents](tools/README.md) | in review |
+| [Kit sync for Go](kits/go/README.md#use-the-kit-in-a-project) | in review |

@@ -4,7 +4,7 @@ A kit is what an agent needs to write one language well, and what a person needs
 
 | Kit | State |
 | --- | --- |
-| [Go](go/README.md) | linters, stack, profiles and fixtures |
+| [Go](go/README.md) | linters, stack, profiles, fixtures and sync |
 
 ## What every kit holds
 
@@ -23,10 +23,11 @@ A kit is what an agent needs to write one language well, and what a person needs
 - **Formatting belongs to the formatter.** Layout and naming taste are not lint rules.
 - **One owner per finding.** When two rules report the same findings, one is on. Two rules that overlap only in part both stay: each reports what the other misses.
 - **One library per job.** An agent with two ways to do something uses both. The kit picks one, bans the rest, and says what to use in the message.
+- **A choice where the project decides.** When the pick depends on what a project runs, such as its database server, the kit offers a choice. The project takes one, and what the other uses is banned.
 - **Every message says what to do instead.**
 - **A reason is a fact.** It names what goes wrong, what was observed with the pinned tool, or what surveyed projects say. The reasons are written down next to the rule, and a rule without one does not load.
 - **An upgrade is decided.** When a linter gains a rule, the kit's tests fail until that rule is on or off with a reason.
-- **A project may add, not remove.** A project that differs from the kit says where and why, in one reviewed place.
+- **A project differs in one reviewed place.** Its role, its choices and its exceptions are in one file, and every exception names what it lifts and why. The linter configuration is rendered from that file and never edited, and a check fails when the two disagree. A project does not turn a rule off.
 
 ## When a rule is wrong or missing
 

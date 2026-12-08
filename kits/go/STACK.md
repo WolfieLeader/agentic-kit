@@ -36,16 +36,24 @@ One pick per job. What a pick replaces is banned, and the linter's message names
 
 ## Calls
 
-`forbidigo` enforces these, by the full name of what is called or read.
+`forbidigo` enforces these, by the full name of what is called or read. A project's exception names a call ban by its id.
 
-| Job | Use | Not | Why | Profiles | Where | Also banned by |
-| --- | --- | --- | --- | --- | --- | --- |
-| Write output | a \*slog.Logger, or fmt.Fprint to a writer the caller passes | `^print(ln)?$` | The builtins print and println write to standard error, and the language specification does not promise to keep them. | all | everywhere | bufbuild/buf, connectrpc/connect-go, gofiber/fiber |
-| Write output from a service or a library | a \*slog.Logger, or return the value | `^fmt\.Print(f\|ln)?$` | A service writes structured logs, and a library does not write to standard output. | service, library | everywhere | bufbuild/buf, cert-manager/cert-manager, go-gitea/gitea, hashicorp/vault |
-| Get a logger | the \*slog.Logger passed to the constructor | `^slog\.Default$` | The default logger is a process-wide variable, so a test cannot capture what one component logs. | all | not in `(^\|/)main\.go$` |  |
-| Report a failure | a returned error | `^panic$` | A panic takes the whole process down; an error lets the caller decide. | all | everywhere | bufbuild/protovalidate-go, connectrpc/connect-go, temporalio/temporal, moov-io/infra |
-| End the process | a returned error; only main decides to exit | `^os\.Exit$` | os.Exit skips every deferred call. | all | not in `(^\|/)main\.go$` |  |
-| Get a context | the caller's context, or context.WithoutCancel when work must outlive the caller | `^context\.(Background\|TODO)$` | A new root context drops the caller's deadline, cancellation and trace. | all | not in `(^\|/)main\.go$\|_test\.go$` |  |
-| Send an HTTP request | an http.Client with a Timeout, passed in | `^http\.DefaultClient$` | http.DefaultClient has no timeout, and it is one variable shared by the whole process. | all | everywhere |  |
-| Time zones in a service | time.UTC and t.UTC(), or a zone loaded by name with time.LoadLocation | `^time\.(Local\|Time\.Local)$` | The local zone is whatever the host is set to, so the same code gives different results on different machines. | service | everywhere |  |
-| Wait in a test | testing/synctest, or a wait on a channel with a deadline | `^time\.Sleep$` | A test that sleeps is slow when it passes and flaky when the machine is busy. | all | only in `_test\.go$` | ethereum-optimism/optimism, temporalio/temporal |
+| Id | Job | Use | Not | Why | Profiles | Where | Also banned by |
+| --- | --- | --- | --- | --- | --- | --- | --- |
+| `print-builtin` | Write output | a \*slog.Logger, or fmt.Fprint to a writer the caller passes | `^print(ln)?$` | The builtins print and println write to standard error, and the language specification does not promise to keep them. | all | everywhere | bufbuild/buf, connectrpc/connect-go, gofiber/fiber |
+| `fmt-print` | Write output from a service or a library | a \*slog.Logger, or return the value | `^fmt\.Print(f\|ln)?$` | A service writes structured logs, and a library does not write to standard output. | service, library | everywhere | bufbuild/buf, cert-manager/cert-manager, go-gitea/gitea, hashicorp/vault |
+| `default-logger` | Get a logger | the \*slog.Logger passed to the constructor | `^slog\.Default$` | The default logger is a process-wide variable, so a test cannot capture what one component logs. | all | not in `(^\|/)main\.go$` |  |
+| `panic` | Report a failure | a returned error | `^panic$` | A panic takes the whole process down; an error lets the caller decide. | all | everywhere | bufbuild/protovalidate-go, connectrpc/connect-go, temporalio/temporal, moov-io/infra |
+| `os-exit` | End the process | a returned error; only main decides to exit | `^os\.Exit$` | os.Exit skips every deferred call. | all | not in `(^\|/)main\.go$` |  |
+| `root-context` | Get a context | the caller's context, or context.WithoutCancel when work must outlive the caller | `^context\.(Background\|TODO)$` | A new root context drops the caller's deadline, cancellation and trace. | all | not in `(^\|/)main\.go$\|_test\.go$` |  |
+| `default-http-client` | Send an HTTP request | an http.Client with a Timeout, passed in | `^http\.DefaultClient$` | http.DefaultClient has no timeout, and it is one variable shared by the whole process. | all | everywhere |  |
+| `local-time` | Time zones in a service | time.UTC and t.UTC(), or a zone loaded by name with time.LoadLocation | `^time\.(Local\|Time\.Local)$` | The local zone is whatever the host is set to, so the same code gives different results on different machines. | service | everywhere |  |
+| `sleep-in-tests` | Wait in a test | testing/synctest, or a wait on a channel with a deadline | `^time\.Sleep$` | A test that sleeps is slow when it passes and flaky when the machine is busy. | all | only in `_test\.go$` | ethereum-optimism/optimism, temporalio/temporal |
+
+## Choices
+
+A project takes one of these instead of a default pick by naming it under `choose` in `agentic-kit.yaml`. It gets one of the two, and what the other one uses is banned.
+
+| Choice | Instead of | Use | Not | Why |
+| --- | --- | --- | --- | --- |
+| `redis`: Redis client | Valkey client | github.com/redis/go-redis/v9 | `github.com/go-redis/redis`, `github.com/redis/rueidis`, `github.com/gomodule/redigo`, `github.com/valkey-io/valkey-go`, `github.com/valkey-io/valkey-glide` | Redis's documentation names go-redis as its Go client, and its README lists the Redis releases it supports; valkey-go's README names Valkey only. |

@@ -4,6 +4,7 @@ package kit
 
 import (
 	"bytes"
+	"embed"
 	"errors"
 	"fmt"
 	"io/fs"
@@ -22,6 +23,12 @@ const (
 	dir       = "kits/go"
 	atlasPath = "atlases/go-lint/linters.md"
 )
+
+// embedded holds the kit's own source files, so a command built from this
+// package carries the kit it was built with.
+//
+//go:embed decisions.yaml picks.yaml settings.yaml
+var embedded embed.FS
 
 // Roles returns the profiles the kit renders, one golangci-lint
 // configuration each.
@@ -63,6 +70,11 @@ type Pick struct {
 	// Layers limit a call ban to some profiles. An import ban is in every profile.
 	Layers []string `yaml:"layers"`
 
+	// InsteadOf makes the pick a choice: it names the pick it replaces in a
+	// project that chooses it. A stack holds a pick or its replacement, never
+	// both.
+	InsteadOf string `yaml:"instead-of"`
+
 	// Seen names surveyed projects that ban the same thing.
 	Seen []string `yaml:"seen"`
 }
@@ -99,9 +111,21 @@ type settingsFile struct {
 	Exclusions []map[string]any `yaml:"exclusions"`
 }
 
+// Built returns the kit this package was built with.
+func Built() (*Kit, error) { return loadFrom(embedded) }
+
 // Load reads the kit from a file system rooted at the repository and checks
 // that every decision and pick is complete.
 func Load(repo fs.FS) (*Kit, error) {
+	folder, err := fs.Sub(repo, dir)
+	if err != nil {
+		return nil, fmt.Errorf("open %s: %w", dir, err)
+	}
+
+	return loadFrom(folder)
+}
+
+func loadFrom(folder fs.FS) (*Kit, error) {
 	var (
 		decisions decisionsFile
 		picks     picksFile
@@ -113,7 +137,7 @@ func Load(repo fs.FS) (*Kit, error) {
 		"picks.yaml":     &picks,
 		"settings.yaml":  &settings,
 	} {
-		if err := decode(repo, dir+"/"+name, into); err != nil {
+		if err := decode(folder, name, into); err != nil {
 			return nil, err
 		}
 	}
@@ -135,8 +159,8 @@ func Load(repo fs.FS) (*Kit, error) {
 	return k, nil
 }
 
-func decode(repo fs.FS, name string, into any) error {
-	data, err := fs.ReadFile(repo, name)
+func decode(folder fs.FS, name string, into any) error {
+	data, err := fs.ReadFile(folder, name)
 	if err != nil {
 		return fmt.Errorf("read %s: %w", name, err)
 	}
@@ -177,11 +201,7 @@ func (k *Kit) check() error {
 		problems = append(problems, errors.New("decisions.yaml: a linter is decided twice"))
 	}
 
-	var (
-		ids     = map[string]bool{}
-		banned  = map[string]string{}
-		allowed []string
-	)
+	ids := map[string]bool{}
 
 	for i := range k.Picks {
 		p := &k.Picks[i]
@@ -191,51 +211,162 @@ func (k *Kit) check() error {
 
 		ids[p.ID] = true
 		problems = append(problems, checkPick(p)...)
+	}
+
+	problems = append(problems, k.checkChoices(), k.checkStacks(), k.checkMessages(), k.checkSettings())
+
+	return errors.Join(problems...)
+}
+
+// Choices returns the picks a project may take instead of a default one.
+func (k *Kit) Choices() []Pick {
+	var choices []Pick
+
+	for i := range k.Picks {
+		if k.Picks[i].InsteadOf != "" {
+			choices = append(choices, k.Picks[i])
+		}
+	}
+
+	return choices
+}
+
+// pick returns the pick with the id, or nil.
+func (k *Kit) pick(id string) *Pick {
+	for i := range k.Picks {
+		if k.Picks[i].ID == id {
+			return &k.Picks[i]
+		}
+	}
+
+	return nil
+}
+
+// stackOf returns the picks in force when a project takes the named choices:
+// each chosen pick stands in for the one it replaces. No choices give the
+// kit's defaults.
+func (k *Kit) stackOf(choose []string) []Pick {
+	replaced := make([]string, 0, len(choose))
+
+	for _, id := range choose {
+		if p := k.pick(id); p != nil {
+			replaced = append(replaced, p.InsteadOf)
+		}
+	}
+
+	var picks []Pick
+
+	for i := range k.Picks {
+		p := &k.Picks[i]
+		if taken := p.InsteadOf == "" || slices.Contains(choose, p.ID); taken && !slices.Contains(replaced, p.ID) {
+			picks = append(picks, *p)
+		}
+	}
+
+	return picks
+}
+
+// checkChoices checks that every choice replaces a default pick of its kind.
+func (k *Kit) checkChoices() error {
+	var problems []error
+
+	for _, c := range k.Choices() {
+		switch replaced := k.pick(c.InsteadOf); {
+		case replaced == nil:
+			problems = append(problems, fmt.Errorf("picks.yaml: %s: instead-of names %q, which is no pick", c.ID, c.InsteadOf))
+		case replaced.InsteadOf != "":
+			problems = append(problems, fmt.Errorf("picks.yaml: %s: instead-of names %s, which is a choice itself", c.ID, replaced.ID))
+		case (replaced.Call == "") != (c.Call == ""):
+			problems = append(problems, fmt.Errorf("picks.yaml: %s: a choice bans imports or a call, like the pick it replaces", c.ID))
+		}
+	}
+
+	return errors.Join(problems...)
+}
+
+// checkStacks checks the kit's defaults and each choice taken alone. A
+// project's own combination of choices is checked when it is rendered.
+func (k *Kit) checkStacks() error {
+	seen := map[string]bool{}
+
+	var problems []error
+
+	for _, choose := range append([][]string{nil}, choicesAlone(k.Choices())...) {
+		for _, problem := range checkStack(k.stackOf(choose)) {
+			// The stacks share most picks, so they share most problems.
+			if text := problem.Error(); !seen[text] {
+				seen[text] = true
+
+				problems = append(problems, fmt.Errorf("picks.yaml: %w", problem))
+			}
+		}
+	}
+
+	return errors.Join(problems...)
+}
+
+func choicesAlone(choices []Pick) [][]string {
+	alone := make([][]string, 0, len(choices))
+	for i := range choices {
+		alone = append(alone, []string{choices[i].ID})
+	}
+
+	return alone
+}
+
+// checkStack checks the picks of one stack against each other: no path is
+// banned twice, kept by one pick and banned by another, or banned under
+// another banned path.
+func checkStack(picks []Pick) []error {
+	var (
+		problems []error
+		banned   = map[string]string{}
+	)
+
+	for i := range picks {
+		p := &picks[i]
 
 		for _, path := range p.Imports {
 			if other, twice := banned[path]; twice {
-				problems = append(problems, fmt.Errorf("picks.yaml: %s is banned by %s and by %s", path, other, p.ID))
+				problems = append(problems, fmt.Errorf("%s is banned by %s and by %s", path, other, p.ID))
 			}
 
 			banned[path] = p.ID
 		}
-
-		allowed = append(allowed, p.Keep...)
 	}
 
-	// A path one pick keeps must not be a path another pick bans.
-	for _, path := range allowed {
-		if id := k.bannedBy(path); id != "" {
-			problems = append(problems, fmt.Errorf("picks.yaml: %s is kept by one pick and banned by %s", path, id))
+	for i := range picks {
+		for _, path := range picks[i].Keep {
+			if id := bannedBy(picks, path); id != "" {
+				problems = append(problems, fmt.Errorf("%s is kept by one pick and banned by %s", path, id))
+			}
 		}
 	}
 
-	problems = append(problems, k.checkNesting(), k.checkMessages(), k.checkSettings())
-
-	return errors.Join(problems...)
+	return append(problems, checkNesting(picks)...)
 }
 
 // checkNesting checks that no banned path is under another banned path.
 // depguard tests an import against one rule only, the nearest one before it
 // in sorted order, so a rule for a/b/c would hide a/b from an import of a/b/d.
-func (k *Kit) checkNesting() error {
+func checkNesting(picks []Pick) []error {
 	var problems []error
 
-	for i := range k.Picks {
-		for _, path := range k.Picks[i].Imports {
+	for i := range picks {
+		for _, path := range picks[i].Imports {
 			inner := strings.TrimSuffix(path, "$")
 
-			for j := range k.Picks {
-				for _, outer := range k.Picks[j].Imports {
+			for j := range picks {
+				for _, outer := range picks[j].Imports {
 					if !strings.HasSuffix(outer, "$") && strings.HasPrefix(inner, outer+"/") {
-						problems = append(problems, fmt.Errorf("picks.yaml: %s is under %s, which %s already bans", path, outer, k.Picks[j].ID))
+						problems = append(problems, fmt.Errorf("%s is under %s, which %s already bans", path, outer, picks[j].ID))
 					}
 				}
 			}
 		}
 	}
 
-	return errors.Join(problems...)
+	return problems
 }
 
 // checkMessages checks that no pick's message is part of another's. An
@@ -419,10 +550,10 @@ func (p *Pick) bans(path string) bool {
 }
 
 // bannedBy returns the id of the pick that bans the import path, or "".
-func (k *Kit) bannedBy(path string) string {
-	for i := range k.Picks {
-		if k.Picks[i].bans(path) {
-			return k.Picks[i].ID
+func bannedBy(picks []Pick, path string) string {
+	for i := range picks {
+		if picks[i].bans(path) {
+			return picks[i].ID
 		}
 	}
 
@@ -463,13 +594,14 @@ func (k *Kit) Enabled(role string) []Decision {
 	return on
 }
 
-// PicksFor returns the picks that apply in a role's profile.
-func (k *Kit) PicksFor(role string) []Pick {
+// PicksFor returns the picks that apply in a role's profile when a project
+// takes the named choices. No choices give the kit's defaults.
+func (k *Kit) PicksFor(role string, choose ...string) []Pick {
 	var picks []Pick
 
-	for i := range k.Picks {
-		if applies(k.Picks[i].Layers, role) {
-			picks = append(picks, k.Picks[i])
+	for _, p := range k.stackOf(choose) {
+		if applies(p.Layers, role) {
+			picks = append(picks, p)
 		}
 	}
 

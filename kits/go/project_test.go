@@ -1,0 +1,302 @@
+package kit
+
+import (
+	"os"
+	"path/filepath"
+	"regexp"
+	"slices"
+	"strings"
+	"testing"
+)
+
+// configFor renders a project's configuration into a file and returns its path.
+func configFor(t *testing.T, k *Kit, project string) string {
+	t.Helper()
+
+	p, err := ParseProject([]byte(project))
+	if err != nil {
+		t.Fatalf("parse the project: %v", err)
+	}
+
+	config, err := k.Config(p)
+	if err != nil {
+		t.Fatalf("render the project: %v", err)
+	}
+
+	name := filepath.Join(t.TempDir(), ConfigFile)
+	if err := os.WriteFile(name, config, 0o600); err != nil {
+		t.Fatalf("write the configuration: %v", err)
+	}
+
+	return name
+}
+
+// TestProjectRejects gives Config one mistake at a time and expects it to
+// name the mistake.
+func TestProjectRejects(t *testing.T) {
+	t.Parallel()
+
+	k := load(t)
+
+	for name, tt := range map[string]struct{ project, want string }{
+		"no go section":   {"role: service\n", "field role not found"},
+		"an unknown key":  {"go:\n  role: service\n  disable: [godox]\n", "field disable not found"},
+		"no role":         {"go:\n  choose: [redis]\n", `role is "", want one of service, library, cli`},
+		"an unknown role": {"go:\n  role: server\n", `role is "server"`},
+		"a choice that is none": {
+			"go:\n  role: service\n  choose: [mysql]\n", `choose: "mysql" is not a choice; the choices are redis`,
+		},
+		"a default pick as a choice": {
+			"go:\n  role: service\n  choose: [valkey]\n", `choose: "valkey" is not a choice`,
+		},
+		"an exception without a reason": {
+			exception("import: google.golang.org/grpc"), "exception 1: why must be a sentence",
+		},
+		"an exception with two targets": {
+			exception("import: google.golang.org/grpc\n      linter: gosec\n      why: Both."), "name exactly one of import, pick and linter",
+		},
+		"an exception with no target": {
+			exception("path: ^internal/\n      why: Nothing is named."), "name exactly one of import, pick and linter",
+		},
+		"an import nothing bans": {
+			exception("import: github.com/valkey-io/valkey-go\n      why: It is the pick."), "nothing bans github.com/valkey-io/valkey-go",
+		},
+		"an import wider than the ban": {
+			exception("import: github.com/redis\n      why: All of it."), "nothing bans github.com/redis",
+		},
+		"a pick that is none": {
+			exception("pick: goto\n      why: It is needed."), `pick: "goto" is no pick`,
+		},
+		"an import pick lifted whole": {
+			exception("pick: sql\n      why: The ORM is needed."), "pick: sql bans imports; name the one to lift under import",
+		},
+		"a pick of another role": {
+			exception("pick: fmt-print\n      why: It prints."), "pick: fmt-print is not part of this project's cli profile",
+		},
+		"a linter that is off": {
+			exception("linter: misspell\n      path: ^docs/\n      why: It is off."), "linter: misspell is not on in the cli profile",
+		},
+		"a linter turned off": {
+			exception("linter: godox\n      why: We keep our notes in the code."), "give godox a path or a text; a project does not turn a linter off",
+		},
+		"the linter of the picks": {
+			exception("linter: depguard\n      path: ^internal/\n      why: Anything goes here."), "depguard enforces the picks; lift an import or a pick instead",
+		},
+		"a text on an import": {
+			exception("import: google.golang.org/grpc\n      text: grpc\n      why: It is needed."), "text narrows a linter exception only",
+		},
+		"a path that is no pattern": {
+			exception("import: google.golang.org/grpc\n      path: internal/(\n      why: It is needed."), "missing closing )",
+		},
+		"an exception twice": {
+			exception("import: google.golang.org/grpc\n      why: One reason.\n    - import: google.golang.org/grpc\n      why: Another reason."),
+			"exception 2 lifts what exception 1 lifts",
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+
+			p, err := ParseProject([]byte(tt.project))
+			if err == nil {
+				_, err = k.Config(p)
+			}
+
+			if err == nil || !strings.Contains(err.Error(), tt.want) {
+				t.Errorf("got %v, want an error with %q", err, tt.want)
+			}
+		})
+	}
+}
+
+// exception returns a cli project with one exception, written as its lines.
+func exception(lines string) string {
+	return "go:\n  role: cli\n  exceptions:\n    - " + lines + "\n"
+}
+
+// TestChoices lints the fixtures of every choice with a profile that takes
+// it: what the choice bans is reported, and what it keeps passes, including
+// the package its default bans.
+func TestChoices(t *testing.T) {
+	k := load(t)
+
+	for _, c := range k.Choices() {
+		t.Run(c.ID, func(t *testing.T) {
+			config := configFor(t, k, "go:\n  role: service\n  choose: ["+c.ID+"]\n")
+			folder := strings.TrimPrefix(ChoiceFixture(c.ID), Fixtures+"/")
+			got := lint(t, config, Fixtures, "./"+folder+"/...")
+			want := wants(t, Fixtures, folder)
+
+			for _, f := range want {
+				if !slices.ContainsFunc(got, func(r reported) bool { return r.finding == f }) {
+					t.Errorf("not reported: %s", f)
+				}
+			}
+
+			for _, r := range got {
+				if !slices.Contains(want, r.finding) {
+					t.Errorf("reported and not expected: %s: %s", r.finding, r.text)
+				}
+
+				if !strings.Contains(r.text, c.Message()) {
+					t.Errorf("%s: the message does not name the choice: %s", r.finding, r.text)
+				}
+			}
+
+			if len(want) == 0 {
+				t.Errorf("the fixtures of %s expect no finding", c.ID)
+			}
+		})
+	}
+}
+
+// lineOf returns the number of the one line of a fixture file that holds the text.
+func lineOf(t *testing.T, file, text string) int {
+	t.Helper()
+
+	data, err := os.ReadFile(filepath.Join(Fixtures, file))
+	if err != nil {
+		t.Fatalf("read the fixture: %v", err)
+	}
+
+	found := 0
+
+	for i, line := range strings.Split(string(data), "\n") {
+		if strings.Contains(line, text) {
+			if found != 0 {
+				t.Fatalf("%q is on two lines of %s", text, file)
+			}
+
+			found = i + 1
+		}
+	}
+
+	if found == 0 {
+		t.Fatalf("%q is not in %s", text, file)
+	}
+
+	return found
+}
+
+// TestExceptions lints the flagged fixtures with one exception at a time.
+// Against the profile without it, the exception must lift exactly the
+// findings it names: no other finding goes, and none is added.
+func TestExceptions(t *testing.T) {
+	k := load(t)
+
+	const imports, calls, io = "flagged/imports.go", "flagged/calls.go", "flagged/io.go"
+
+	baseline := lint(t, ProfilePath("service"), Fixtures, "./flagged/...")
+
+	for name, tt := range map[string]struct {
+		exception string
+		lifted    []finding
+	}{
+		"an import and what is under it": {
+			"import: google.golang.org/grpc\n      why: A dependency takes grpc dial options.",
+			[]finding{
+				{imports, "depguard", lineOf(t, imports, `"google.golang.org/grpc"`)},
+				{imports, "depguard", lineOf(t, imports, `"google.golang.org/grpc/codes"`)},
+			},
+		},
+		"one package only": {
+			"import: google.golang.org/grpc$\n      why: A dependency takes grpc dial options.",
+			[]finding{{imports, "depguard", lineOf(t, imports, `"google.golang.org/grpc"`)}},
+		},
+		"an import in another folder": {
+			"import: google.golang.org/grpc\n      path: ^clean/\n      why: A dependency takes grpc dial options.",
+			nil,
+		},
+		"a call in one file": {
+			"pick: panic\n      path: ^flagged/calls\\.go$\n      why: Must is called with constants at start-up.",
+			[]finding{{calls, "forbidigo", lineOf(t, calls, "panic(ErrEmpty)")}},
+		},
+		"one message of a linter": {
+			"linter: gosec\n      text: ^G501\n      why: The checksum is not a security measure.",
+			[]finding{{io, "gosec", lineOf(t, io, `"crypto/md5"`)}},
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			config := configFor(t, k, "go:\n  role: service\n  exceptions:\n    - "+tt.exception+"\n")
+			got := lint(t, config, Fixtures, "./flagged/...")
+
+			for _, r := range got {
+				if !slices.Contains(baseline, r) {
+					t.Errorf("reported with the exception only: %s: %s", r.finding, r.text)
+				}
+			}
+
+			var lifted []finding
+
+			for _, r := range baseline {
+				if !slices.Contains(got, r) {
+					lifted = append(lifted, r.finding)
+				}
+			}
+
+			for _, f := range tt.lifted {
+				if !slices.Contains(lifted, f) {
+					t.Errorf("not lifted: %s", f)
+				}
+			}
+
+			for _, f := range lifted {
+				if !slices.Contains(tt.lifted, f) {
+					t.Errorf("lifted and not named by the exception: %s", f)
+				}
+			}
+		})
+	}
+}
+
+// TestBuiltKitIsTheSources checks that the kit a command is built with is the
+// one in this folder: every source file is embedded.
+func TestBuiltKitIsTheSources(t *testing.T) {
+	t.Parallel()
+
+	built, err := Built()
+	if err != nil {
+		t.Fatalf("load the built kit: %v", err)
+	}
+
+	want, err := load(t).Profile("service")
+	if err != nil {
+		t.Fatalf("render: %v", err)
+	}
+
+	got, err := built.Profile("service")
+	if err != nil {
+		t.Fatalf("render the built kit: %v", err)
+	}
+
+	if string(got) != string(want) {
+		t.Error("the built kit renders another service profile than the sources")
+	}
+}
+
+// TestConfigIsMarked checks that a rendered configuration starts with the
+// marker sync knows its own files by, and that a profile does not.
+func TestConfigIsMarked(t *testing.T) {
+	t.Parallel()
+
+	k := load(t)
+
+	config, err := k.Config(&Project{Role: "library"})
+	if err != nil {
+		t.Fatalf("render: %v", err)
+	}
+
+	if !strings.HasPrefix(string(config), ConfigMarker) {
+		t.Errorf("the configuration does not start with %q", ConfigMarker)
+	}
+
+	// Apart from its head, a project with no choice and no exception gets its role's profile.
+	profile, err := k.Profile("library")
+	if err != nil {
+		t.Fatalf("render the profile: %v", err)
+	}
+
+	body := regexp.MustCompile(`(?s)^(#[^\n]*\n)+`)
+	if got, want := body.ReplaceAllString(string(config), ""), body.ReplaceAllString(string(profile), ""); got != want {
+		t.Error("a project without choices or exceptions differs from the library profile")
+	}
+}

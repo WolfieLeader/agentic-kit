@@ -150,11 +150,14 @@ func TestGeneratedFilesAreCurrent(t *testing.T) {
 	}
 }
 
-// TestProfilesAreValid checks every profile against golangci-lint's schema.
+// TestProfilesAreValid checks every profile, and the kit's own configuration,
+// against golangci-lint's schema.
 func TestProfilesAreValid(t *testing.T) {
 	for _, role := range Roles() {
 		golangciLint(t, ".", "config", "verify", "--config", ProfilePath(role))
 	}
+
+	golangciLint(t, ".", "config", "verify", "--config", ConfigFile)
 }
 
 type finding struct {
@@ -180,14 +183,14 @@ type report struct {
 	} `json:"Issues"`
 }
 
-// lint runs a role's profile over packages of dir and returns the findings,
+// lint runs a configuration over packages of dir and returns the findings,
 // with file names relative to dir.
-func lint(t *testing.T, role, dir string, packages ...string) []reported {
+func lint(t *testing.T, config, dir string, packages ...string) []reported {
 	t.Helper()
 
-	config, err := filepath.Abs(ProfilePath(role))
+	config, err := filepath.Abs(config)
 	if err != nil {
-		t.Fatalf("resolve the profile: %v", err)
+		t.Fatalf("resolve the configuration: %v", err)
 	}
 
 	root, err := filepath.Abs(dir)
@@ -200,7 +203,7 @@ func lint(t *testing.T, role, dir string, packages ...string) []reported {
 
 	var parsed report
 	if err := json.Unmarshal(out, &parsed); err != nil {
-		t.Fatalf("parse the report of the %s profile: %v", role, err)
+		t.Fatalf("parse the report of %s: %v", config, err)
 	}
 
 	var findings []reported
@@ -307,7 +310,7 @@ func TestFixtures(t *testing.T) {
 
 	for _, role := range Roles() {
 		t.Run(role, func(t *testing.T) {
-			got := lint(t, role, Fixtures, "./flagged/...", "./clean/...", "./"+role+"/...")
+			got := lint(t, ProfilePath(role), Fixtures, "./flagged/...", "./clean/...", "./"+role+"/...")
 			want := wants(t, Fixtures, "flagged", "clean", role)
 
 			for _, f := range want {
@@ -358,15 +361,16 @@ func TestGoReleaseIsEnforced(t *testing.T) {
 		}
 	}
 
-	got := lint(t, "service", dir, "./...")
+	got := lint(t, ProfilePath("service"), dir, "./...")
 	if len(got) != 1 || got[0].linter != "gomoddirectives" || got[0].file != "go.mod" {
 		t.Errorf("want one gomoddirectives finding on go.mod, got %v", got)
 	}
 }
 
-// TestKitPassesItsOwnProfile lints the kit's own tooling with the cli profile.
-func TestKitPassesItsOwnProfile(t *testing.T) {
-	for _, r := range lint(t, "cli", ".", "./...") {
+// TestKitPassesItsOwnConfig lints the kit's own code with the configuration
+// rendered from its agentic-kit.yaml: the kit is a project of itself.
+func TestKitPassesItsOwnConfig(t *testing.T) {
+	for _, r := range lint(t, ConfigFile, ".", "./...") {
 		t.Errorf("%s: %s", r.finding, r.text)
 	}
 }

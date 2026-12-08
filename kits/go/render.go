@@ -82,13 +82,13 @@ func (k *Kit) Profile(role string) ([]byte, error) {
 		"# change decisions.yaml, picks.yaml or settings.yaml and render again.\n" +
 		fmt.Sprintf("# Profile: %s. golangci-lint %s. %s explains every linter, %s every pick.\n", role, k.Version, LintersPage, StackPage)
 
-	return k.configuration(head, role, k.PicksFor(role), nil)
+	return k.configuration(head, role, k.PicksFor(role), nil, nil)
 }
 
 // configuration renders a golangci-lint configuration: the linters of a
 // role, the bans of the given picks, and the exclusions of a project after
 // the kit's own.
-func (k *Kit) configuration(head, role string, picks []Pick, exceptions []map[string]any) ([]byte, error) {
+func (k *Kit) configuration(head, role string, picks []Pick, exceptions []map[string]any, tags []string) ([]byte, error) {
 	settings := map[string]any{}
 	maps.Copy(settings, k.Settings)
 	settings["depguard"] = depguard(picks)
@@ -111,7 +111,18 @@ func (k *Kit) configuration(head, role string, picks []Pick, exceptions []map[st
 	out.WriteString(head)
 	// A profile is read from the kit's folder, not from the project's. Paths
 	// are relative to the project's go.mod, wherever the profile is.
-	fmt.Fprintf(&out, "version: \"2\"\n\nrun:\n  relative-path-mode: gomod\n\nlinters:\n  default: none\n  enable:\n")
+	fmt.Fprintf(&out, "version: \"2\"\n\nrun:\n  relative-path-mode: gomod\n")
+
+	// With its build tags set, the files behind them are part of the run.
+	if len(tags) > 0 {
+		fmt.Fprintf(&out, "  build-tags:\n")
+
+		for _, tag := range tags {
+			fmt.Fprintf(&out, "    - %s\n", tag)
+		}
+	}
+
+	fmt.Fprintf(&out, "\nlinters:\n  default: none\n  enable:\n")
 
 	for _, d := range k.Enabled(role) {
 		fmt.Fprintf(&out, "    - %s\n", d.Name)

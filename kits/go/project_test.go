@@ -6,6 +6,7 @@ import (
 	"path/filepath"
 	"regexp"
 	"slices"
+	"strconv"
 	"strings"
 	"testing"
 )
@@ -105,6 +106,46 @@ func TestProjectRejects(t *testing.T) {
 		"a path that is no pattern": {
 			exception("import: google.golang.org/grpc\n      path: internal/(\n      why: It is needed."), "missing closing )",
 		},
+		"a ban with no import": {
+			"go:\n  role: cli\n  bans:\n    - use: html/template\n      why: Pages are HTML.\n", "ban 1: import is required",
+		},
+		"a ban that names no replacement": {
+			ban("import: text/template\n      why: Pages are HTML."), "ban 1: id, job and use are required",
+		},
+		"a ban without a reason": {
+			ban("import: text/template\n      use: html/template"), "ban 1: why must be a sentence",
+		},
+		"a ban of what a pick bans": {
+			ban("import: github.com/pkg/errors\n      use: errors\n      why: One way to make an error."),
+			"github.com/pkg/errors is banned by errors and by ban 1",
+		},
+		"a ban under a pick's ban": {
+			ban("import: go.uber.org/zap/zaptest\n      use: a slog handler that writes to a buffer\n      why: Tests read the log."),
+			"go.uber.org/zap/zaptest is under go.uber.org/zap, which logging already bans",
+		},
+		"a ban of what a pick keeps": {
+			ban("import: go.uber.org/mock\n      use: a small fake type\n      why: Fakes are read more easily."),
+			"go.uber.org/mock/gomock is kept by one pick and banned by ban 1",
+		},
+		"two bans of one path": {
+			ban("import: text/template\n      use: html/template\n      why: Pages are HTML.\n    - import: text/template\n      use: html/template\n      why: Pages are still HTML."),
+			"text/template is banned by ban 1 and by ban 2",
+		},
+		"a build tag of the toolchain": {
+			"go:\n  role: cli\n  build-tags: [linux]\n", "build-tags: the toolchain sets linux by itself",
+		},
+		"a build tag that is none": {
+			"go:\n  role: cli\n  build-tags: [\"a b\"]\n", `build-tags: "a b" is not a build tag`,
+		},
+		"a build tag twice": {
+			"go:\n  role: cli\n  build-tags: [e2e, e2e]\n", "build-tags: e2e is listed twice",
+		},
+		"generated files everywhere": {
+			"go:\n  role: cli\n  generated: ['\\.go$']\n", `generated: "\\.go$" matches every file`,
+		},
+		"a generated pattern that does not compile": {
+			"go:\n  role: cli\n  generated: ['(']\n", "generated: error parsing regexp",
+		},
 		"an exception twice": {
 			exception("import: google.golang.org/grpc\n      why: One reason.\n    - import: google.golang.org/grpc\n      why: Another reason."),
 			"exception 2 lifts what exception 1 lifts",
@@ -123,6 +164,11 @@ func TestProjectRejects(t *testing.T) {
 			}
 		})
 	}
+}
+
+// ban returns a cli project with bans, written as their lines.
+func ban(lines string) string {
+	return "go:\n  role: cli\n  bans:\n    - " + lines + "\n"
 }
 
 // exception returns a cli project with one exception, written as its lines.
@@ -524,6 +570,95 @@ func TestGodoclintReadsItsOwnFile(t *testing.T) {
 	} {
 		if got := reported(own); !slices.Equal(got, want) {
 			t.Errorf("with %q: godoclint reported in %v, want %v", own, got, want)
+		}
+	}
+}
+
+// module writes a module with the given files and returns its folder.
+func module(t *testing.T, files map[string]string) string {
+	t.Helper()
+
+	dir := t.TempDir()
+	files["go.mod"] = "module example.com/app\n\ngo 1.27.0\n"
+
+	for name, content := range files {
+		if err := os.MkdirAll(filepath.Dir(filepath.Join(dir, name)), 0o750); err != nil {
+			t.Fatalf("make the folder of %s: %v", name, err)
+		}
+
+		if err := os.WriteFile(filepath.Join(dir, name), []byte(content), 0o600); err != nil {
+			t.Fatalf("write %s: %v", name, err)
+		}
+	}
+
+	return dir
+}
+
+// TestProjectBans checks that a project's own ban is reported with its
+// message, that an exception lifts it where the project says, and that the
+// kit's picks stay in force next to it.
+func TestProjectBans(t *testing.T) {
+	const (
+		banned = "go:\n  role: library\n  bans:\n" +
+			"    - import: net/http/httptest\n      use: a real server in a test file\n      why: A test server does not belong in production code.\n"
+		inTests = banned + "  exceptions:\n    - import: net/http/httptest\n      path: _test\\.go$\n      why: Tests start the test server.\n"
+		source  = "// Package app serves pages.\npackage app\n\nimport (\n\t_ \"math/rand\"\n\t_ \"net/http/httptest\"\n)\n"
+		test    = "package app\n\nimport _ \"net/http/httptest\"\n"
+	)
+
+	k := load(t)
+	dir := module(t, map[string]string{"app.go": source, "app_test.go": test})
+
+	found := func(project string) []string {
+		var where []string
+
+		for _, r := range lint(t, configFor(t, k, project), dir, "./...") {
+			if r.linter != "depguard" {
+				continue
+			}
+
+			if r.line == 6 && !strings.Contains(r.text, "use a real server in a test file. A test server does not belong in production code.") {
+				t.Errorf("the ban's message is %q", r.text)
+			}
+
+			where = append(where, r.file+":"+strconv.Itoa(r.line))
+		}
+
+		slices.Sort(where)
+
+		return where
+	}
+
+	for name, tt := range map[string]struct {
+		project string
+		want    []string
+	}{
+		"no ban":                 {"go:\n  role: library\n", []string{"app.go:5"}},
+		"a ban":                  {banned, []string{"app.go:5", "app.go:6", "app_test.go:3"}},
+		"a ban lifted for tests": {inTests, []string{"app.go:5", "app.go:6"}},
+	} {
+		if got := found(tt.project); !slices.Equal(got, tt.want) {
+			t.Errorf("%s: depguard reports %v, want %v", name, got, tt.want)
+		}
+	}
+}
+
+// TestBuildTagsAreLinted checks that a file behind one of the project's build
+// tags is linted, which it is not until the project lists the tag.
+func TestBuildTagsAreLinted(t *testing.T) {
+	k := load(t)
+	dir := module(t, map[string]string{
+		"app.go": "// Package app is tested against a real database.\npackage app\n",
+		"db_test.go": "//go:build integration\n\npackage app\n\nimport (\n\t\"testing\"\n\t\"time\"\n)\n\n" +
+			"func TestDatabase(t *testing.T) {\n\tt.Parallel()\n\ttime.Sleep(time.Second)\n}\n",
+	})
+
+	for project, want := range map[string]int{
+		"go:\n  role: service\n":                              0,
+		"go:\n  role: service\n  build-tags: [integration]\n": 1,
+	} {
+		if got := lint(t, configFor(t, k, project), dir, "./..."); len(got) != want {
+			t.Errorf("with %q: %d findings, want %d: %v", project, len(got), want, got)
 		}
 	}
 }

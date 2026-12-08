@@ -3,6 +3,7 @@ package main
 import (
 	"fmt"
 	"go/ast"
+	"go/build/constraint"
 	"go/parser"
 	"go/token"
 	"regexp"
@@ -81,6 +82,51 @@ func suppressions(name string, source []byte) []string {
 	}
 
 	return found
+}
+
+// header reads the lines above a file's package clause. isGenerated says the
+// file carries the "Code generated" line. Otherwise unlinted says why
+// golangci-lint, run with the project's build tags, never lints the file:
+// its //go:build line names a tag nobody sets, or is false with the
+// project's tags set.
+func header(name string, source []byte, listed []string) (isGenerated bool, unlinted []string) {
+	files := token.NewFileSet()
+
+	// A file with no package clause is not Go the toolchain builds.
+	file, err := parser.ParseFile(files, name, source, parser.PackageClauseOnly|parser.ParseComments)
+	if err != nil {
+		return false, nil
+	}
+
+	if ast.IsGenerated(file) {
+		return true, nil
+	}
+
+	for _, group := range file.Comments {
+		for _, comment := range group.List {
+			if comment.Pos() > file.Package || !constraint.IsGoBuild(comment.Text) {
+				continue
+			}
+
+			expr, err := constraint.Parse(comment.Text)
+			if err != nil {
+				continue
+			}
+
+			unknown, linted := kit.Constraint(expr, listed)
+
+			switch {
+			case len(unknown) > 0:
+				unlinted = append(unlinted, fmt.Sprintf("%s: is behind the build tag %s, which is not under build-tags: "+
+					"list it, or put a program that is run by hand in a package of its own", name, strings.Join(unknown, ", ")))
+			case !linted:
+				unlinted = append(unlinted, fmt.Sprintf("%s: `%s` is false when the project's build tags are set: "+
+					"a tag adds files to the build, it does not take any away", name, comment.Text))
+			}
+		}
+	}
+
+	return false, unlinted
 }
 
 // guarded returns what a suppression covers that it may not, or "". It takes

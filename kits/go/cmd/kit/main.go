@@ -60,12 +60,17 @@ func run(args []string, dir string, out io.Writer) error {
 // compares it with the one in the folder and reads the code for //nolint
 // comments that go around the project file.
 func sync(root *os.Root, check bool, out io.Writer) error {
-	want, err := render(root)
+	project, want, err := render(root)
 	if err != nil {
 		return err
 	}
 
-	found, err := search(root.FS(), check)
+	// A plain sync writes the configuration; only the check reads the code.
+	if !check {
+		project = nil
+	}
+
+	found, err := search(root.FS(), project)
 	if err != nil {
 		return err
 	}
@@ -94,6 +99,8 @@ func sync(root *os.Root, check bool, out io.Writer) error {
 			kit.ConfigFile, kit.ProjectFile, difference(have, want))
 	case len(found.comments) > 0:
 		return fmt.Errorf("the check refuses these //nolint comments:\n%s", strings.Join(found.comments, "\n"))
+	case len(found.unlinted) > 0:
+		return fmt.Errorf("golangci-lint lints less than %s says:\n%s", kit.ProjectFile, strings.Join(found.unlinted, "\n"))
 	case bytes.Equal(have, want):
 		return say(out, "%s is up to date\n", kit.ConfigFile)
 	}
@@ -113,33 +120,37 @@ func say(out io.Writer, format string, args ...any) error {
 	return nil
 }
 
-func render(root *os.Root) ([]byte, error) {
+// render reads the project file and returns it with the configuration the
+// kit renders from it.
+func render(root *os.Root) (*kit.Project, []byte, error) {
 	// Paths in the configuration are relative to go.mod, so both files live next to it.
 	if _, err := root.Stat("go.mod"); err != nil {
-		return nil, fmt.Errorf("no go.mod here: run kit in the folder of the project's go.mod (%w)", err)
+		return nil, nil, fmt.Errorf("no go.mod here: run kit in the folder of the project's go.mod (%w)", err)
 	}
 
 	source, err := root.ReadFile(kit.ProjectFile)
 	if errors.Is(err, fs.ErrNotExist) {
-		return nil, fmt.Errorf("no %s here. Write one next to go.mod, for example:\n\ngo:\n  role: service\n\nThe roles are %s",
+		return nil, nil, fmt.Errorf("no %s here. Write one next to go.mod, for example:\n\ngo:\n  role: service\n\nThe roles are %s",
 			kit.ProjectFile, strings.Join(kit.Roles(), ", "))
 	}
 
 	if err != nil {
-		return nil, fmt.Errorf("read %s: %w", kit.ProjectFile, err)
+		return nil, nil, fmt.Errorf("read %s: %w", kit.ProjectFile, err)
 	}
 
 	project, err := kit.ParseProject(source)
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 
 	k, err := kit.Built()
 	if err != nil {
-		return nil, fmt.Errorf("load the kit: %w", err)
+		return nil, nil, fmt.Errorf("load the kit: %w", err)
 	}
 
-	return k.Config(project)
+	config, err := k.Config(project)
+
+	return project, config, err
 }
 
 // configExtensions are the file types golangci-lint v2.15.0 looks for, in the
@@ -166,16 +177,23 @@ type findings struct {
 	godoclint []string
 	// comments are //nolint comments that go around the project file.
 	comments []string
+	// unlinted are files golangci-lint does not lint and the project file
+	// does not account for, and entries of the project file that account for
+	// nothing.
+	unlinted []string
 }
 
 // search walks the module for golangci-lint configuration files other than
 // the kit's: one next to it, or one in a folder below, which golangci-lint
 // reads first when it runs there. It also finds the files godoclint reads
-// for itself. With code it also reads the Go files for
-// suppressions that go around the project file. A folder with its own go.mod
-// is another project.
-func search(module fs.FS, code bool) (findings, error) {
-	var found findings
+// for itself. With a project it also reads the Go files: for suppressions
+// that go around the project file, and for files that golangci-lint does not
+// lint. A folder with its own go.mod is another project.
+func search(module fs.FS, project *kit.Project) (findings, error) {
+	var (
+		found     findings
+		generated []string
+	)
 
 	err := fs.WalkDir(module, ".", func(name string, entry fs.DirEntry, err error) error {
 		if err != nil {
@@ -197,13 +215,19 @@ func search(module fs.FS, code bool) (findings, error) {
 		}
 
 		// The go command and golangci-lint do not read testdata.
-		if code && path.Ext(name) == ".go" && !slices.Contains(strings.Split(name, "/"), "testdata") {
+		if project != nil && path.Ext(name) == ".go" && !slices.Contains(strings.Split(name, "/"), "testdata") {
 			source, err := fs.ReadFile(module, name)
 			if err != nil {
 				return err
 			}
 
-			found.comments = append(found.comments, suppressions(name, source)...)
+			switch isGenerated, unlinted := header(name, source, project.Tags); {
+			case isGenerated:
+				generated = append(generated, name)
+			default:
+				found.unlinted = append(found.unlinted, unlinted...)
+				found.comments = append(found.comments, suppressions(name, source)...)
+			}
 		}
 
 		return nil
@@ -212,7 +236,36 @@ func search(module fs.FS, code bool) (findings, error) {
 		return findings{}, fmt.Errorf("search the module: %w", err)
 	}
 
+	if project != nil {
+		found.unlinted = append(found.unlinted, unlisted(project, generated)...)
+	}
+
 	return found, nil
+}
+
+// unlisted compares the generated files of the module with the ones the
+// project lists. golangci-lint lints no file with the "Code generated" line,
+// so a file that carries it and is not listed is code nobody checks, and a
+// pattern that matches no such file is a way in for one.
+func unlisted(project *kit.Project, generated []string) []string {
+	var problems []string
+
+	for _, name := range generated {
+		if !project.IsGenerated(name) {
+			problems = append(problems, fmt.Sprintf("%s: carries the \"Code generated\" line, and no pattern under generated names it: "+
+				"add one if a generator writes this file, or remove the line", name))
+		}
+	}
+
+	for _, pattern := range project.Generated {
+		only := kit.Project{Generated: []string{pattern}}
+
+		if !slices.ContainsFunc(generated, only.IsGenerated) {
+			problems = append(problems, fmt.Sprintf("generated: %q matches no generated file: remove it", pattern))
+		}
+	}
+
+	return problems
 }
 
 // skipped returns fs.SkipDir for a folder that holds no code of this module:

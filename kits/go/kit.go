@@ -227,7 +227,10 @@ func (k *Kit) check() error {
 		}
 
 		ids[p.ID] = true
-		problems = append(problems, checkPick(p)...)
+
+		for _, problem := range checkPick(p) {
+			problems = append(problems, fmt.Errorf("picks.yaml: %w", problem))
+		}
 	}
 
 	problems = append(problems, k.checkChoices(), k.checkStacks(), k.checkMessages(), k.checkSettings())
@@ -494,7 +497,7 @@ func checkPick(p *Pick) []error {
 	var problems []error
 
 	fail := func(format string, args ...any) {
-		problems = append(problems, fmt.Errorf("picks.yaml: "+p.ID+": "+format, args...))
+		problems = append(problems, fmt.Errorf(p.ID+": "+format, args...))
 	}
 
 	if (len(p.Imports) == 0) == (p.Call == "") {

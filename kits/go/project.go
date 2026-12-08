@@ -37,6 +37,37 @@ type Project struct {
 	Choose []string `yaml:"choose"`
 	// Exceptions are the findings the project accepts, each with its reason.
 	Exceptions []Exception `yaml:"exceptions"`
+	// Bans are imports the project bans on top of the kit's picks.
+	Bans []Ban `yaml:"bans"`
+	// Tags are the project's build tags. golangci-lint runs with all of them
+	// set, so the files behind them are linted.
+	Tags []string `yaml:"build-tags"`
+	// Generated are patterns over the paths, relative to go.mod, of the
+	// files a generator writes. golangci-lint does not lint a file with the
+	// "Code generated" line, so only these may carry it.
+	Generated []string `yaml:"generated"`
+}
+
+// Ban is an import a project bans for itself. A project adds bans; it takes
+// none of the kit's away except by a written exception.
+type Ban struct {
+	// Import is the banned path: the package and everything under it, or
+	// that package only when the path ends with $.
+	Import string `yaml:"import"`
+	// Use is what to write instead. The linter's message names it.
+	Use string `yaml:"use"`
+	// Why is the reason, as one sentence.
+	Why string `yaml:"why"`
+}
+
+// IsGenerated reports whether the project lists the file at path, relative
+// to go.mod, as one a generator writes.
+func (p *Project) IsGenerated(path string) bool {
+	return slices.ContainsFunc(p.Generated, func(pattern string) bool {
+		re, err := regexp.Compile(pattern)
+
+		return err == nil && re.MatchString(path)
+	})
 }
 
 // Exception lifts one thing the kit reports. It names exactly one of an
@@ -95,7 +126,18 @@ func (k *Kit) Config(p *Project) ([]byte, error) {
 	}
 
 	problems = append(problems, k.checkChosen(p.Choose)...)
-	picks := k.PicksFor(p.Role, p.Choose...)
+	problems = append(problems, p.checkFiles()...)
+
+	// The project's bans join the picks: they are rendered, checked against
+	// each other and lifted by an exception in the same way.
+	bans, banProblems := p.bans()
+	picks := slices.Concat(k.PicksFor(p.Role, p.Choose...), bans)
+	problems = append(problems, banProblems...)
+
+	if len(bans) > 0 {
+		problems = append(problems, checkStack(picks)...)
+	}
+
 	rules := make([]map[string]any, 0, len(p.Exceptions))
 
 	for i := range p.Exceptions {
@@ -122,7 +164,60 @@ func (k *Kit) Config(p *Project) ([]byte, error) {
 		fmt.Sprintf("# Role: %s. golangci-lint %s. Every linter and every pick is explained in %s of\n", p.Role, k.Version, dir) +
 		"# " + repository + ", at the version of the kit that go.mod names.\n"
 
-	return k.configuration(head, p.Role, picks, rules)
+	return k.configuration(head, p.Role, picks, rules, p.Tags)
+}
+
+// bans returns the project's bans as picks, and what is wrong with them.
+func (p *Project) bans() ([]Pick, []error) {
+	var (
+		picks    []Pick
+		problems []error
+	)
+
+	for i, b := range p.Bans {
+		pick := Pick{ID: fmt.Sprintf("ban %d", i+1), Job: "A ban of the project", Use: b.Use, Why: b.Why}
+
+		if b.Import == "" {
+			problems = append(problems, fmt.Errorf("%s: import is required", pick.ID))
+
+			continue
+		}
+
+		pick.Imports = []string{b.Import}
+		picks = append(picks, pick)
+		problems = append(problems, checkPick(&pick)...)
+	}
+
+	return picks, problems
+}
+
+// checkFiles checks the build tags and the patterns of generated files.
+func (p *Project) checkFiles() []error {
+	var problems []error
+
+	for i, tag := range p.Tags {
+		switch {
+		case !buildTag.MatchString(tag):
+			problems = append(problems, fmt.Errorf("build-tags: %q is not a build tag", tag))
+		case ToolchainTag(tag):
+			problems = append(problems, fmt.Errorf("build-tags: the toolchain sets %s by itself; list the project's own tags", tag))
+		case slices.Index(p.Tags, tag) < i:
+			problems = append(problems, fmt.Errorf("build-tags: %s is listed twice", tag))
+		}
+	}
+
+	for i, pattern := range p.Generated {
+		switch _, err := regexp.Compile(pattern); {
+		case err != nil:
+			problems = append(problems, fmt.Errorf("generated: %w", err))
+		case !narrows(pattern, "a.go", "internal/b/c_test.go"):
+			problems = append(problems, fmt.Errorf("generated: %q matches every file; name the files a generator writes", pattern))
+		case slices.Index(p.Generated, pattern) < i:
+			problems = append(problems, fmt.Errorf("generated: %q is listed twice", pattern))
+		}
+	}
+
+	return problems
 }
 
 // checkChosen checks that every name is a choice, and that the picks left in

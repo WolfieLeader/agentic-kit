@@ -27,7 +27,7 @@ A kit is what an agent needs to write one language well, and what a person needs
 - **Every message says what to do instead.**
 - **A reason is a fact.** It names what goes wrong, what was observed with the pinned tool, or what surveyed projects say. The reasons are written down next to the rule, and a rule without one does not load.
 - **An upgrade is decided.** When a linter gains a rule, the kit's tests fail until that rule is on or off with a reason.
-- **A project differs in one reviewed place.** Its role, its choices and its exceptions are in one file, and every exception names what it lifts and why. The linter configuration is rendered from that file and never edited, and a check fails when the two disagree, or when a comment in the code suppresses what only that file may lift. An exception that lifts a whole rule is refused.
+- **A project differs in one reviewed place.** Its role, its choices, its own bans and its exceptions are in one file, and every exception names what it lifts and why. A project adds rules freely; it takes one away only by an exception. The same file names what is not linted (generated files) and what must be (the project's build tags), and a check fails for code that neither covers. The linter configuration is rendered from that file and never edited, and a check fails when the two disagree, or when a comment in the code suppresses what only that file may lift. An exception that lifts a whole rule is refused.
 
 ## When a rule is wrong or missing
 

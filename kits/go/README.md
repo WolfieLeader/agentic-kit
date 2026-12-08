@@ -17,7 +17,7 @@ Targets Go 1.27 and golangci-lint v2.15.0, and nothing older.
 
 ## What the profiles enforce
 
-- **Every linter is on or off, with a reason.** A linter is on when its findings are bugs and nearly always right, and no other linter already reports them.
+- **Every linter is on or off, with a reason.** A linter is on when its findings are bugs and nearly always right, and no other linter already reports them. Two written exceptions report no bug. One holds code to the current form of the language: modernize, staticcheck's simplifications and six of its quick fixes; nothing else that only asks for another spelling is on. The other limits how hard a function is to follow: gocognit and nestif, and no other limit.
 - **The stack**: the standard library first (`errors`, `slices`, `log/slog`, `uuid`, `encoding/json/v2`, `net/http` routing), then one library per job (pgx with sqlc, goose, connect, franz-go, valkey-go, testify for assertions, go.uber.org/mock for mocks). The alternatives are banned, and the message names the pick.
 - **Choices**: where the pick depends on what the project runs, the project chooses. A project on a Redis server takes go-redis instead of valkey-go. It gets one of the two and the other is banned: it has both only where a written exception says so.
 - **Calls**: no `panic` outside `_test.go` files, no `os.Exit` outside `main`, no root context outside `main` and tests, no process-wide logger or HTTP client, no `time.Sleep` in tests.

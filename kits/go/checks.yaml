@@ -4,7 +4,8 @@
 # check is decided like a linter: on when what it reports is a bug, acting on it is nearly always
 # right, and no other check that is on reports the same. Three sets are on and report no bug:
 # staticcheck's simplifications, six of its quick fixes, and modernize. Each asks for the shorter
-# or newer form of a thing, and its group says so.
+# or newer form of a thing, and its group says so. They are the form exception the rule
+# in decisions.yaml names, and the list is closed.
 #
 #   state   on or off.
 #   why     one sentence of fact, for every check of the group.

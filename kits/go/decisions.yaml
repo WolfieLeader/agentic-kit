@@ -8,6 +8,15 @@
 #   3. It is not redundant: no other linter that is on reports the same findings. Where a linter
 #      has checks of its own, each is decided by name, in checks.yaml. Two checks that
 #      overlap only in part both stay on: each reports bugs the other misses.
+# Two exceptions to point 1, each a closed list. Points 2 and 3 hold for both.
+#   - Form. The kit holds code to the current form of the language, as it holds a job to one
+#     library. modernize (the analyzers behind `go fix`, atlases/go-lint/toolchain.md),
+#     staticcheck's simplifications (S1) and six of its quick fixes are on for that. No other
+#     check that only asks for another spelling is on: unconvert, usestdlibvars and the style
+#     checks of gocritic and revive are off.
+#   - Size. gocognit and nestif limit how hard a function is to follow. Every other limit on
+#     size or complexity is off: cyclop, funlen, gocyclo, maintidx, lll and revive's limits.
+# A check joins a list by a change to this paragraph.
 # Layout, blank lines and naming taste belong to the formatters (gofumpt, goimports) or to nobody.
 #
 #   state: on   the linter runs. `layers` says where: base (every profile, the default), service, library or cli.
@@ -330,7 +339,7 @@ linters:
     why: "A test that calls t.Parallel while its subtests do not, or the other way round, does not run the way it reads."
   - name: unconvert
     state: off
-    why: "An unnecessary conversion changes nothing at run time."
+    why: "An unnecessary conversion changes nothing at run time, and it is not one of the three sets that hold code to one form (the rule above)."
   - name: unparam
     state: on
     why: "A parameter that is never used, or a result that is always the same, makes a signature promise something the function does not do."
@@ -342,7 +351,7 @@ linters:
     why: "Code that nothing uses is read and maintained for nothing."
   - name: usestdlibvars
     state: off
-    why: "Writing http.MethodGet instead of \"GET\" is taste; no bug follows from it."
+    why: "Writing http.MethodGet instead of \"GET\" is no bug, and it is not one of the three sets that hold code to one form (the rule above)."
   - name: usetesting
     state: on
     why: "os.Setenv, os.MkdirTemp, os.Chdir and context.Background in a test leak into the tests after it; the testing package has a version of each that cleans up."

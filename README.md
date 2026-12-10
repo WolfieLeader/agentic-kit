@@ -9,4 +9,4 @@ A framework for coding agents: deterministic checks, custom static analyzers, to
 - [kits/](kits/README.md): the decisions per language — every linter rule on or off with a reason, a stack of picks, fixtures, custom analyzers, and a single `kit check` entrypoint. The [Go kit](kits/go/README.md) (targeting Go 1.27 and `golangci-lint v2.16.0`) plus [`kit-vet`](kits/go/analyzers/README.md) is the first.
 - [tools/](tools/README.md): pinned, checksum-verified command-line tools for macOS and Ubuntu.
 - [guard/](guard/README.md): cross-kit `agent-guard` `PreToolUse` shell guard blocking destructive git/GitHub mutations, secret-file access, hook tampering, and AI attribution trailers.
-- [skills/](skills/README.md): lean [AAIF `agentskills.io`](https://agentskills.io) Go skills for workflows static analysis cannot check, plus a curated [external skills and agents catalog](skills/CATALOG.md).
+- [skills/](skills/README.md): curated [external skills and agents catalog](skills/CATALOG.md) (with provenance, licenses, and vetting checklist) plus the AAIF `agentskills.io` `SKILL.md` validator in `kit check`.

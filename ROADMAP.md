@@ -120,4 +120,4 @@ Nothing on this page is dropped. The order only says what is built first.
 | [Tools for agents](tools/README.md) | done |
 | [Kit sync, check, fix, hooks and binary verification for Go](kits/go/README.md#use-the-kit-in-a-project) | done |
 | [Agent guard (`agent-guard`)](guard/README.md) | done |
-| [Go skills, validator, and external catalog](skills/README.md) | done |
+| [External skills catalog and `SKILL.md` validator](skills/README.md) | done |

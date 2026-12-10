@@ -23,13 +23,20 @@ func passing() map[string]string {
 		"app.go":           "// Package app adds numbers.\npackage app\n\n// Add returns the sum of a and b.\nfunc Add(a, b int) int { return a + b }\n",
 		"app_test.go": "package app_test\n\nimport (\n\t\"testing\"\n\n\t\"example.com/app\"\n)\n\n" +
 			"func TestAdd(t *testing.T) {\n\tt.Parallel()\n\n\tif got := app.Add(1, 2); got != 3 {\n\t\tt.Errorf(\"Add(1, 2) = %d, want 3\", got)\n\t}\n}\n",
-		"README.md": "# app\n\nAdds numbers.\n",
+		"README.md":   "# app\n\nAdds numbers.\n",
+		".rumdl.toml": "[global]\ndisable = [\"MD013\"]\n",
 		".github/workflows/ci.yml": "name: CI\n\non:\n  pull_request:\n\npermissions:\n  contents: read\n\njobs:\n  test:\n    name: Test\n" +
 			"    runs-on: ubuntu-24.04\n    steps:\n      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1\n" +
 			"        with:\n          persist-credentials: false\n      - run: go test ./...\n",
-		"build.sh":   "#!/bin/sh\nset -eu\n\nif [ \"${1:-}\" = fast ]; then\n\tgo build ./...\nfi\n",
-		"Dockerfile": "FROM scratch\nCOPY app /app\nENTRYPOINT [\"/app\"]\n",
-		"Makefile":   ".PHONY: all clean test\n\nall: test\n\nclean:\n\tgo clean\n\ntest:\n\tgo test ./...\n",
+		"build.sh":                 "#!/bin/sh\nset -eu\n\nif [ \"${1:-}\" = fast ]; then\n\tgo build ./...\nfi\n",
+		"Dockerfile":               "FROM scratch\nCOPY app /app\nENTRYPOINT [\"/app\"]\n",
+		"Makefile":                 ".PHONY: all clean test\n\nall: test\n\nclean:\n\tgo clean\n\ntest:\n\tgo test ./...\n",
+		"migrations/001_init.sql":  "-- +goose Up\nCREATE TABLE IF NOT EXISTS users (id uuid PRIMARY KEY, email text NOT NULL);\n",
+		"sql/schema.sql":           "CREATE TABLE users (id uuid PRIMARY KEY, name text NOT NULL);\n",
+		"sql/query.sql":            "-- name: GetUser :one\nSELECT id, name FROM users WHERE id = $1;\n",
+		"sqlc.yaml":                "version: \"2\"\nsql:\n  - engine: postgresql\n    queries: sql/query.sql\n    schema: sql/schema.sql\n    gen:\n      go:\n        package: db\n        out: internal/db\n        sql_package: pgx/v5\n",
+		"proto/buf.yaml":           "version: v2\nlint:\n  use:\n    - STANDARD\n",
+		"proto/acme/v1/item.proto": "syntax = \"proto3\";\n\npackage acme.v1;\n\nmessage Item {\n  string id = 1;\n}\n",
 	}
 }
 
@@ -183,6 +190,12 @@ func TestCheckFindsOneDefectPerTool(t *testing.T) {
 		{"shfmt", "build.sh", "#!/bin/sh\nset -eu\n\nif [ \"${1:-}\" = fast ]; then\n    go build ./...\nfi\n"},
 		{"hadolint", "Dockerfile", "FROM ubuntu:latest\nCOPY app /app\nENTRYPOINT [\"/app\"]\n"},
 		{"checkmake", "Makefile", "all: test\n\nclean:\n\tgo clean\n\ntest:\n\tgo test ./...\n"},
+		{"lychee", "README.md", "# app\n\nSee [missing](file:///no-such-file.md).\n"},
+		{"rumdl", "README.md", "# app\n\n### Skipped heading level\n"},
+		{"squawk", "migrations/002_idx.sql", "-- +goose Up\nCREATE INDEX idx_users_email ON users (email);\n"},
+		{"sqlc", "sql/query.sql", "-- name: GetUser :one\nSELECT missing_col FROM users WHERE id = $1;\n"},
+		{"buf", "proto/acme/v1/item.proto", "syntax = \"proto3\";\n\npackage acme.v1;\n\nmessage item {\n  string id = 1;\n}\n"},
+		{"buf", "proto/acme/v1/item.proto", "syntax = \"proto3\";\n\npackage acme.v1;\n\nmessage Item {\nstring id=1;\n}\n"},
 	}
 
 	for _, tt := range tests {
@@ -264,7 +277,10 @@ func TestCheckRunsTheProject(t *testing.T) {
 // for the build-file linters.
 func TestCheckSkipsWhatIsNotThere(t *testing.T) {
 	files := passing()
-	for _, name := range []string{".github/workflows/ci.yml", "build.sh", "Dockerfile", "Makefile"} {
+	for _, name := range []string{
+		".github/workflows/ci.yml", "build.sh", "Dockerfile", "Makefile",
+		"README.md", ".rumdl.toml", "migrations/001_init.sql", "sqlc.yaml", "proto/buf.yaml",
+	} {
 		delete(files, name)
 	}
 
@@ -277,7 +293,7 @@ func TestCheckSkipsWhatIsNotThere(t *testing.T) {
 		t.Fatalf("kit check -fast: %v\n%s", err, out.String())
 	}
 
-	for _, step := range []string{"actionlint", "zizmor", "shellcheck", "shfmt", "hadolint", "checkmake"} {
+	for _, step := range []string{"lychee", "rumdl", "actionlint", "zizmor", "shellcheck", "shfmt", "hadolint", "checkmake", "squawk", "sqlc", "buf"} {
 		if !strings.Contains(out.String(), "skip  "+step+": ") {
 			t.Errorf("%s was not skipped:\n%s", step, out.String())
 		}
@@ -610,6 +626,8 @@ func TestFix(t *testing.T) {
 	write(t, dir, ".golangci.yml", strings.Replace(read(t, dir, ".golangci.yml"), "    - godox\n", "", 1))
 	write(t, dir, "fmt.go", "package app\n\nimport (\n\t\"strings\"\n\t\"fmt\"\n)\n\n// Format joins a and b.\nfunc Format(a, b string) string {\n\treturn fmt.Sprint(strings.TrimSpace(a), b)\n}\n")
 	write(t, dir, "build.sh", "#!/bin/sh\nset -eu\n\nif [ \"${1:-}\" = fast ]; then\n    go build ./...\nfi\n")
+	write(t, dir, "README.md", "# app\n\n\nAdds numbers.\n")
+	write(t, dir, "proto/acme/v1/item.proto", "syntax = \"proto3\";\n\npackage acme.v1;\n\nmessage Item {\nstring id=1;\n}\n")
 
 	var out bytes.Buffer
 	if err := run(t.Context(), []string{"fix"}, dir, &out); err != nil {

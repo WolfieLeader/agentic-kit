@@ -22,6 +22,7 @@ names="$(rows | cut -f1 | sort -u)"
 if [ "${1:-}" = installed ]; then
 	for name in $names; do
 		bin="$name"
+		[ "$name" = delve ] && bin=dlv
 		[ "$name" = ripgrep ] && bin=rg
 		[ "$name" = typos-cli ] && bin=typos
 
@@ -36,7 +37,7 @@ if [ "${1:-}" = installed ]; then
 	exit "$bad"
 fi
 
-brewed="$(sed -n 's/^brew "\(.*\)"$/\1/p' "$here/Brewfile" | sort -u)"
+brewed="$(sed -n -e 's/^brew "\(.*\)"$/\1/p' -e 's/^# direct: \(.*\)$/\1/p' "$here/Brewfile" | sort -u)"
 if [ "$names" != "$brewed" ]; then
 	fail "Brewfile and tools.tsv name different tools:"
 	echo "$names" >"${TMPDIR:-/tmp}/check.$$.tsv"
@@ -65,5 +66,9 @@ rows | awk -F "$tab" '$1 == "go" { print $2 }' | sort -u | grep -q "^go$go_relea
 	fail "tools.tsv does not pin a Go $go_release release, which kits/go/decisions.yaml targets"
 [ "$(rows | awk -F "$tab" '$1 == "golangci-lint" { print $2 }' | sort -u)" = "$lint" ] ||
 	fail "tools.tsv does not pin golangci-lint $lint, which kits/go/decisions.yaml pins"
+
+squawk_ver="$(rows | awk -F "$tab" '$1 == "squawk" { print $2 }' | sort -u)"
+grep -q "squawk/releases/download/$squawk_ver/" "$here/macos.sh" ||
+	fail "macos.sh does not pin squawk $squawk_ver, which tools.tsv pins"
 
 exit "$bad"

@@ -76,10 +76,15 @@ The roles differ in a few rules: a command may print and may use the local time 
 | `golangci-lint` | A finding, or a golangci-lint that is not the release the kit pins. It waits for another golangci-lint that is running, such as an editor's. | yes |
 | `gitleaks` | A secret: in what is staged (fast), or in any commit of the repository. | yes |
 | `typos` | A misspelled word, in any file, the ones whose name begins with a dot included. | yes |
+| `lychee` | A broken local Markdown link or heading anchor (runs offline). | yes |
+| `rumdl` | A Markdown lint issue (runs when the repository has `.rumdl.toml` or `rumdl.toml`). | yes |
 | `actionlint`, `zizmor` | A mistake or a security hole in a GitHub Actions workflow or composite action (`.github/actions/**/action.y*ml`). zizmor runs with `--offline --strict-collection` and refuses inline `# zizmor: ignore` comments (use `zizmor.yml`). | yes |
 | `shellcheck`, `shfmt` | A bug or the wrong layout in a shell script, found by extension or by its first line. | yes |
 | `hadolint` | A `Dockerfile`, `Dockerfile.<name>` or `<name>.Dockerfile` that breaks a rule of any level, style included. | yes |
 | `checkmake` | A `Makefile`, `GNUmakefile` or `.mk` file that breaks a rule. | yes |
+| `squawk` | An unsafe PostgreSQL migration DDL or lock pattern in `migrations/*.sql` or `drizzle/*.sql`. | yes |
+| `sqlc` | A query or rule error found offline by `sqlc vet --no-remote` when `sqlc.yaml` exists. | yes |
+| `buf` | A Protocol Buffers lint or formatting issue (`buf lint`, `buf format -d --exit-code`) when `buf.yaml` exists. | yes |
 | `go mod tidy` | `go mod tidy -diff` shows a change to `go.mod` or `go.sum`. | |
 | `go generate` | Running the `//go:generate` lines changes a file that git does not ignore: what is committed is stale. The step runs the generators and leaves the new files in place. | |
 | `go test` | A failing test, or a data race: the tests run with `-race -count=1 -shuffle=on`. | |

@@ -12,6 +12,7 @@ Targets Go 1.27 (`go1.27.5`) and golangci-lint v2.16.0, and nothing older.
 | `checks.yaml` | Every check inside the linters that have their own (govet, staticcheck, gocritic, gosec, modernize, testifylint, revive), on or off with the reason. |
 | `settings.yaml` | Linter settings shared by every profile. |
 | `fixtures/` | A Go module the profiles are tested on: code that must be flagged, and code that must pass. |
+| `analyzers/` | Separate Go module providing `kit-vet`: custom `go/analysis` passes and upstream `x/tools` checks omitted from `golangci-lint`. |
 | `cmd/kit` | `kit sync` renders a project's `.golangci.yml` from its `agentic-kit.yaml`. `kit check` runs every check of the project, `kit fix` applies safe mechanical fixes, and `kit hooks` writes the git hooks that call `kit check`. |
 | `agentic-kit.yaml`, `.golangci.yml` | The kit's own code as a project of the kit. |
 
@@ -74,6 +75,7 @@ The roles differ in a few rules: a command may print and may use the local time 
 | --- | --- | --- |
 | `kit sync` | What `kit sync -check` catches, listed further down. | yes |
 | `golangci-lint` | A finding, or a golangci-lint that is not the release the kit pins. It waits for another golangci-lint that is running, such as an editor's. | yes |
+| `kit-vet` | A finding from the custom Go analyzers and upstream `x/tools` passes (`scannererr`, `sqlrowserr`, `timeequal`, `txscope`, `boundedio`, `httpclienttimeout`, `jsonduration`, `jsonv2omitempty`, `mainrootctx`, `pgxrowsaffected`, `shutdown`, `slogsafe`, `testclock`) when `kit-vet` is installed on `PATH` or as a `go.mod` tool. | yes |
 | `gitleaks` | A secret: in what is staged (fast), or in any commit of the repository. | yes |
 | `typos` | A misspelled word, in any file, the ones whose name begins with a dot included. | yes |
 | `lychee` | A broken local Markdown link or heading anchor (runs offline). | yes |
@@ -234,7 +236,7 @@ Inside those linters every check is decided by name in `checks.yaml`, and a prof
 - errcheck reports `defer f.Close()` on a file that was only read: it cannot tell that file from one that was written, where the error means lost data. Write `_ = f.Close()` with a `//nolint:errcheck` and the reason.
 - musttag does not know `sigs.k8s.io/yaml`, the choice for types with JSON tags.
 - rowserrcheck reports rows from pgx only in a package that imports `github.com/jackc/pgx/v5` itself. A package that reaches pgx through `pgxpool` alone is not checked.
-- `a != b` on two `time.Time` values is not reported, though it also compares the clock reading and the location. staticcheck QF1009 knows `==` only. revive's `time-equal` knows both and is off: it checks types itself and cannot load a package outside the standard library, and in a package that imports one, the module's own included, its findings for one file come and go between runs.
+- `a != b` on two `time.Time` values is not reported by `golangci-lint` alone (`staticcheck QF1009` knows `==` only, and `revive`'s `time-equal` is off for flaky type loading). Install [`kit-vet`](analyzers/README.md) to enforce `timeequal` in `kit check`.
 - musttag v0.14.0 stops the whole run with an error on `json.Unmarshal(f())`, where `f` returns both arguments. The error names musttag; pass the two values as two arguments.
 
 ## Moving to a new golangci-lint or Go

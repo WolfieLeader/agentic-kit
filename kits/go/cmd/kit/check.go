@@ -39,6 +39,7 @@ func steps() []step {
 	return []step{
 		{"kit sync", true, (*checker).synced},
 		{"golangci-lint", true, (*checker).lint},
+		{"kit-vet", true, (*checker).vet},
 		{"gitleaks", true, (*checker).secrets},
 		{"typos", true, (*checker).spelling},
 		{"lychee", true, (*checker).links},
@@ -340,6 +341,57 @@ func (c *checker) lintFix(ctx context.Context) error {
 	}
 
 	return tool(ctx, c.module, "golangci-lint", "run", "--fix", "--allow-serial-runners", "./...")
+}
+
+// vet runs kit-vet (custom Go static analyzers + x/tools passes omitted from
+// golangci-lint's govet) when installed on PATH or declared as a go.mod tool.
+func (c *checker) vet(ctx context.Context) error {
+	if _, err := exec.LookPath("kit-vet"); err == nil {
+		return tool(ctx, c.module, "kit-vet", "./...")
+	}
+
+	if c.hasGoModTool("kit-vet") {
+		return tool(ctx, c.module, "go", "tool", "kit-vet", "./...")
+	}
+
+	return inapplicable("kit-vet is not installed (run: go install github.com/WolfieLeader/agentic-kit/kits/go/analyzers/cmd/kit-vet@latest)")
+}
+
+func (c *checker) hasGoModTool(name string) bool {
+	root, err := os.OpenRoot(c.module)
+	if err != nil {
+		return false
+	}
+
+	data, readErr := root.ReadFile("go.mod")
+	_ = root.Close()
+	if readErr != nil {
+		return false
+	}
+
+	suffix := "/" + name
+	inBlock := false
+
+	for line := range strings.Lines(string(data)) {
+		text, _, _ := strings.Cut(line, "//")
+		fields := strings.Fields(text)
+		if len(fields) == 0 {
+			continue
+		}
+
+		switch {
+		case fields[0] == "tool" && len(fields) >= 2 && fields[1] == "(":
+			inBlock = true
+		case inBlock && fields[0] == ")":
+			inBlock = false
+		case fields[0] == "tool" && len(fields) >= 2 && strings.HasSuffix(fields[1], suffix):
+			return true
+		case inBlock && strings.HasSuffix(fields[0], suffix):
+			return true
+		}
+	}
+
+	return false
 }
 
 // secrets scans what is about to be committed in the fast run, and every

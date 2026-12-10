@@ -175,6 +175,7 @@ func TestCheckFindsOneDefectPerTool(t *testing.T) {
 	}{
 		{"kit sync", ".golangci.yml", "version: \"2\"\n"},
 		{"golangci-lint", "lost.go", "package app\n\nimport \"os\"\n\n// Lost drops an error.\nfunc Lost() { os.Remove(\"x\") }\n"},
+		{"kit-vet", "timecmp.go", "package app\n\nimport \"time\"\n\n// Different compares two instants.\nfunc Different(a, b time.Time) bool { return a != b }\n"},
 		{"gitleaks", "deploy.env", "GITHUB_TOKEN=" + secret() + "\n"},
 		// The word is misspelled here in two halves, so that this file has no misspelling.
 		{"typos", "README.md", "# app\n\nAdds the numbers it rec" + "ieves.\n"},

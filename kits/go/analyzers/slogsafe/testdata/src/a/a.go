@@ -1,0 +1,36 @@
+package a
+
+import (
+	"log/slog"
+	"net/http"
+	"time"
+)
+
+type User struct {
+	ID           string
+	PasswordHash string
+}
+
+type SafeUser struct {
+	ID string
+}
+
+func (u SafeUser) LogValue() slog.Value {
+	return slog.StringValue(u.ID)
+}
+
+func bad(r *http.Request, u User) {
+	slog.Info("req", "url", r.URL.String())            // want "logging raw URL or query string"
+	slog.Info("req", "query", r.URL.RawQuery)          // want "logging raw URL or query string"
+	slog.Info("req", "uri", r.RequestURI)              // want "logging raw URL or query string"
+	slog.Info("req", slog.Any("params", r.URL.Query())) // want "logging raw URL or query string"
+	slog.Info("req", "headers", r.Header)              // want "logging net/http.Header"
+	slog.Info("user", slog.Any("user", u))             // want "logging struct a.User directly"
+	slog.Info("user", "user", &u)                      // want "logging struct \\*a.User directly"
+}
+
+func good(r *http.Request, u SafeUser, err error) {
+	slog.Info("req", "path", r.URL.Path, "host", r.Host, "at", time.Now())
+	slog.Info("user", slog.Any("user", u), slog.Any("err", err))
+	slog.Info("hdr", "ua", r.Header.Get("User-Agent"))
+}

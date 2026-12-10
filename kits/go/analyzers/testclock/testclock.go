@@ -1,0 +1,131 @@
+// Package testclock reports wall-clock waits and tickers in unit tests
+// (*_test.go) outside testing/synctest bubbles.
+//
+// forbidigo catches time.Sleep in tests, but agents routinely disguise sleeps
+// as <-time.After(...), time.Tick(...), or polling time.NewTicker(...) loops.
+// Integration and end-to-end tests (marked with //go:build integration or e2e,
+// or named *_integration_test.go / *_e2e_test.go) are skipped.
+package testclock
+
+import (
+	"go/ast"
+	"go/token"
+	"slices"
+	"strings"
+
+	"golang.org/x/tools/go/analysis"
+	"golang.org/x/tools/go/analysis/passes/inspect"
+	"golang.org/x/tools/go/ast/inspector"
+
+	"github.com/WolfieLeader/agentic-kit/kits/go/analyzers/internal/typeutil"
+)
+
+// Analyzer reports wall-clock sleep/ticker disguises in unit test files.
+var Analyzer = &analysis.Analyzer{
+	Name:     "testclock",
+	Doc:      "report bare <-time.After, time.Tick, and time.NewTicker in unit tests outside testing/synctest",
+	Requires: []*analysis.Analyzer{inspect.Analyzer},
+	Run:      run,
+}
+
+func run(pass *analysis.Pass) (any, error) {
+	return typeutil.RunInspect(pass, func(insp *inspector.Inspector) {
+		nodes := []ast.Node{
+			(*ast.File)(nil),
+			(*ast.CallExpr)(nil),
+		}
+
+		insp.WithStack(nodes, func(n ast.Node, push bool, stack []ast.Node) bool {
+			if !push {
+				return false
+			}
+
+			if f, isFile := n.(*ast.File); isFile {
+				return isUnitTestFile(pass, f)
+			}
+
+			if call, isCall := n.(*ast.CallExpr); isCall {
+				checkCall(pass, call, stack)
+			}
+
+			return true
+		})
+	})
+}
+
+func isUnitTestFile(pass *analysis.Pass, f *ast.File) bool {
+	if typeutil.IsGenerated(f) || !typeutil.IsTestFile(pass, f) {
+		return false
+	}
+
+	name := pass.Fset.Position(f.Pos()).Filename
+	if strings.HasSuffix(name, "_integration_test.go") || strings.HasSuffix(name, "_e2e_test.go") {
+		return false
+	}
+
+	return !typeutil.HasBuildTag(f, "integration", "e2e")
+}
+
+func checkCall(pass *analysis.Pass, call *ast.CallExpr, stack []ast.Node) {
+	if inSynctest(pass, stack) {
+		return
+	}
+
+	fn := typeutil.CalleeFunc(pass.TypesInfo, call)
+	switch {
+	case typeutil.IsFunc(fn, "time", "Tick"):
+		pass.Reportf(call.Pos(), "time.Tick leaks and uses wall-clock time in unit tests; use testing/synctest or a fake clock")
+	case typeutil.IsFunc(fn, "time", "NewTicker"):
+		pass.Reportf(call.Pos(), "time.NewTicker uses wall-clock time in unit tests; run inside testing/synctest or inject a clock")
+	case typeutil.IsFunc(fn, "time", "After") && isBareReceive(stack):
+		pass.Reportf(call.Pos(), "bare <-time.After is a wall-clock sleep in unit tests; use testing/synctest or synchronization")
+	}
+}
+
+// isBareReceive reports whether call is directly received from (<-time.After(...))
+// outside a select case (CommClause). Select timeout guards are allowed.
+func isBareReceive(stack []ast.Node) bool {
+	if len(stack) < 2 {
+		return false
+	}
+
+	unary, ok := stack[len(stack)-2].(*ast.UnaryExpr)
+	if !ok || unary.Op != token.ARROW {
+		return false
+	}
+
+	for i := len(stack) - 3; i >= 0; i-- {
+		switch node := stack[i].(type) {
+		case *ast.ParenExpr:
+			continue
+		case *ast.ExprStmt, *ast.AssignStmt:
+			if i > 0 {
+				if cc, ok := stack[i-1].(*ast.CommClause); ok && cc.Comm == node {
+					return false
+				}
+			}
+
+			return true
+		default:
+			return true
+		}
+	}
+
+	return true
+}
+
+func inSynctest(pass *analysis.Pass, stack []ast.Node) bool {
+	for _, n := range slices.Backward(stack) {
+		call, ok := n.(*ast.CallExpr)
+		if !ok {
+			continue
+		}
+
+		fn := typeutil.CalleeFunc(pass.TypesInfo, call)
+		if typeutil.IsFunc(fn, "testing/synctest", "Test") || typeutil.IsFunc(fn, "testing/synctest", "Run") {
+			return true
+		}
+	}
+
+	return false
+}

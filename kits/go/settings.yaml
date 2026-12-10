@@ -1,6 +1,6 @@
 # Settings shared by every profile. depguard and forbidigo are generated from picks.yaml, and
 # which checks run inside a linter from checks.yaml.
-# Option names and defaults: golangci-lint v2.15.0, .golangci.reference.yml.
+# Option names and defaults: golangci-lint v2.16.0, .golangci.reference.yml.
 #
 # One owner per finding. The profiles were run over the test data of golangci-lint v2.15.0,
 # staticcheck, go-critic, the go vet analyzers and revive. A check is off in checks.yaml when
@@ -49,14 +49,14 @@ settings:
     # forcetypeassert owns unchecked type assertions: its message says what is wrong.
     check-type-assertions: false
   exhaustive:
-    # golangci-lint's reference file still writes `map`; v2.15.0 itself wants `mapliteral` and warns about `map`.
+    # golangci-lint's reference file still writes `map`; v2.16.0 itself wants `mapliteral` and warns about `map`.
     check: [switch, mapliteral]
     # A default branch does not excuse a missing case.
     default-signifies-exhaustive: false
     # Except for these enums of the standard library. A Go release may add a jsontext.Kind, so
     # the default branch is how a caller stays right; and a switch that names a few weekdays or
     # months and a default is how such code is written.
-    # The reference file names this option ignore-enum-types. v2.15.0 reads that name with a
+    # The reference file names this option ignore-enum-types. v2.16.0 reads that name with a
     # warning that ignore-types replaced it, and `config verify` refuses it.
     ignore-types: ['^encoding/json/jsontext\.Kind$', '^time\.(Weekday|Month)$']
   gochecksumtype:

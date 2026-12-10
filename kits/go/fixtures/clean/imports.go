@@ -11,6 +11,7 @@ import (
 	_ "uuid"
 
 	_ "connectrpc.com/connect/v2"
+	_ "connectrpc.com/connect/v2/connecthttp"
 	_ "github.com/aws/aws-sdk-go-v2/aws"
 	_ "github.com/golang-jwt/jwt/v5"
 	_ "github.com/jackc/pgx/v5"

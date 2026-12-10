@@ -1,15 +1,15 @@
 # Go toolchain and packages
 
-Data as of 2026-11-03, from command output (`go1.27.3`, `golangci-lint 2.15.0`, `gopls v0.22.0`), `gh api`, and pages fetched on 2026-11-03.
+Data as of 2026-11-03, from command output (`go1.27.3`, `golangci-lint 2.15.0`, `gopls v0.22.0`), `gh api`, and pages fetched on 2026-11-03. Toolchain update on 2026-12-10 verified against installed `go1.27.5` and `golangci-lint v2.16.0`.
 
 ## Summary
 
-- **Toolchain:** Go 1.27.3 is current (tag `go1.27.3`, commit date 2026-10-20). `go vet` runs 35 analyzers. `go fix` runs 26 modernizers. `go help test` lists an 11-analyzer vet subset, which gained `stdversion` in 1.27; the `go test` source also passes `-slog`.
+- **Toolchain:** Go 1.27.5 is current as of 2026-12-10 (following Go 1.27.4 on 2026-11-10 and Go 1.27.5 security fixes on 2026-12-08; snapshot tables below were dumped from `go1.27.3`). `go vet` runs 35 analyzers. `go fix` runs 26 modernizers. `go help test` lists an 11-analyzer vet subset, which gained `stdversion` in 1.27; the `go test` source also passes `-slog`.
 - **No new vet analyzers landed in 1.26 or 1.27.** 1.24 added `tests`. 1.25 added `waitgroup` and `hostport`. 1.27 made `printf` flag `%w` on a `*E` whose `E` already implements `error`.
 - **`go fix`:** it rewrites code to modern idioms. The Go blog post on it (Donovan, 2026-02-17) states the aim of modernizing the open-source corpus that future models train on. `go fix -diff ./...` exits non-zero when a modernization is pending.
 - **gopls:** v0.24.0 (2026-10-14) adds analyzers that neither vet nor golangci-lint run: `ptrtoerror`, `recursiveiter`, `yield`, `unusedfunc`, `errorsastypeshadow`, `writestring`, and more. gopls also embeds about 155 staticcheck checks. The gopls MCP server (experimental since v0.20) gives agents 12 tools, including `go_diagnostics`, `go_vulncheck` and `go_rename_symbol`.
-- **Go 1.27 standard-library additions:** `uuid` is now in the standard library. Its `uuid.UUID` has no `Scan` or `Value` method; pgx handles `[16]byte`. `encoding/json/v2` is GA, and `encoding/json` runs on the v2 engine but keeps its v1 behavior: it matches names case-insensitively and accepts duplicate names, while v2 matches case-sensitively and rejects duplicate names by default. `math/big.Int.Divide` takes an explicit rounding mode, but accepts only `Trunc`, `Floor`, `Round` and `Ceil`. `Round` is half-to-even (5/2 = 2, 7/2 = 4), and `ToNearestAway` and `AwayFromZero` panic with "unsupported rounding mode" (go1.27.3), so it has no half-up rounding.
-- **golangci-lint:** v2.15.0 bundles staticcheck v0.8.2, gosec v2.29.0, gofumpt v0.12.0 and x/tools v0.52.0. Its `modernize` linter follows x/tools, not `go fix`, so it also has `slicesclip`, `reflecttypeassert` and `importcomment`. Its `govet` still lacks the public x/tools passes `scannererr` and `sqlrowserr`.
+- **Go 1.27 standard-library additions:** `uuid` is now in the standard library. Its `uuid.UUID` (`[16]byte`) has no `Scan` or `Value` method; pgx handles `[16]byte`, and `sqlc` needs an explicit type override to map Postgres `uuid` columns to stdlib `uuid`. `encoding/json/v2` is GA, and `encoding/json` runs on the v2 engine while keeping v1 behavior; v2 matches names case-sensitively, rejects duplicate names and invalid UTF-8, omits zero values (`0`, `false`, `time.Time{}`) only with `omitzero` (`omitempty` omits only JSON `null`, `""`, `{}` and `[]`), encodes nil slices/maps as `[]`/`{}`, and gives `time.Duration` no default format. Go 1.27 also ships generic methods (for example `(*math/rand/v2.Rand).N[Int]`), `testing/synctest.Sleep` (`time.Sleep` + `synctest.Wait`), `net/http/httptest.NewTestServer(t, handler)` (in-memory network, auto-cleanup, `synctest`-compatible), and the GA `goroutineleak` profile in `runtime/pprof`. `math/big.Int.Divide` takes an explicit rounding mode, but accepts only `Trunc`, `Floor`, `Round` and `Ceil`. `Round` is half-to-even (5/2 = 2, 7/2 = 4), and `ToNearestAway` and `AwayFromZero` panic with "unsupported rounding mode" (go1.27.3), so it has no half-up rounding.
+- **golangci-lint:** v2.16.0 (2026-12-09) upgrades `gosec` to v2.30.0 (adding `G125` for unescaped `url.JoinPath` traversal), `errchkjson` to v0.5.0 (adding `encoding/json/v2` support on dropped errors), `depguard` to v2.3.0, `exhaustive` to v0.18.0, and `govet-modernize` (`x/tools`) to v0.53.0. Its `modernize` linter follows x/tools, not `go fix`, so it also has `slicesclip`, `reflecttypeassert` and `importcomment`. Its `govet` still lacks the public x/tools passes `scannererr` and `sqlrowserr`.
 - **Agent guidance:** JetBrains `go-modern-guidelines` (official JetBrains, 3,937 stars, `use-modern-go` skill, Claude Code plugin). `samber/cc-skills-golang` (3,773 stars, 46 skills, including skills for samber's own libraries). `cxuu/golang-skills` (189 stars, distilled from Google, Uber and Effective Go). The official Claude Code `gopls-lsp` plugin. The pkg.go.dev API (`/v1beta`, launched 2026-05-21, built with AI tools in mind).
 
 ## Go toolchain checks
@@ -453,7 +453,7 @@ The packages in the right column are described in the tables above.
 
 ## Limits of public tooling
 
-- `scannererr` and `sqlrowserr` are public x/tools passes, but golangci-lint v2.15 `govet` cannot enable them.
+- `scannererr` and `sqlrowserr` are public x/tools passes, but golangci-lint v2.16 `govet` cannot enable them.
 - `sqlrowserr` covers `database/sql` only, not `pgx.Rows`.
 - `yield`, `recursiveiter`, `unusedfunc`, `ptrtoerror`, `errorsastypeshadow` and `writestring` are gopls-internal: they run only in gopls, and other modules cannot import them.
 - staticcheck-in-`go fix` (golang/go#76918) and self-service analyzers (golang/go#59869) are both still open.
@@ -463,7 +463,7 @@ The packages in the right column are described in the tables above.
 
 All fetched 2026-11-03 unless noted.
 
-**Commands run:** `go version` (go1.27.3), `go tool vet help`, `go tool fix help` plus per-analyzer help, `go help test|vet|fix|tool|mod tidy|mod verify`, `go doc uuid|errors.AsType|math/big.Int.Divide|sync.WaitGroup.Go|encoding/json/v2|testing/synctest`, `$GOROOT/api/go1.*.txt`, `$GOROOT/src/internal/goexperiment/flags.go`, `gopls version|api-json|mcp -instructions` (v0.22.0), `golangci-lint version|linters --json|formatters` (2.15.0).
+**Commands run:** `go version` (go1.27.3; re-checked on go1.27.5 on 2026-12-10), `go tool vet help`, `go tool fix help` plus per-analyzer help, `go help test|vet|fix|tool|mod tidy|mod verify`, `go doc uuid|errors.AsType|math/big.Int.Divide|math/rand/v2.Rand.N|sync.WaitGroup.Go|encoding/json/v2|testing/synctest|net/http/httptest.NewTestServer`, `$GOROOT/api/go1.*.txt`, `$GOROOT/src/internal/goexperiment/flags.go`, `gopls version|api-json|mcp -instructions` (v0.22.0), `golangci-lint version|linters --json|formatters` (2.15.0 and 2.16.0).
 
 **Go release notes:** https://go.dev/doc/go1.21 · https://go.dev/doc/go1.22 · https://go.dev/doc/go1.23 · https://go.dev/doc/go1.24 · https://go.dev/doc/go1.25 · https://go.dev/doc/go1.26 · https://go.dev/doc/go1.27 · https://go.dev/doc/go1compat
 

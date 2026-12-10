@@ -41,7 +41,7 @@ func TestProjectRejects(t *testing.T) {
 	k := load(t)
 
 	for name, tt := range map[string]struct{ project, want string }{
-		"no go section":   {"role: service\n", "field role not found"},
+		"no go section":   {"role: service\n", "no go section"},
 		"an unknown key":  {"go:\n  role: service\n  disable: [godox]\n", "field disable not found"},
 		"no role":         {"go:\n  choose: [redis]\n", `role is "", want one of service, library, cli`},
 		"an unknown role": {"go:\n  role: server\n", `role is "server"`},
@@ -702,5 +702,25 @@ func TestBuildTagsAreQuoted(t *testing.T) {
 
 	if want := "  build-tags:\n    - \"true\"\n    - \"e2e\"\n"; !strings.Contains(string(config), want) {
 		t.Errorf("the configuration does not hold %q", want)
+	}
+}
+
+// TestParseProjectAllowsOtherKits checks that agentic-kit.yaml may carry
+// top-level sections for other language kits while still rejecting unknown
+// fields inside the go section.
+func TestParseProjectAllowsOtherKits(t *testing.T) {
+	t.Parallel()
+
+	p, err := ParseProject([]byte("go:\n  role: service\ntypescript:\n  role: web\nsql:\n  dialect: postgres\n"))
+	if err != nil {
+		t.Fatalf("parse multi-kit project: %v", err)
+	}
+
+	if p.Role != "service" {
+		t.Errorf("role = %q, want service", p.Role)
+	}
+
+	if _, err := ParseProject([]byte("go:\n  role: service\n  unknown: true\ntypescript:\n  role: web\n")); err == nil || !strings.Contains(err.Error(), "field unknown not found") {
+		t.Errorf("unknown field inside go: got %v, want unknown field error", err)
 	}
 }

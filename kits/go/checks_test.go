@@ -13,7 +13,7 @@ import (
 	"testing"
 )
 
-// The lines golangci-lint v2.15.0 prints about a linter's checks when
+// The lines golangci-lint v2.16.0 prints about a linter's checks when
 // GL_DEBUG names the linter: the checks it has, and the ones a configuration
 // leaves running.
 var debugLists = map[string]struct{ has, runs []string }{

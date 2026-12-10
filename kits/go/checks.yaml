@@ -31,7 +31,7 @@ checks:
       checks:
         [atomicalign, deepequalerrors, httpmux, nilness, reflectvaluecompare, unusedwrite]
     - state: on
-      why: "A variable declared again in an inner scope hides the outer one, and code after it reads the wrong value; go vet leaves it out of its default set, and a run on two real services reported nothing."
+      why: "A variable declared again in an inner scope hides the outer one, and code after it reads the wrong value; go vet leaves it out of its default set."
       checks:
         [shadow]
     - state: off
@@ -180,10 +180,10 @@ checks:
         [externalErrorReassign]
   gosec:
     - state: on
-      why: "Secrets in the code, unsafe calls, servers without timeouts, integer conversions that overflow, and contexts that are dropped."
+      why: "Secrets in the code, unsafe calls, servers without timeouts, integer conversions that overflow, URL path traversal, and contexts that are dropped."
       checks:
         [G101, G102, G103, G106, G107, G108, G109, G110, G111, G112, G113, G114, G115, G117, G118,
-         G119, G120, G121, G122, G123, G124]
+         G119, G120, G121, G122, G123, G124, G125]
     - state: on
       why: "Injection: SQL built from strings, templates fed unescaped data, commands built from input."
       checks:
@@ -234,16 +234,16 @@ checks:
       checks:
         [bool-compare, compares, contains, empty, encoded-compare, equal-values, error-is-as,
          error-nil, expected-actual, float-compare, formatter, go-require, len, negative-positive,
-         nil-compare, regexp, require-error, suite-broken-parallel, suite-dont-use-pkg,
-         suite-extra-assert-call, suite-method-signature, suite-subtest-run, useless-assert]
+         nil-compare, regexp, require-error, useless-assert]
     - state: off
       why: "A blank import of a testify package does nothing, which is no bug; depguard reports the testify packages the picks ban."
       checks:
         [blank-import]
     - state: off
-      why: "It asks for t.Helper in the methods of a suite; testify's suite package is banned by the test-suites pick."
+      why: "Each checks testify's suite package, which the test-suites pick bans."
       checks:
-        [suite-thelper]
+        [suite-broken-parallel, suite-dont-use-pkg, suite-extra-assert-call, suite-method-signature,
+         suite-subtest-run, suite-thelper]
   revive:
     - state: on
       why: "Each reports a bug no other linter here reports: a named result written from a goroutine, a deferred call that does not do what it reads as, and a call that ends the process inside WaitGroup.Go."

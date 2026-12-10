@@ -25,7 +25,7 @@ import (
 // public record.
 const govulncheck = "golang.org/x/vuln/cmd/govulncheck@v1.10.0"
 
-// A step is one check of `kit check`.
+// A step is one check or fix step of `kit`.
 type step struct {
 	name string
 	// fast steps read files and nothing else: no network, and none of the
@@ -54,6 +54,14 @@ func steps() []step {
 	}
 }
 
+func fixSteps() []step {
+	return []step{
+		{"kit sync", true, (*checker).syncConfig},
+		{"golangci-lint", true, (*checker).lintFix},
+		{"shfmt", true, (*checker).shellFix},
+	}
+}
+
 // inapplicable is what a step returns when the project has nothing for it to check.
 type inapplicable string
 
@@ -69,12 +77,16 @@ type checker struct {
 	// files are the files of the repository that git does not ignore, with
 	// forward slashes, relative to repo.
 	files []string
-	fast  bool
+	// shellScripts caches the repository's shell scripts once discovered.
+	shellScripts []string
+	scriptsFound bool
+	fast         bool
+	quiet        bool
 }
 
 // check runs the project's checks: all of them, or the fast ones.
-func check(ctx context.Context, dir string, fast bool, out io.Writer) error {
-	c, err := newChecker(ctx, dir, fast)
+func check(ctx context.Context, dir string, fast, quiet bool, out io.Writer) error {
+	c, err := newChecker(ctx, dir, fast, quiet)
 	if err != nil {
 		return err
 	}
@@ -87,8 +99,19 @@ func check(ctx context.Context, dir string, fast bool, out io.Writer) error {
 	return c.run(ctx, chosen, out)
 }
 
+// fix syncs the configuration and applies safe mechanical fixes offline.
+func fix(ctx context.Context, dir string, out io.Writer) error {
+	c, err := newChecker(ctx, dir, true, false)
+	if err != nil {
+		return err
+	}
+
+	return c.run(ctx, fixSteps(), out)
+}
+
 // run runs the steps one after the other and reports every one: whoever
-// fixes one failure sees the others too.
+// fixes one failure sees the others too. With quiet set, only failing steps
+// are printed.
 func (c *checker) run(ctx context.Context, chosen []step, out io.Writer) error {
 	var failed []string
 
@@ -99,11 +122,15 @@ func (c *checker) run(ctx context.Context, chosen []step, out io.Writer) error {
 
 		switch {
 		case errors.As(err, &nothing):
-			err = say(out, "skip  %s: %s\n", s.name, nothing)
+			if !c.quiet {
+				err = say(out, "skip  %s: %s\n", s.name, nothing)
+			} else {
+				err = nil
+			}
 		case err != nil:
 			failed = append(failed, s.name)
 			err = say(out, "FAIL  %s\n%s\n", s.name, indent(err.Error()))
-		default:
+		case !c.quiet:
 			err = say(out, "ok    %s\n", s.name)
 		}
 
@@ -123,7 +150,7 @@ func indent(text string) string {
 	return "      " + strings.ReplaceAll(strings.TrimRight(text, "\n"), "\n", "\n      ")
 }
 
-func newChecker(ctx context.Context, dir string, fast bool) (*checker, error) {
+func newChecker(ctx context.Context, dir string, fast, quiet bool) (*checker, error) {
 	// git prints the repository's path with its links resolved, and the two
 	// paths are compared below.
 	module, err := filepath.Abs(dir)
@@ -140,7 +167,7 @@ func newChecker(ctx context.Context, dir string, fast bool) (*checker, error) {
 		return nil, fmt.Errorf("the project is not in a git repository, and the checks read what git tracks: %w", err)
 	}
 
-	c := &checker{module: module, repo: strings.TrimSpace(repo), fast: fast}
+	c := &checker{module: module, repo: strings.TrimSpace(repo), fast: fast, quiet: quiet}
 
 	err = c.list(ctx)
 
@@ -221,8 +248,8 @@ func tool(ctx context.Context, dir, name string, args ...string) error {
 	return err
 }
 
-// over runs a tool on the files that match, or skips when none does.
-func (c *checker) over(ctx context.Context, what string, match func(string) bool, name string, args ...string) error {
+// matched returns the repository files that satisfy match.
+func (c *checker) matched(match func(string) bool) []string {
 	var files []string
 
 	for _, file := range c.files {
@@ -231,6 +258,12 @@ func (c *checker) over(ctx context.Context, what string, match func(string) bool
 		}
 	}
 
+	return files
+}
+
+// over runs a tool on the files that match, or skips when none does.
+func (c *checker) over(ctx context.Context, what string, match func(string) bool, name string, args ...string) error {
+	files := c.matched(match)
 	if len(files) == 0 {
 		return inapplicable("the repository has no " + what)
 	}
@@ -244,17 +277,25 @@ func (c *checker) over(ctx context.Context, what string, match func(string) bool
 }
 
 func (c *checker) synced(context.Context) error {
+	return c.runSync(true)
+}
+
+func (c *checker) syncConfig(context.Context) error {
+	return c.runSync(false)
+}
+
+func (c *checker) runSync(checkOnly bool) error {
 	root, err := os.OpenRoot(c.module)
 	if err != nil {
 		return fmt.Errorf("open the project folder: %w", err)
 	}
 
-	return errors.Join(sync(root, true, io.Discard), root.Close())
+	return errors.Join(sync(root, checkOnly, io.Discard), root.Close())
 }
 
-// lint runs golangci-lint, after checking that it is the release the
+// checkLintVersion checks that the installed golangci-lint is the release the
 // configuration was rendered for: another one has other linters and checks.
-func (c *checker) lint(ctx context.Context) error {
+func (c *checker) checkLintVersion(ctx context.Context) error {
 	k, err := kit.Built()
 	if err != nil {
 		return fmt.Errorf("load the kit: %w", err)
@@ -269,10 +310,29 @@ func (c *checker) lint(ctx context.Context) error {
 		return fmt.Errorf("golangci-lint is %s, and the kit pins %s", got, k.Version)
 	}
 
+	return nil
+}
+
+// lint runs golangci-lint, after checking its pinned version.
+func (c *checker) lint(ctx context.Context) error {
+	if err := c.checkLintVersion(ctx); err != nil {
+		return err
+	}
+
 	// golangci-lint lets one run at a time work, and a second one gives up
 	// after five seconds. With this it waits: a hook is not failed by the
 	// run an editor started.
 	return tool(ctx, c.module, "golangci-lint", "run", "--allow-serial-runners", "./...")
+}
+
+// lintFix runs golangci-lint's formatters and auto-fixers, reporting any
+// findings that require a manual fix.
+func (c *checker) lintFix(ctx context.Context) error {
+	if err := c.checkLintVersion(ctx); err != nil {
+		return err
+	}
+
+	return tool(ctx, c.module, "golangci-lint", "run", "--fix", "--allow-serial-runners", "./...")
 }
 
 // secrets scans what is about to be committed in the fast run, and every
@@ -301,28 +361,106 @@ func workflow(file string) bool {
 	return path.Dir(file) == ".github/workflows" && (ext == ".yml" || ext == ".yaml")
 }
 
+func githubAction(file string) bool {
+	if workflow(file) {
+		return true
+	}
+
+	base := path.Base(file)
+
+	return strings.HasPrefix(file, ".github/actions/") && (base == "action.yml" || base == "action.yaml")
+}
+
 func (c *checker) workflows(ctx context.Context) error {
 	return c.over(ctx, "workflow", workflow, "actionlint", "-no-color")
 }
 
-// workflowAudit runs zizmor without the audits that ask GitHub: they need a
-// token, and the same commit would pass or fail with the state of other
-// repositories.
-func (c *checker) workflowAudit(ctx context.Context) error {
-	return c.over(ctx, "workflow", workflow, "zizmor", "--offline", "--no-progress", "--color", "never")
-}
+// zizmorIgnore matches inline zizmor suppression comments, which bypass the
+// reviewed zizmor.yml configuration file.
+var zizmorIgnore = regexp.MustCompile(`(?i)#\s*zizmor:\s*ignore\b`)
 
-// scripts returns a matcher for the shell scripts shfmt finds: by extension,
-// and by the first line of a file without one.
-func (c *checker) scripts(ctx context.Context) (func(string) bool, error) {
-	found, err := output(ctx, c.repo, "shfmt", "-f", ".")
-	if err != nil {
-		return nil, err
+// workflowAudit runs zizmor over workflows and composite actions without the
+// audits that ask GitHub, with strict input collection, and refuses inline
+// zizmor ignore comments.
+func (c *checker) workflowAudit(ctx context.Context) error {
+	files := c.matched(githubAction)
+	if len(files) == 0 {
+		return inapplicable("the repository has no workflow or GitHub action")
 	}
 
-	scripts := strings.Split(filepath.ToSlash(found), "\n")
+	inlineErr := c.checkZizmorIgnores(files)
+	auditErr := c.over(ctx, "workflow or GitHub action", githubAction,
+		"zizmor", "--offline", "--strict-collection", "--no-progress", "--color", "never")
 
-	return func(file string) bool { return slices.Contains(scripts, file) }, nil
+	return errors.Join(inlineErr, auditErr)
+}
+
+func (c *checker) checkZizmorIgnores(files []string) error {
+	root, err := os.OpenRoot(c.repo)
+	if err != nil {
+		return fmt.Errorf("open the repository: %w", err)
+	}
+
+	var found []string
+
+	for _, file := range files {
+		data, readErr := root.ReadFile(file)
+		if readErr != nil {
+			return errors.Join(fmt.Errorf("read %s: %w", file, readErr), root.Close())
+		}
+
+		for i, line := range strings.Split(string(data), "\n") {
+			if zizmorIgnore.MatchString(line) {
+				found = append(found, fmt.Sprintf("%s:%d: inline zizmor ignore comment: move the exception to zizmor.yml", file, i+1))
+			}
+		}
+	}
+
+	closeErr := root.Close()
+	if len(found) > 0 {
+		return errors.Join(errors.New(strings.Join(found, "\n")), closeErr)
+	}
+
+	return closeErr
+}
+
+// shfmtBatch bounds each shfmt -f invocation so large repositories do not hit
+// the operating system's command-line length limit.
+const shfmtBatch = 256
+
+// scripts returns a matcher for the shell scripts shfmt finds among git's
+// files: by extension, and by the first line of a file without one. The list
+// is cached for the run and never walks gitignored folders.
+func (c *checker) scripts(ctx context.Context) (func(string) bool, error) {
+	if !c.scriptsFound {
+		var scripts []string
+
+		for chunk := range slices.Chunk(c.files, shfmtBatch) {
+			args := make([]string, 0, len(chunk)+1)
+			args = append(args, "-f")
+
+			for _, file := range chunk {
+				args = append(args, "./"+file)
+			}
+
+			found, err := output(ctx, c.repo, "shfmt", args...)
+			if err != nil {
+				return nil, err
+			}
+
+			for line := range strings.SplitSeq(filepath.ToSlash(found), "\n") {
+				if trimmed := strings.TrimPrefix(line, "./"); trimmed != "" {
+					scripts = append(scripts, trimmed)
+				}
+			}
+		}
+
+		slices.Sort(scripts)
+		c.shellScripts = slices.Compact(scripts)
+		c.scriptsFound = true
+	}
+
+	return func(file string) bool { return slices.Contains(c.shellScripts, file) }, nil
 }
 
 func (c *checker) shell(ctx context.Context) error {
@@ -341,6 +479,15 @@ func (c *checker) shellFormat(ctx context.Context) error {
 	}
 
 	return c.over(ctx, "shell script", script, "shfmt", "-d")
+}
+
+func (c *checker) shellFix(ctx context.Context) error {
+	script, err := c.scripts(ctx)
+	if err != nil {
+		return err
+	}
+
+	return c.over(ctx, "shell script", script, "shfmt", "-w")
 }
 
 func (c *checker) dockerfiles(ctx context.Context) error {
@@ -467,7 +614,7 @@ func (c *checker) snapshot(ctx context.Context) (map[string]content, error) {
 }
 
 func (c *checker) tests(ctx context.Context) error {
-	return tool(ctx, c.module, "go", "test", "-race", "./...")
+	return tool(ctx, c.module, "go", "test", "-race", "-count=1", "-shuffle=on", "./...")
 }
 
 func (c *checker) dependencies(ctx context.Context) error {

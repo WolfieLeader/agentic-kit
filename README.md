@@ -1,12 +1,12 @@
 # agentic-kit
 
-A framework for coding agents: the instructions, checks, tooling and reference material that let agents build projects to a high standard, and let people trust what they ship.
-
-This repository is being rebuilt from scratch. The earlier Claude Code plugin (skills, agents, hooks and design docs) was removed and remains in the git history.
+A framework for coding agents: deterministic checks, custom static analyzers, tool pins, execution guards, and lean on-demand skills that let agents build projects to a high standard and let people trust what they ship.
 
 ## Contents
 
-- [ROADMAP.md](ROADMAP.md): what the kit will hold and the order it gets built in.
-- [atlases/](atlases/README.md): research catalogs on what public projects and companies do, with sources. Facts only.
-- [kits/](kits/README.md): the decisions. Per language: every linter rule on or off with a reason, a stack of picks, and fixtures that prove both. The [Go kit](kits/go/README.md) is the first.
-- [tools/](tools/README.md): the command-line tools the kits and their agents use, for macOS and Ubuntu, pinned.
+- [ROADMAP.md](ROADMAP.md): what the kit holds and the order it gets built in.
+- [atlases/](atlases/README.md): research catalogs on what public projects, companies, and skill ecosystems do, with verified sources. Facts only.
+- [kits/](kits/README.md): the decisions per language — every linter rule on or off with a reason, a stack of picks, fixtures, custom analyzers, and a single `kit check` entrypoint. The [Go kit](kits/go/README.md) (targeting Go 1.27 and `golangci-lint v2.16.0`) plus [`kit-vet`](kits/go/analyzers/README.md) is the first.
+- [tools/](tools/README.md): pinned, checksum-verified command-line tools for macOS and Ubuntu.
+- [guard/](guard/README.md): cross-kit `agent-guard` `PreToolUse` shell guard blocking destructive git/GitHub mutations, secret-file access, hook tampering, and AI attribution trailers.
+- [skills/](skills/README.md): lean [AAIF `agentskills.io`](https://agentskills.io) Go skills for workflows static analysis cannot check, plus a curated [external skills and agents catalog](skills/CATALOG.md).

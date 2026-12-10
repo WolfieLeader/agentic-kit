@@ -44,6 +44,7 @@ func steps() []step {
 		{"typos", true, (*checker).spelling},
 		{"lychee", true, (*checker).links},
 		{"rumdl", true, (*checker).markdown},
+		{"skills", true, (*checker).skills},
 		{"actionlint", true, (*checker).workflows},
 		{"zizmor", true, (*checker).workflowAudit},
 		{"shellcheck", true, (*checker).shell},
@@ -601,6 +602,15 @@ func (c *checker) markdownFix(ctx context.Context) error {
 	}
 
 	return c.over(ctx, "Markdown file", markdownFile, "rumdl", "fmt", "--no-cache")
+}
+
+func (c *checker) skills(context.Context) error {
+	files := c.matched(skillFile)
+	if len(files) == 0 {
+		return inapplicable("the repository has no SKILL.md")
+	}
+
+	return checkSkills(c.repo, files)
 }
 
 func sqlMigration(file string) bool {

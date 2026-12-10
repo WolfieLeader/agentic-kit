@@ -23,8 +23,9 @@ func passing() map[string]string {
 		"app.go":           "// Package app adds numbers.\npackage app\n\n// Add returns the sum of a and b.\nfunc Add(a, b int) int { return a + b }\n",
 		"app_test.go": "package app_test\n\nimport (\n\t\"testing\"\n\n\t\"example.com/app\"\n)\n\n" +
 			"func TestAdd(t *testing.T) {\n\tt.Parallel()\n\n\tif got := app.Add(1, 2); got != 3 {\n\t\tt.Errorf(\"Add(1, 2) = %d, want 3\", got)\n\t}\n}\n",
-		"README.md":   "# app\n\nAdds numbers.\n",
-		".rumdl.toml": "[global]\ndisable = [\"MD013\"]\n",
+		"README.md":            "# app\n\nAdds numbers.\n",
+		".rumdl.toml":          "[global]\ndisable = [\"MD013\"]\n",
+		"skills/demo/SKILL.md": "---\nname: demo\ndescription: Example skill.\n---\n\n# Demo\n\nBody.\n",
 		".github/workflows/ci.yml": "name: CI\n\non:\n  pull_request:\n\npermissions:\n  contents: read\n\njobs:\n  test:\n    name: Test\n" +
 			"    runs-on: ubuntu-24.04\n    steps:\n      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1\n" +
 			"        with:\n          persist-credentials: false\n      - run: go test ./...\n",
@@ -193,6 +194,7 @@ func TestCheckFindsOneDefectPerTool(t *testing.T) {
 		{"checkmake", "Makefile", "all: test\n\nclean:\n\tgo clean\n\ntest:\n\tgo test ./...\n"},
 		{"lychee", "README.md", "# app\n\nSee [missing](file:///no-such-file.md).\n"},
 		{"rumdl", "README.md", "# app\n\n### Skipped heading level\n"},
+		{"skills", "skills/demo/SKILL.md", "---\nname: wrong-name\ndescription: Example skill.\n---\n\n# Demo\n\nBody.\n"},
 		{"squawk", "migrations/002_idx.sql", "-- +goose Up\nCREATE INDEX idx_users_email ON users (email);\n"},
 		{"migrations", "migrations/002_trunc.sql", "-- +goose Up\nSET lock_timeout = '1s';\nSET statement_timeout = '5s';\nTRUNCATE TABLE users;\n"},
 		{"sqlc", "sql/query.sql", "-- name: GetUser :one\nSELECT missing_col FROM users WHERE id = $1;\n"},
@@ -281,7 +283,7 @@ func TestCheckSkipsWhatIsNotThere(t *testing.T) {
 	files := passing()
 	for _, name := range []string{
 		".github/workflows/ci.yml", "build.sh", "Dockerfile", "Makefile",
-		"README.md", ".rumdl.toml", "migrations/001_init.sql", "sqlc.yaml", "proto/buf.yaml",
+		"README.md", ".rumdl.toml", "skills/demo/SKILL.md", "migrations/001_init.sql", "sqlc.yaml", "proto/buf.yaml",
 	} {
 		delete(files, name)
 	}
@@ -295,7 +297,7 @@ func TestCheckSkipsWhatIsNotThere(t *testing.T) {
 		t.Fatalf("kit check -fast: %v\n%s", err, out.String())
 	}
 
-	for _, step := range []string{"lychee", "rumdl", "actionlint", "zizmor", "shellcheck", "shfmt", "hadolint", "checkmake", "squawk", "sqlc", "buf"} {
+	for _, step := range []string{"lychee", "rumdl", "skills", "actionlint", "zizmor", "shellcheck", "shfmt", "hadolint", "checkmake", "squawk", "migrations", "sqlc", "buf"} {
 		if !strings.Contains(out.String(), "skip  "+step+": ") {
 			t.Errorf("%s was not skipped:\n%s", step, out.String())
 		}

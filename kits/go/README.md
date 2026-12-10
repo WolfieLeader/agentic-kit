@@ -81,6 +81,7 @@ The roles differ in a few rules: a command may print and may use the local time 
 | `typos` | A misspelled word, in any file, the ones whose name begins with a dot included. | yes |
 | `lychee` | A broken local Markdown link or heading anchor (runs offline). | yes |
 | `rumdl` | A Markdown lint issue (runs when the repository has `.rumdl.toml` or `rumdl.toml`). | yes |
+| `skills` | An invalid `SKILL.md` frontmatter, disallowed key, folder/name mismatch, oversized description, duplicate skill name, or empty body under `skills/` / `.claude/skills/` / `.agents/skills/`. | yes |
 | `actionlint`, `zizmor` | A mistake or a security hole in a GitHub Actions workflow or composite action (`.github/actions/**/action.y*ml`). zizmor runs with `--offline --strict-collection` and refuses inline `# zizmor: ignore` comments (use `zizmor.yml`). | yes |
 | `shellcheck`, `shfmt` | A bug or the wrong layout in a shell script, found by extension or by its first line. | yes |
 | `hadolint` | A `Dockerfile`, `Dockerfile.<name>` or `<name>.Dockerfile` that breaks a rule of any level, style included. | yes |

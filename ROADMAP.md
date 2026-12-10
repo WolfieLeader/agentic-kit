@@ -15,11 +15,11 @@ agentic-kit gives coding agents what they need to build a project to a high stan
 
 ## Kits
 
-Targets were the newest stable releases on 2026-12-07.
+Targets were the newest stable releases on 2026-12-10.
 
 | Kit | Targets | Axes and layers | Atlas |
 | --- | --- | --- | --- |
-| [Go](kits/go/README.md) | Go 1.27, golangci-lint 2.15 | Role: service, library, CLI. One stack for every role. | [go-lint](atlases/go-lint/README.md) |
+| [Go](kits/go/README.md) | Go 1.27 (`go1.27.5`), golangci-lint 2.16 | Role: service, library, CLI. One stack for every role. | [go-lint](atlases/go-lint/README.md) |
 | TypeScript | Node 26, TypeScript 7, React 19, Astro 7, Effect 4.2, Zod 4.6 | Runtime: Node, Cloudflare Workers, Convex, Bun, browser, Expo (React Native), NitroUI (experimental). UI: React, Vue, Svelte, SolidJS, Effect UI (experimental). Framework: Astro, Next.js, TanStack Start, SvelteKit, Nuxt. Role: service, web app, mobile app, library, CLI. Style: Effect. | not started |
 | HTML | HTML, HTMX 2 | Documents and templates; HTMX attributes. | not started |
 | SQL | PostgreSQL first | Dialect: PostgreSQL, MySQL, SQLite. Kind: migrations, queries. | not started |
@@ -115,6 +115,6 @@ Nothing on this page is dropped. The order only says what is built first.
 | Item | State |
 | --- | --- |
 | [Go lint atlas](atlases/go-lint/README.md) | done |
-| [Go kit](kits/go/README.md) | in review |
-| [Tools for agents](tools/README.md) | in review |
-| [Kit sync for Go](kits/go/README.md#use-the-kit-in-a-project) | in review |
+| [Go kit](kits/go/README.md) | done |
+| [Tools for agents](tools/README.md) | done |
+| [Kit sync, check, fix and hooks for Go](kits/go/README.md#use-the-kit-in-a-project) | done |

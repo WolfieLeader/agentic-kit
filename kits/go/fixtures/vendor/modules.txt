@@ -7,6 +7,9 @@ connectrpc.com/connect
 # connectrpc.com/connect/v2 v2.0.0
 ## explicit; go 1.27
 connectrpc.com/connect/v2
+# connectrpc.com/connect/v2/connecthttp v0.0.0
+## explicit; go 1.27
+connectrpc.com/connect/v2/connecthttp
 # entgo.io/ent v0.0.0
 ## explicit; go 1.27
 entgo.io/ent

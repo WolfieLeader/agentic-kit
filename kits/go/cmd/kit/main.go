@@ -5,17 +5,19 @@
 // go.mod: its role, the choices it takes, and its exceptions. Run from that
 // folder:
 //
-//	kit sync          writes .golangci.yml
-//	kit sync -check   fails when .golangci.yml is not what sync would write,
-//	                  when a //nolint comment goes around agentic-kit.yaml,
-//	                  or when golangci-lint skips a file that agentic-kit.yaml
-//	                  does not account for
-//	kit check         runs every check of the project: sync -check, the
-//	                  linters, the tests, and the scans for secrets and for
-//	                  vulnerable dependencies
-//	kit check -fast   runs the checks that only read files
-//	kit hooks         writes git hooks: check -fast before a commit, check
-//	                  before a push
+//	kit sync           writes .golangci.yml
+//	kit sync -check    fails when .golangci.yml is not what sync would write,
+//	                   when a directive goes around agentic-kit.yaml,
+//	                   or when golangci-lint skips code that agentic-kit.yaml
+//	                   does not account for
+//	kit check          runs every check of the project: sync -check, the
+//	                   linters, the tests, and the scans for secrets and for
+//	                   vulnerable dependencies
+//	kit check -fast    runs the checks that only read files
+//	kit check -quiet   prints only the steps that fail
+//	kit fix            syncs .golangci.yml and applies safe mechanical fixes
+//	kit hooks          writes git hooks: check -fast before a commit, check
+//	                   before a push
 package main
 
 import (
@@ -29,12 +31,13 @@ import (
 	"os"
 	"path"
 	"slices"
+	"strconv"
 	"strings"
 
 	kit "github.com/WolfieLeader/agentic-kit/kits/go"
 )
 
-const usage = "usage: kit sync [-check] | kit check [-fast] | kit hooks"
+const usage = "usage: kit sync [-check] | kit check [-fast] [-quiet] | kit fix | kit hooks"
 
 func main() {
 	if err := run(context.Background(), os.Args[1:], ".", os.Stdout); err != nil {
@@ -48,19 +51,22 @@ func run(ctx context.Context, args []string, dir string, out io.Writer) error {
 		return errors.New(usage)
 	}
 
-	// Each command has at most one flag.
 	flags := flag.NewFlagSet("kit", flag.ContinueOnError)
 	flags.SetOutput(io.Discard)
 
-	var on *bool
+	var (
+		checkFlag *bool
+		fastFlag  *bool
+		quietFlag *bool
+	)
 
 	switch args[0] {
 	case "sync":
-		on = flags.Bool("check", false, "fail when "+kit.ConfigFile+" is not what sync would write")
+		checkFlag = flags.Bool("check", false, "fail when "+kit.ConfigFile+" is not what sync would write")
 	case "check":
-		on = flags.Bool("fast", false, "run the checks that only read files")
-	case "hooks":
-		on = new(bool)
+		fastFlag = flags.Bool("fast", false, "run the checks that only read files")
+		quietFlag = flags.Bool("quiet", false, "print only the steps that fail")
+	case "fix", "hooks":
 	default:
 		return errors.New(usage)
 	}
@@ -71,7 +77,9 @@ func run(ctx context.Context, args []string, dir string, out io.Writer) error {
 
 	switch args[0] {
 	case "check":
-		return check(ctx, dir, *on, out)
+		return check(ctx, dir, *fastFlag, *quietFlag, out)
+	case "fix":
+		return fix(ctx, dir, out)
 	case "hooks":
 		return hooks(ctx, dir, out)
 	}
@@ -81,14 +89,14 @@ func run(ctx context.Context, args []string, dir string, out io.Writer) error {
 		return fmt.Errorf("open the project folder: %w", err)
 	}
 
-	return errors.Join(sync(root, *on, out), root.Close())
+	return errors.Join(sync(root, *checkFlag, out), root.Close())
 }
 
 // sync renders the project's configuration and writes it, or with check
-// compares it with the one in the folder and reads the code for //nolint
-// comments that go around the project file.
+// compares it with the one in the folder and reads the code for directives
+// that go around the project file.
 func sync(root *os.Root, check bool, out io.Writer) error {
-	project, want, err := render(root)
+	project, want, modulePath, err := render(root)
 	if err != nil {
 		return err
 	}
@@ -98,7 +106,7 @@ func sync(root *os.Root, check bool, out io.Writer) error {
 		project = nil
 	}
 
-	found, err := search(root.FS(), project)
+	found, err := search(root.FS(), project, modulePath)
 	if err != nil {
 		return err
 	}
@@ -146,7 +154,7 @@ func checked(have, want []byte, found findings, out io.Writer) error {
 	}
 
 	if len(found.comments) > 0 {
-		problems = append(problems, fmt.Errorf("the check refuses these //nolint comments:\n%s", strings.Join(found.comments, "\n")))
+		problems = append(problems, fmt.Errorf("the check refuses these comments:\n%s", strings.Join(found.comments, "\n")))
 	}
 
 	if len(found.unlinted) > 0 {
@@ -169,39 +177,58 @@ func say(out io.Writer, format string, args ...any) error {
 }
 
 // render reads the project file and returns it with the configuration the
-// kit renders from it.
-func render(root *os.Root) (*kit.Project, []byte, error) {
+// kit renders from it and the module path declared in go.mod.
+func render(root *os.Root) (*kit.Project, []byte, string, error) {
 	// Paths in the configuration are relative to go.mod, so both files live next to it.
-	if _, err := root.Stat("go.mod"); err != nil {
-		return nil, nil, fmt.Errorf("no go.mod here: run kit in the folder of the project's go.mod (%w)", err)
+	modData, err := root.ReadFile("go.mod")
+	if err != nil {
+		return nil, nil, "", fmt.Errorf("no go.mod here: run kit in the folder of the project's go.mod (%w)", err)
 	}
 
 	source, err := root.ReadFile(kit.ProjectFile)
 	if errors.Is(err, fs.ErrNotExist) {
-		return nil, nil, fmt.Errorf("no %s here. Write one next to go.mod, for example:\n\ngo:\n  role: service\n\nThe roles are %s",
+		return nil, nil, "", fmt.Errorf("no %s here. Write one next to go.mod, for example:\n\ngo:\n  role: service\n\nThe roles are %s",
 			kit.ProjectFile, strings.Join(kit.Roles(), ", "))
 	}
 
 	if err != nil {
-		return nil, nil, fmt.Errorf("read %s: %w", kit.ProjectFile, err)
+		return nil, nil, "", fmt.Errorf("read %s: %w", kit.ProjectFile, err)
 	}
 
 	project, err := kit.ParseProject(source)
 	if err != nil {
-		return nil, nil, err
+		return nil, nil, "", err
 	}
 
 	k, err := kit.Built()
 	if err != nil {
-		return nil, nil, fmt.Errorf("load the kit: %w", err)
+		return nil, nil, "", fmt.Errorf("load the kit: %w", err)
 	}
 
 	config, err := k.Config(project)
 
-	return project, config, err
+	return project, config, parseModulePath(modData), err
 }
 
-// configExtensions are the file types golangci-lint v2.15.0 looks for, in the
+// parseModulePath returns the module path from a go.mod file, or "".
+func parseModulePath(data []byte) string {
+	for line := range strings.Lines(string(data)) {
+		text, _, _ := strings.Cut(line, "//")
+
+		fields := strings.Fields(text)
+		if len(fields) >= 2 && fields[0] == "module" {
+			if unquoted, err := strconv.Unquote(fields[1]); err == nil {
+				return unquoted
+			}
+
+			return fields[1]
+		}
+	}
+
+	return ""
+}
+
+// configExtensions are the file types golangci-lint v2.16.0 looks for, in the
 // order it tries them in a folder (viper v1.12.0, SupportedExts). The kit's
 // .golangci.yml comes after json, toml and yaml, so each of those would be
 // read instead of it.
@@ -223,11 +250,11 @@ type findings struct {
 	configs []string
 	// godoclint are godoclint's own configuration files.
 	godoclint []string
-	// comments are //nolint comments that go around the project file.
+	// comments are directives that go around the project file or nolintlint.
 	comments []string
-	// unlinted are files golangci-lint does not lint and the project file
-	// does not account for, and entries of the project file that account for
-	// nothing.
+	// unlinted are files or imported packages golangci-lint does not lint and
+	// the project file does not account for, and entries of the project file
+	// that account for nothing.
 	unlinted []string
 }
 
@@ -237,7 +264,7 @@ type findings struct {
 // for itself. With a project it also reads the Go files: for suppressions
 // that go around the project file, and for files that golangci-lint does not
 // lint. A folder with its own go.mod is another project.
-func search(module fs.FS, project *kit.Project) (findings, error) {
+func search(module fs.FS, project *kit.Project, modulePath string) (findings, error) {
 	var (
 		found            findings
 		generated, plain []string
@@ -284,7 +311,9 @@ func search(module fs.FS, project *kit.Project) (findings, error) {
 			found.unlinted = append(found.unlinted, name+": "+why)
 		}
 
-		found.comments = append(found.comments, suppressions(name, source)...)
+		comments, hidden := inspectFile(name, source, modulePath)
+		found.comments = append(found.comments, comments...)
+		found.unlinted = append(found.unlinted, hidden...)
 
 		return nil
 	})

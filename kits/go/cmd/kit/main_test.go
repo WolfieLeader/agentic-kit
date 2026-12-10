@@ -300,7 +300,7 @@ func TestKitIsInSync(t *testing.T) {
 func TestUsage(t *testing.T) {
 	t.Parallel()
 
-	for _, args := range [][]string{nil, {"lint"}, {"sync", "-fix"}, {"sync", "now"}, {"check", "-check"}, {"check", "all"}, {"hooks", "-fast"}} {
+	for _, args := range [][]string{nil, {"lint"}, {"sync", "-fix"}, {"sync", "now"}, {"check", "-check"}, {"check", "all"}, {"fix", "-fast"}, {"hooks", "-fast"}} {
 		var out bytes.Buffer
 		if err := run(t.Context(), args, t.TempDir(), &out); err == nil || err.Error() != usage {
 			t.Errorf("kit %v: got %v, want the usage", args, err)

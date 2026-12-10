@@ -31,7 +31,7 @@ func TestPathsResolve(t *testing.T) {
 	}
 
 	k := load(t)
-	client := &http.Client{Timeout: time.Minute}
+	client := &http.Client{Timeout: 15 * time.Second}
 
 	var paths []string
 
@@ -43,9 +43,14 @@ func TestPathsResolve(t *testing.T) {
 		}
 	}
 
+	sem := make(chan struct{}, 8)
+
 	for _, imp := range thirdParty(paths) {
 		t.Run(imp, func(t *testing.T) {
 			t.Parallel()
+
+			sem <- struct{}{}
+			defer func() { <-sem }()
 
 			if err := resolve(t, client, imp); err != nil {
 				t.Error(err)
@@ -96,8 +101,37 @@ func resolve(t *testing.T, client *http.Client, imp string) error {
 }
 
 // get fetches a URL, the whole of it or only its last bytes. It returns the
-// body, the status, and for a partial answer the range it covers.
+// body, the status, and for a partial answer the range it covers. Transient
+// transport errors are retried so a stalled proxy connection does not flake.
 func get(t *testing.T, client *http.Client, url string, last int64) (body []byte, status int, covers string) {
+	t.Helper()
+
+	var err error
+
+	for range 3 {
+		var resp *http.Response
+
+		resp, err = send(t, client, url, last)
+		if err != nil {
+			continue
+		}
+
+		body, readErr := io.ReadAll(resp.Body)
+		if closeErr := errors.Join(readErr, resp.Body.Close()); closeErr != nil {
+			err = closeErr
+
+			continue
+		}
+
+		return body, resp.StatusCode, resp.Header.Get("Content-Range")
+	}
+
+	t.Fatalf("get %s: %v", url, err)
+
+	return nil, 0, ""
+}
+
+func send(t *testing.T, client *http.Client, url string, last int64) (*http.Response, error) {
 	t.Helper()
 
 	req, err := http.NewRequestWithContext(t.Context(), http.MethodGet, url, http.NoBody)
@@ -109,17 +143,7 @@ func get(t *testing.T, client *http.Client, url string, last int64) (body []byte
 		req.Header.Set("Range", "bytes=-"+strconv.FormatInt(last, 10))
 	}
 
-	resp, err := client.Do(req)
-	if err != nil {
-		t.Fatalf("get %s: %v", url, err)
-	}
-
-	body, readErr := io.ReadAll(resp.Body)
-	if err := errors.Join(readErr, resp.Body.Close()); err != nil {
-		t.Fatalf("read %s: %v", url, err)
-	}
-
-	return body, resp.StatusCode, resp.Header.Get("Content-Range")
+	return client.Do(req)
 }
 
 // zipNames lists the files of a zip without downloading it: a zip's table of

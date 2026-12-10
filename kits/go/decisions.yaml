@@ -28,7 +28,7 @@
 # Adoption figures and the reasons projects give are in atlases/go-lint/linters.md.
 # The kit targets the newest Go release and nothing older. `go` is the release a go.mod must name.
 go: "1.27"
-golangci-lint: v2.15.0
+golangci-lint: v2.16.0
 linters:
   - name: arangolint
     state: off
@@ -92,7 +92,7 @@ linters:
     why: "An error that is dropped is a failure nobody handles. It also reports errors assigned to the blank identifier."
   - name: errchkjson
     state: off
-    why: "It knows encoding/json v1 only, and the kit's pick is encoding/json/v2."
+    why: "It checks json.Marshal calls whose error is dropped, and errcheck with check-blank already reports every dropped error."
   - name: errname
     state: off
     why: "How error variables and types are named is taste; no bug follows from it."

@@ -4,7 +4,7 @@ A kit is what an agent needs to write one language well, and what a person needs
 
 | Kit | State |
 | --- | --- |
-| [Go](go/README.md) | linters, stack, profiles, fixtures and sync |
+| [Go](go/README.md) | linters, stack, profiles, fixtures, sync, check, fix and hooks |
 
 ## What every kit holds
 

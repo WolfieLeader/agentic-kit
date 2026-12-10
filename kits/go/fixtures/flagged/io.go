@@ -9,6 +9,7 @@ import (
 	"fmt"
 	"log/slog"
 	"net/http"
+	"net/url"
 
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
@@ -186,4 +187,9 @@ func Log(logger *slog.Logger, name string) {
 	slog.Info("started")                     // want sloglint
 	logger.Info("hello " + name)             // want sloglint
 	logger.Info("started", "userName", name) // want sloglint
+}
+
+// Endpoint joins an unescaped user segment into a URL path.
+func Endpoint(base, user string) (string, error) {
+	return url.JoinPath(base, user) // want gosec
 }

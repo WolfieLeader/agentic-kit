@@ -112,7 +112,7 @@ func alone(t *testing.T) string {
 func TestCheckWaitsForTheLock(t *testing.T) {
 	dir := repository(t, ".", passing())
 
-	// golangci-lint v2.15.0, pkg/commands/run.go: the name of the lock, and the five seconds.
+	// golangci-lint v2.16.0, pkg/commands/run.go: the name of the lock, and the five seconds.
 	lock, err := os.OpenFile(filepath.Join(alone(t), "golangci-lint.lock"), os.O_CREATE|os.O_RDWR, 0o600)
 	if err != nil {
 		t.Fatalf("create the lock: %v", err)
@@ -126,7 +126,7 @@ func TestCheckWaitsForTheLock(t *testing.T) {
 	released := make(chan error, 1)
 	time.AfterFunc(6*time.Second, func() { released <- lock.Close() })
 
-	c, err := newChecker(t.Context(), dir, true)
+	c, err := newChecker(t.Context(), dir, true, false)
 	if err != nil {
 		t.Fatalf("read the repository: %v", err)
 	}
@@ -173,6 +173,8 @@ func TestCheckFindsOneDefectPerTool(t *testing.T) {
 		{"typos", "README.md", "# app\n\nAdds the numbers it rec" + "ieves.\n"},
 		{"actionlint", ".github/workflows/ci.yml", strings.Replace(workflow, "ubuntu-24.04", "ubuntu-99.04", 1)},
 		{"zizmor", ".github/workflows/ci.yml", strings.Replace(workflow, "        with:\n          persist-credentials: false\n", "", 1)},
+		{"zizmor", ".github/workflows/ci.yml", workflow + "# zizmor: ignore[artipacked]\n"},
+		{"zizmor", ".github/actions/setup/action.yml", "name: Setup\ndescription: Setup\nruns:\n  using: composite\n  steps:\n    - uses: actions/checkout@v4\n"},
 		{"shellcheck", "build.sh", "#!/bin/sh\nset -eu\n\ngo build $1\n"},
 		{"shellcheck", "my build.sh", "#!/bin/sh\nset -eu\n\ngo build $1\n"},
 		{"shellcheck", "--version", "#!/bin/sh\nset -eu\n\ngo build $1\n"},
@@ -237,7 +239,7 @@ func TestCheckRunsTheProject(t *testing.T) {
 			write(t, dir, "dep/go.mod", "module example.com/dep\n\ngo 1.27.0\n")
 			write(t, dir, tt.file, tt.content)
 
-			c, err := newChecker(t.Context(), dir, false)
+			c, err := newChecker(t.Context(), dir, false, false)
 			if err != nil {
 				t.Fatalf("read the repository: %v", err)
 			}
@@ -318,7 +320,7 @@ func TestAdoptedProjectReportsNewFindings(t *testing.T) {
 		t.Fatalf("kit sync: %v\n%s", failed, said)
 	}
 
-	c, err := newChecker(t.Context(), dir, true)
+	c, err := newChecker(t.Context(), dir, true, false)
 	if err != nil {
 		t.Fatalf("read the repository: %v", err)
 	}
@@ -426,7 +428,7 @@ func TestCheckScansDependencies(t *testing.T) {
 
 	dir := repository(t, ".", passing())
 
-	c, err := newChecker(t.Context(), dir, false)
+	c, err := newChecker(t.Context(), dir, false, false)
 	if err != nil {
 		t.Fatalf("read the repository: %v", err)
 	}
@@ -465,7 +467,7 @@ func TestCheckReadsEveryCommit(t *testing.T) {
 	git(t, dir, "commit", "-q", "-m", "Remove the file")
 
 	for fast, want := range map[bool][]string{true: nil, false: {"gitleaks"}} {
-		c, err := newChecker(t.Context(), dir, fast)
+		c, err := newChecker(t.Context(), dir, fast, false)
 		if err != nil {
 			t.Fatalf("read the repository: %v", err)
 		}
@@ -551,5 +553,72 @@ func TestHooksStayInTheRepository(t *testing.T) {
 
 	if entries, err := os.ReadDir(shared); err != nil || len(entries) > 0 {
 		t.Errorf("the shared folder holds %d files (%v)", len(entries), err)
+	}
+}
+
+// TestCheckQuiet prints nothing on a passing run and only the failing step on
+// a failing run.
+func TestCheckQuiet(t *testing.T) {
+	alone(t)
+
+	dir := repository(t, ".", passing())
+
+	var out bytes.Buffer
+	if err := run(t.Context(), []string{"check", "-fast", "-quiet"}, dir, &out); err != nil {
+		t.Fatalf("kit check -fast -quiet: %v\n%s", err, out.String())
+	}
+
+	if out.Len() != 0 {
+		t.Errorf("passing quiet run printed %q, want nothing", out.String())
+	}
+
+	write(t, dir, "README.md", "# app\n\nAdds the numbers it rec"+"ieves.\n")
+	out.Reset()
+
+	err := run(t.Context(), []string{"check", "-fast", "-quiet"}, dir, &out)
+	if got := failures(out.String()); err == nil || !slices.Equal(got, []string{"typos"}) {
+		t.Errorf("failed steps: %v (%v), want typos alone\n%s", got, err, out.String())
+	}
+
+	if strings.Contains(out.String(), "ok    ") || strings.Contains(out.String(), "skip  ") {
+		t.Errorf("failing quiet run printed non-failing steps:\n%s", out.String())
+	}
+}
+
+// TestCheckIgnoresGitignoredScripts checks that shfmt and shellcheck do not
+// walk ignored folders such as node_modules.
+func TestCheckIgnoresGitignoredScripts(t *testing.T) {
+	alone(t)
+
+	files := passing()
+	files[".gitignore"] = "node_modules/\n"
+
+	dir := repository(t, ".", files)
+	write(t, dir, "node_modules/bad.sh", "#!/bin/sh\necho $1\n")
+
+	var out bytes.Buffer
+	if err := run(t.Context(), []string{"check", "-fast"}, dir, &out); err != nil {
+		t.Errorf("gitignored script failed check: %v\n%s", err, out.String())
+	}
+}
+
+// TestFix syncs the configuration and applies Go and shell formatting fixes.
+func TestFix(t *testing.T) {
+	alone(t)
+
+	dir := repository(t, ".", passing())
+	write(t, dir, ".golangci.yml", strings.Replace(read(t, dir, ".golangci.yml"), "    - godox\n", "", 1))
+	write(t, dir, "fmt.go", "package app\n\nimport (\n\t\"strings\"\n\t\"fmt\"\n)\n\n// Format joins a and b.\nfunc Format(a, b string) string {\n\treturn fmt.Sprint(strings.TrimSpace(a), b)\n}\n")
+	write(t, dir, "build.sh", "#!/bin/sh\nset -eu\n\nif [ \"${1:-}\" = fast ]; then\n    go build ./...\nfi\n")
+
+	var out bytes.Buffer
+	if err := run(t.Context(), []string{"fix"}, dir, &out); err != nil {
+		t.Fatalf("kit fix: %v\n%s", err, out.String())
+	}
+
+	out.Reset()
+
+	if err := run(t.Context(), []string{"check", "-fast"}, dir, &out); err != nil {
+		t.Errorf("kit check -fast after fix: %v\n%s", err, out.String())
 	}
 }

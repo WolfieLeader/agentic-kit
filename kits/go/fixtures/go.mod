@@ -11,6 +11,7 @@ require (
 	ariga.io/atlas v0.0.0
 	connectrpc.com/connect v0.0.0
 	connectrpc.com/connect/v2 v2.0.0
+	connectrpc.com/connect/v2/connecthttp v0.0.0
 	entgo.io/ent v0.0.0
 	github.com/DATA-DOG/go-sqlmock v0.0.0
 	github.com/IBM/sarama v0.0.0

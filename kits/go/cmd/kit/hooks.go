@@ -25,7 +25,7 @@ func hookRuns() map[string]string {
 
 // hooks writes the git hooks of the repository the project is in.
 func hooks(ctx context.Context, dir string, out io.Writer) error {
-	c, err := newChecker(ctx, dir, false)
+	c, err := newChecker(ctx, dir, false, false)
 	if err != nil {
 		return err
 	}

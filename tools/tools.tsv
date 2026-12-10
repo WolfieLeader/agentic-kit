@@ -1,8 +1,8 @@
 # Pinned Linux releases for ubuntu.sh: tool, version, architecture, URL, sha256, and the path of the
 # binary inside the archive (empty when the download is the binary itself).
-# Checksums were computed from the downloaded files on 2026-12-07 (typos-cli on 2026-12-08).
-go	go1.27.4	amd64	https://go.dev/dl/go1.27.4.linux-amd64.tar.gz	7226736c2339719cda28fbf3a54d71aa63bcefe376e98cef00034268dab24840	go
-go	go1.27.4	arm64	https://go.dev/dl/go1.27.4.linux-arm64.tar.gz	3392582988a273a87ab5043ee1b2c9c17a2c3c00580bf9326c47a2e0aaaeac92	go
+# Checksums were computed from the publisher checksum files on 2026-12-10.
+go	go1.27.5	amd64	https://go.dev/dl/go1.27.5.linux-amd64.tar.gz	174b28eaedab04ef98bf14ee72d24122d14f66fcde618c76028b61d9f88fff91	go
+go	go1.27.5	arm64	https://go.dev/dl/go1.27.5.linux-arm64.tar.gz	6646f0fca41f88090aef3ebbfc2b93a80b33c329f16f8a140302809eea0ebbdb	go
 ripgrep	16.0.0	amd64	https://github.com/BurntSushi/ripgrep/releases/download/16.0.0/ripgrep-16.0.0-x86_64-unknown-linux-musl.tar.gz	54268ab4643c00a290a29b0086066d64b3f56236dd805ec64629a86f9bd29fd0	ripgrep-16.0.0-x86_64-unknown-linux-musl/rg
 ripgrep	16.0.0	arm64	https://github.com/BurntSushi/ripgrep/releases/download/16.0.0/ripgrep-16.0.0-aarch64-unknown-linux-musl.tar.gz	374f1886be881e8e8683d7107278f7af1b6017fda75eb97de71f5783f42b0110	ripgrep-16.0.0-aarch64-unknown-linux-musl/rg
 fd	v10.5.2	amd64	https://github.com/sharkdp/fd/releases/download/v10.5.2/fd-v10.5.2-x86_64-unknown-linux-musl.tar.gz	7e2d07fa2b8807642aaec67b7e2972a9fbe4db26fcb340a7372392db42b26694	fd-v10.5.2-x86_64-unknown-linux-musl/fd
@@ -15,8 +15,8 @@ gh	v2.106.1	amd64	https://github.com/cli/cli/releases/download/v2.106.1/gh_2.106
 gh	v2.106.1	arm64	https://github.com/cli/cli/releases/download/v2.106.1/gh_2.106.1_linux_arm64.tar.gz	b661012cb007e5bb27ddc95946c1a4280d266f93af0c99cae7623b7480b72024	gh_2.106.1_linux_arm64/bin/gh
 ast-grep	0.51.3	amd64	https://github.com/ast-grep/ast-grep/releases/download/0.51.3/app-x86_64-unknown-linux-gnu.zip	22803eb0c5bf83164fb7fd76d4721d355ecf0c8466ef47342c1ec7d80897ca47	ast-grep
 ast-grep	0.51.3	arm64	https://github.com/ast-grep/ast-grep/releases/download/0.51.3/app-aarch64-unknown-linux-gnu.zip	5b44fd68e78744934b359b07badce347d4197ed50b341d50f1f99d056ecedb08	ast-grep
-golangci-lint	v2.15.0	amd64	https://github.com/golangci/golangci-lint/releases/download/v2.15.0/golangci-lint-2.15.0-linux-amd64.tar.gz	9b7fe6a6bf6334b98decf8d86b11415ea7889afdabdd1959fdce23af2a9ebcea	golangci-lint-2.15.0-linux-amd64/golangci-lint
-golangci-lint	v2.15.0	arm64	https://github.com/golangci/golangci-lint/releases/download/v2.15.0/golangci-lint-2.15.0-linux-arm64.tar.gz	b4d8f17068b35ee6060cc2f69a16fb48740d706fbba81661c318649c114a6998	golangci-lint-2.15.0-linux-arm64/golangci-lint
+golangci-lint	v2.16.0	amd64	https://github.com/golangci/golangci-lint/releases/download/v2.16.0/golangci-lint-2.16.0-linux-amd64.tar.gz	9bb2f6f4a1d527a30f4dbf185efcb6435e86578f3bef62eb0a476467ca15e758	golangci-lint-2.16.0-linux-amd64/golangci-lint
+golangci-lint	v2.16.0	arm64	https://github.com/golangci/golangci-lint/releases/download/v2.16.0/golangci-lint-2.16.0-linux-arm64.tar.gz	528fd13315d32c624407cbd1f8e0193cbb469c3911ff5c998fbc5a40091e1066	golangci-lint-2.16.0-linux-arm64/golangci-lint
 actionlint	v1.7.12	amd64	https://github.com/rhysd/actionlint/releases/download/v1.7.12/actionlint_1.7.12_linux_amd64.tar.gz	8aca8db96f1b94770f1b0d72b6dddcb1ebb8123cb3712530b08cc387b349a3d8	actionlint
 actionlint	v1.7.12	arm64	https://github.com/rhysd/actionlint/releases/download/v1.7.12/actionlint_1.7.12_linux_arm64.tar.gz	325e971b6ba9bfa504672e29be93c24981eeb1c07576d730e9f7c8805afff0c6	actionlint
 zizmor	v1.33.1	amd64	https://github.com/zizmorcore/zizmor/releases/download/v1.33.1/zizmor-x86_64-unknown-linux-gnu.tar.gz	3e6a301c7a820a2501915f5a9de8c0486da82bdec7965f068477538a98743d43	zizmor

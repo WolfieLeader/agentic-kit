@@ -2,6 +2,7 @@ package main
 
 import (
 	"os"
+	"os/exec"
 	"path/filepath"
 	"testing"
 
@@ -70,7 +71,13 @@ func TestCheckReadsNolint(t *testing.T) {
 		"after a raw string":    {"a.go", "package a\n\nvar _ = `a\nb` //nolint:gosec // A reason.\n", ""},
 		"a comment in a string": {"a.go", "package a\n\nconst hint = \"//nolint:depguard\"\n", ""},
 		"a block comment":       {"a.go", "package a\n\n/* nolint:depguard */\nvar _ = 1\n", ""},
-		"prose about one":       {"a.go", "package a\n\n// See //nolint:depguard in the docs.\nvar _ = 1\n", ""},
+		"prose about one":       {"a.go", "package a\n\n// See //nolint:depguard, exhaustive:ignore and revive:disable in the docs.\nvar _ = 1\n", ""},
+		"exhaustive ignore":     {"a.go", "package a\n\n//exhaustive:ignore\nvar _ = 1\n", "a.go:3: //exhaustive:ignore skips exhaustive without a reason"},
+		"exhaustive with text":  {"a.go", "package a\n\n//exhaustive:ignore handled elsewhere\nvar _ = 1\n", "a.go:3: //exhaustive:ignore skips exhaustive without a reason"},
+		"revive disable":        {"a.go", "package a\n\n//revive:disable:unreachable-code\nvar _ = 1\n", "a.go:3: revive:disable skips revive without a reason"},
+		"revive disable spaced": {"a.go", "package a\n\n// revive:disable\nvar _ = 1\n", "a.go:3: revive:disable skips revive without a reason"},
+		"revive disable block":  {"a.go", "package a\n\n/*revive:disable:datarace*/\nvar _ = 1\n", "a.go:3: revive:disable skips revive without a reason"},
+		"go debug directive":    {"main.go", "//go:debug httplaxcontentlength=1\n\npackage main\n", "main.go:1: //go:debug changes the Go runtime defaults, which go.mod forbids"},
 		"a file in testdata":    {"internal/testdata/a.go", "//nolint:all\npackage a\n", ""},
 		"another module":        {"tools/a.go", "//nolint:all\npackage a\n", ""},
 	} {
@@ -178,6 +185,21 @@ func TestCheckFindsWhatIsNotLinted(t *testing.T) {
 			"a.go: `//go:build linux && !linux` is false when the project's build tags are set",
 		},
 		"a tagged file in testdata": {service, "testdata/a.go", "//go:build integration\n\npackage a\n", ""},
+		"import of underscore folder": {
+			service, "a.go", "package a\n\nimport _ \"example.com/app/_hidden\"\n",
+			"a.go:3: imports example.com/app/_hidden, which golangci-lint skips because of its name",
+		},
+		"import of dot folder": {
+			service, "a.go", "package a\n\nimport _ \"example.com/app/.hidden\"\n",
+			"a.go:3: imports example.com/app/.hidden, which golangci-lint skips because of its name",
+		},
+		"import of testdata folder": {
+			service, "a.go", "package a\n\nimport _ \"example.com/app/internal/testdata/helper\"\n",
+			"a.go:3: imports example.com/app/internal/testdata/helper, which golangci-lint skips because of its name",
+		},
+		"import outside module with underscore": {
+			service, "a.go", "package a\n\nimport _ \"example.com/other/_ok\"\n", "",
+		},
 	} {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
@@ -233,6 +255,41 @@ func TestCheckReportsEverythingAtOnce(t *testing.T) {
 		"internal/store/t.go:3: //nolint names every linter",
 		"gen.go: is behind the build tag ignore",
 		`generated: "^internal/" also matches internal/store/t.go, which does not carry the "Code generated" line: name the generated files only`,
+	} {
+		wantError(t, err, want)
+	}
+}
+
+// TestDirectivesBypassGolangciLint checks, with the installed golangci-lint,
+// what kit sync -check refuses: //exhaustive:ignore, //revive:disable and an
+// imported _hidden package each hide findings from golangci-lint run ./...
+// without nolintlint reporting them.
+func TestDirectivesBypassGolangciLint(t *testing.T) {
+	t.Parallel()
+
+	dir := folder(t, map[string]string{
+		"go.mod":        module,
+		kit.ProjectFile: service,
+		"_hidden/h.go":  "package hidden\n\nimport \"os\"\n\n// Drop drops an error.\nfunc Drop() { os.Remove(\"x\") }\n",
+		"bypass.go":     "package app\n\nimport hidden \"example.com/app/_hidden\"\n\ntype color int\n\nconst (\n\tred color = iota\n\tblue\n)\n\n// Use triggers hidden code and bypass directives.\nfunc Use(c color) int {\n\thidden.Drop()\n\n\t//revive:disable:defer\n\tdefer func() int { return 1 }()\n\n\t//exhaustive:ignore\n\tswitch c {\n\tcase red:\n\t\treturn 1\n\t}\n\n\treturn 0\n}\n",
+	})
+
+	if _, err := kitSync(t, dir); err != nil {
+		t.Fatalf("sync: %v", err)
+	}
+
+	cmd := exec.CommandContext(t.Context(), "golangci-lint", "run", "--allow-serial-runners", "./...")
+	cmd.Dir = dir
+
+	if out, err := cmd.CombinedOutput(); err != nil {
+		t.Fatalf("golangci-lint unexpectedly caught bypasses: %v\n%s", err, out)
+	}
+
+	_, err := kitSync(t, dir, "-check")
+	for _, want := range []string{
+		"bypass.go:3: imports example.com/app/_hidden",
+		"bypass.go:16: revive:disable skips revive",
+		"bypass.go:19: //exhaustive:ignore skips exhaustive",
 	} {
 		wantError(t, err, want)
 	}

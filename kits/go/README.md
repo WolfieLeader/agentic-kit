@@ -1,6 +1,6 @@
 # Go kit
 
-Targets Go 1.27 and golangci-lint v2.15.0, and nothing older.
+Targets Go 1.27 (`go1.27.5`) and golangci-lint v2.16.0, and nothing older.
 
 | File | What it is |
 | --- | --- |
@@ -12,7 +12,7 @@ Targets Go 1.27 and golangci-lint v2.15.0, and nothing older.
 | `checks.yaml` | Every check inside the linters that have their own (govet, staticcheck, gocritic, gosec, modernize, testifylint, revive), on or off with the reason. |
 | `settings.yaml` | Linter settings shared by every profile. |
 | `fixtures/` | A Go module the profiles are tested on: code that must be flagged, and code that must pass. |
-| `cmd/kit` | `kit sync` renders a project's `.golangci.yml` from its `agentic-kit.yaml`. `kit check` runs every check of the project, and `kit hooks` writes the git hooks that call it. |
+| `cmd/kit` | `kit sync` renders a project's `.golangci.yml` from its `agentic-kit.yaml`. `kit check` runs every check of the project, `kit fix` applies safe mechanical fixes, and `kit hooks` writes the git hooks that call `kit check`. |
 | `agentic-kit.yaml`, `.golangci.yml` | The kit's own code as a project of the kit. |
 
 ## What the profiles enforce
@@ -22,7 +22,7 @@ Targets Go 1.27 and golangci-lint v2.15.0, and nothing older.
 - **Choices**: where the pick depends on what the project runs, the project chooses. A project on a Redis server takes go-redis instead of valkey-go. It gets one of the two and the other is banned: it has both only where a written exception says so.
 - **Calls**: no `panic` outside `_test.go` files, no `os.Exit` outside `main`, no root context outside `main` and tests, no process-wide logger or HTTP client, no `time.Sleep` in tests.
 - **Security**: gosec for the code (SAST). `kit check` adds govulncheck for the dependencies (SCA) and gitleaks for secrets.
-- **Suppressions**: a `//nolint` names its linter, gives a reason and covers one line: it stands at the end of the line it is for, with nothing right under it. It may not name `depguard`, `forbidigo` or `nolintlint`: an exception to a pick is written in the project file.
+- **Suppressions**: a `//nolint` names its linter, gives a reason and covers one line: it stands at the end of the line it is for, with nothing right under it. It may not name `depguard`, `forbidigo` or `nolintlint`: an exception to a pick is written in the project file. Linter-specific bypass comments (`//exhaustive:ignore`, `//revive:disable`) and `//go:debug` directives are refused.
 - **Errors nobody can act on**: errcheck is told which calls those are (`Close` on an `io.ReadCloser` such as a response body, `Rollback` after `Commit`, a write to an `http.ResponseWriter`), each with its reason in `settings.yaml`. Any other dropped error is written `_ = f()` with a `//nolint:errcheck` and the reason.
 - **Go 1.27** in `go.mod`.
 
@@ -68,7 +68,7 @@ The roles differ in a few rules: a command may print and may use the local time 
 
 ### One command for every check
 
-`kit check` runs the steps below one after the other and reports every one, so whoever fixes one failure sees the others too. A step with nothing to read is skipped and says so. The fast run is the steps that only read files: none of the project's code runs, and no service is asked.
+`kit check` runs the steps below one after the other and reports every one, so whoever fixes one failure sees the others too. A step with nothing to read is skipped and says so. Pass `-quiet` to print only the steps that fail (a passing run prints nothing). The fast run (`-fast`) is the steps that only read files: none of the project's code runs, and no service is asked. `kit fix` syncs `.golangci.yml` and runs safe offline formatters and auto-fixers (`golangci-lint run --fix` and `shfmt -w`).
 
 | Step | What fails it | Fast |
 | --- | --- | --- |
@@ -76,13 +76,13 @@ The roles differ in a few rules: a command may print and may use the local time 
 | `golangci-lint` | A finding, or a golangci-lint that is not the release the kit pins. It waits for another golangci-lint that is running, such as an editor's. | yes |
 | `gitleaks` | A secret: in what is staged (fast), or in any commit of the repository. | yes |
 | `typos` | A misspelled word, in any file, the ones whose name begins with a dot included. | yes |
-| `actionlint`, `zizmor` | A mistake or a security hole in a GitHub Actions workflow. zizmor runs with `--offline`: its other audits ask GitHub, need a token, and change with other repositories. | yes |
+| `actionlint`, `zizmor` | A mistake or a security hole in a GitHub Actions workflow or composite action (`.github/actions/**/action.y*ml`). zizmor runs with `--offline --strict-collection` and refuses inline `# zizmor: ignore` comments (use `zizmor.yml`). | yes |
 | `shellcheck`, `shfmt` | A bug or the wrong layout in a shell script, found by extension or by its first line. | yes |
 | `hadolint` | A `Dockerfile`, `Dockerfile.<name>` or `<name>.Dockerfile` that breaks a rule of any level, style included. | yes |
 | `checkmake` | A `Makefile`, `GNUmakefile` or `.mk` file that breaks a rule. | yes |
 | `go mod tidy` | `go mod tidy -diff` shows a change to `go.mod` or `go.sum`. | |
 | `go generate` | Running the `//go:generate` lines changes a file that git does not ignore: what is committed is stale. The step runs the generators and leaves the new files in place. | |
-| `go test` | A failing test, or a data race: the tests run with `-race`. | |
+| `go test` | A failing test, or a data race: the tests run with `-race -count=1 -shuffle=on`. | |
 | `govulncheck` | A known vulnerability in code the project can reach. It asks the Go vulnerability database. | |
 
 The Go steps read the module. The others read every file of the git repository the module is in that git does not ignore, so a project in a folder of a larger repository checks that repository's workflows and scripts too.
@@ -146,11 +146,12 @@ The kit cannot tell a narrow pattern from one that happens to cover the whole pr
 - `.golangci.yml` was edited by hand.
 - `agentic-kit.yaml` changed and `kit sync` was not run.
 - The kit's version in `go.mod` changed and it renders something else. Run `kit sync` and review the difference.
-- Another golangci-lint configuration is in the module. golangci-lint v2.15.0 reads `.golangci.json`, `.golangci.toml` and `.golangci.yaml` before `.golangci.yml` in the same folder, and a configuration in a folder below when it runs there. A folder with its own `go.mod` is another project and is left alone.
+- Another golangci-lint configuration is in the module. golangci-lint v2.16.0 reads `.golangci.json`, `.golangci.toml` and `.golangci.yaml` before `.golangci.yml` in the same folder, and a configuration in a folder below when it runs there. A folder with its own `go.mod` is another project and is left alone.
 - A godoclint file (`.godoclint.yaml`, `.godoc-lint.yaml`, or either as `.yml` or `.json`) is in the module. godoclint v0.11.4 reads it in place of the settings golangci-lint hands it: next to `go.mod` for the whole module, in a folder below for that folder. golangci-lint's cache does not see the file, so a change to it shows only after `golangci-lint cache clean`.
-- A file is not linted and `agentic-kit.yaml` does not say why: it carries the `Code generated` line and is not under `generated`, or it sits behind a build tag that is not under `build-tags`.
+- A file is not linted and `agentic-kit.yaml` does not say why: it carries the `Code generated` line and is not under `generated`, it sits behind a build tag that is not under `build-tags`, or built code imports a local package under a `_`, `.` or `testdata` folder that golangci-lint skips in `./...`.
 - A `//nolint` comment goes around `agentic-kit.yaml`: it names `depguard`, `forbidigo` or `nolintlint`, every linter, or none. nolintlint accepts `//nolint:depguard // reason`, and golangci-lint has no setting that refuses it, so the check reads the code.
-- A `//nolint` comment covers more than its line. golangci-lint v2.15.0 stretches a suppression over everything that begins on the line below the comment, in the comment's column: a function, an `if` or a `for` with its body, and above `package` the whole file. That also happens at the end of a line, when a closure begins right under the comment, or when gofmt aligns the comment of the next import, constant or field under it. The check reads the file the same way and refuses exactly those; put a blank line or a line without a comment between the two.
+- A `//nolint` comment covers more than its line. golangci-lint v2.16.0 stretches a suppression over everything that begins on the line below the comment, in the comment's column: a function, an `if` or a `for` with its body, and above `package` the whole file. That also happens at the end of a line, when a closure begins right under the comment, or when gofmt aligns the comment of the next import, constant or field under it. The check reads the file the same way and refuses exactly those; put a blank line or a line without a comment between the two.
+- A linter-specific bypass comment (`//exhaustive:ignore`, `//revive:disable` or `/*revive:disable*/`) that skips nolintlint, or a `//go:debug` directive in code (which changes runtime defaults that `go.mod` forbids).
 
 The check reports every problem it finds in one run. It reads what the go command builds: no `testdata` folder, and no file or folder whose name begins with `_` or a dot. It reads no suppression from a generated file or from a file that does not parse: golangci-lint takes none from them.
 
@@ -225,7 +226,6 @@ Inside those linters every check is decided by name in `checks.yaml`, and a prof
 - A call ban sees names, not arguments: `time.LoadLocation("Local")` passes the ban on the local zone. So does a method reached through an embedded type, such as `Local` on a struct that embeds `time.Time`.
 - musttag reports a struct without tags even when the type marshals itself (`MarshalJSON`, `MarshalJSONTo`, `MarshalText`, `MarshalYAML`). It skips such types only for the functions it knows by itself; for the ones a configuration names, here those of `encoding/json/v2` and `go.yaml.in/yaml/v4`, golangci-lint has no setting to say which interfaces excuse a type. Add the tags.
 - gocheckcompilerdirectives v1.4.0 reports an unknown `//go:` directive only when something follows it: `//go:noinlin` alone passes.
-- gomoddirectives refuses `godebug` in `go.mod`; a `//go:debug` line in a `main` package does the same thing and nothing reports it.
 - errcheck reports `defer f.Close()` on a file that was only read: it cannot tell that file from one that was written, where the error means lost data. Write `_ = f.Close()` with a `//nolint:errcheck` and the reason.
 - musttag does not know `sigs.k8s.io/yaml`, the choice for types with JSON tags.
 - rowserrcheck reports rows from pgx only in a package that imports `github.com/jackc/pgx/v5` itself. A package that reaches pgx through `pgxpool` alone is not checked.

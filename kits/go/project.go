@@ -106,10 +106,12 @@ func (e *Exception) lifts(other Exception) bool {
 	return other == *e
 }
 
-// ParseProject reads a project file.
+// ParseProject reads a project file. Top-level sections for other kits are
+// ignored; every field inside the go section is checked.
 func ParseProject(data []byte) (*Project, error) {
 	var file struct {
-		Go *Project `yaml:"go"`
+		Go    *Project       `yaml:"go"`
+		Other map[string]any `yaml:",inline"`
 	}
 
 	if err := decodeOne(data, ProjectFile, &file); err != nil {

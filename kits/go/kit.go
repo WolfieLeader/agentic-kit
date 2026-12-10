@@ -93,7 +93,7 @@ type Kit struct {
 	Settings map[string]any
 	// Checks are the checks inside a linter that has its own, by linter.
 	Checks map[string][]Group
-	// Version is the pinned golangci-lint, for example v2.15.0.
+	// Version is the pinned golangci-lint, for example v2.16.0.
 	Version string
 	// Go is the Go release a go.mod must name, for example 1.27.
 	Go         string

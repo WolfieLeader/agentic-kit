@@ -16,8 +16,11 @@
 //	kit check -fast    runs the checks that only read files
 //	kit check -quiet   prints only the steps that fail
 //	kit fix            syncs .golangci.yml and applies safe mechanical fixes
-//	kit hooks          writes git hooks: check -fast before a commit, check
+//	kit hooks          writes git hooks: check -fast before a commit,
+//	                   commit-msg hygiene, and protected-branch + full check
 //	                   before a push
+//	kit verify-binary  verifies a built Go binary's Go version, CGO, trimpath,
+//	                   race flag, and VCS cleanliness
 package main
 
 import (
@@ -37,7 +40,7 @@ import (
 	kit "github.com/WolfieLeader/agentic-kit/kits/go"
 )
 
-const usage = "usage: kit sync [-check] | kit check [-fast] [-quiet] | kit fix | kit hooks"
+const usage = "usage: kit sync [-check] | kit check [-fast] [-quiet] | kit fix | kit hooks | kit verify-binary [-allow-cgo] [-allow-dirty] <binary>"
 
 func main() {
 	if err := run(context.Background(), os.Args[1:], ".", os.Stdout); err != nil {
@@ -67,6 +70,21 @@ func run(ctx context.Context, args []string, dir string, out io.Writer) error {
 		fastFlag = flags.Bool("fast", false, "run the checks that only read files")
 		quietFlag = flags.Bool("quiet", false, "print only the steps that fail")
 	case "fix", "hooks":
+	case "verify-binary":
+		binPath, opts, err := parseVerifyBinaryArgs(args[1:])
+		if err != nil {
+			return err
+		}
+
+		return verifyBinary(binPath, opts, out)
+	case "hook-commit-msg":
+		if len(args) != 2 {
+			return errors.New("usage: kit hook-commit-msg <commit-msg-file>")
+		}
+
+		return hookCommitMsg(ctx, dir, args[1])
+	case "hook-pre-push":
+		return hookPrePush(ctx, dir, os.Stdin, out)
 	default:
 		return errors.New(usage)
 	}

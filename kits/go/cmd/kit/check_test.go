@@ -194,6 +194,7 @@ func TestCheckFindsOneDefectPerTool(t *testing.T) {
 		{"lychee", "README.md", "# app\n\nSee [missing](file:///no-such-file.md).\n"},
 		{"rumdl", "README.md", "# app\n\n### Skipped heading level\n"},
 		{"squawk", "migrations/002_idx.sql", "-- +goose Up\nCREATE INDEX idx_users_email ON users (email);\n"},
+		{"migrations", "migrations/002_trunc.sql", "-- +goose Up\nSET lock_timeout = '1s';\nSET statement_timeout = '5s';\nTRUNCATE TABLE users;\n"},
 		{"sqlc", "sql/query.sql", "-- name: GetUser :one\nSELECT missing_col FROM users WHERE id = $1;\n"},
 		{"buf", "proto/acme/v1/item.proto", "syntax = \"proto3\";\n\npackage acme.v1;\n\nmessage item {\n  string id = 1;\n}\n"},
 		{"buf", "proto/acme/v1/item.proto", "syntax = \"proto3\";\n\npackage acme.v1;\n\nmessage Item {\nstring id=1;\n}\n"},
@@ -424,7 +425,7 @@ func TestHooksLeaveAnotherHookAlone(t *testing.T) {
 	var out bytes.Buffer
 
 	err := run(t.Context(), []string{"hooks"}, dir, &out)
-	wantError(t, err, "the pre-push hook was not written by kit hooks: add `(cd '.' && go tool kit check)` to it")
+	wantError(t, err, "the pre-push hook was not written by kit hooks: add `(cd '.' && go tool kit hook-pre-push)` to it")
 
 	if got := read(t, dir, ".git/hooks/pre-push"); got != theirs {
 		t.Errorf("the pre-push hook was replaced: %q", got)
@@ -432,6 +433,10 @@ func TestHooksLeaveAnotherHookAlone(t *testing.T) {
 
 	if got := read(t, dir, ".git/hooks/pre-commit"); !strings.Contains(got, "go tool kit check -fast") {
 		t.Errorf("the pre-commit hook was not written: %q", got)
+	}
+
+	if got := read(t, dir, ".git/hooks/commit-msg"); !strings.Contains(got, `go tool kit hook-commit-msg "$1"`) {
+		t.Errorf("the commit-msg hook was not written: %q", got)
 	}
 }
 
@@ -640,4 +645,45 @@ func TestFix(t *testing.T) {
 	if err := run(t.Context(), []string{"check", "-fast"}, dir, &out); err != nil {
 		t.Errorf("kit check -fast after fix: %v\n%s", err, out.String())
 	}
+}
+
+func TestHookCommitMsg(t *testing.T) {
+	alone(t)
+
+	dir := repository(t, ".", passing())
+	write(t, dir, ".git/COMMIT_EDITMSG", "feat(go): add analyzer\n")
+
+	// Direct commit on main is refused.
+	wantError(t, hookCommitMsg(t.Context(), dir, ".git/COMMIT_EDITMSG"), "direct commits on main are refused")
+
+	// Switch to feature branch.
+	git(t, dir, "checkout", "-q", "-b", "feat/work")
+
+	if err := hookCommitMsg(t.Context(), dir, ".git/COMMIT_EDITMSG"); err != nil {
+		t.Fatalf("valid commit on feature branch failed: %v", err)
+	}
+
+	write(t, dir, ".git/COMMIT_EDITMSG", "wip stuff\n")
+	wantError(t, hookCommitMsg(t.Context(), dir, ".git/COMMIT_EDITMSG"), "Conventional Commits")
+
+	write(t, dir, ".git/COMMIT_EDITMSG", "feat: add x\n\nCo-Authored-By: Claude <noreply@anthropic.com>\n")
+	wantError(t, hookCommitMsg(t.Context(), dir, ".git/COMMIT_EDITMSG"), "AI attribution trailers")
+}
+
+func TestHookPrePushGuards(t *testing.T) {
+	alone(t)
+
+	dir := repository(t, ".", passing())
+	git(t, dir, "checkout", "-q", "-b", "feat/work")
+
+	var out bytes.Buffer
+
+	// Refuses direct push to main.
+	refs := "refs/heads/feat/work 1111111 refs/heads/main 2222222\n"
+	wantError(t, hookPrePush(t.Context(), dir, strings.NewReader(refs), &out), "direct pushes to refs/heads/main are refused")
+
+	// Refuses pushing with dirty tracked file.
+	write(t, dir, "README.md", "# app\n\nChanged locally.\n")
+	featureRefs := "refs/heads/feat/work 1111111 refs/heads/feat/work 0000000\n"
+	wantError(t, hookPrePush(t.Context(), dir, strings.NewReader(featureRefs), &out), "uncommitted changes")
 }

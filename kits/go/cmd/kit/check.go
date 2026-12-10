@@ -51,6 +51,7 @@ func steps() []step {
 		{"hadolint", true, (*checker).dockerfiles},
 		{"checkmake", true, (*checker).makefiles},
 		{"squawk", true, (*checker).migrations},
+		{"migrations", true, (*checker).migrationSafety},
 		{"sqlc", true, (*checker).sqlQueries},
 		{"buf", true, (*checker).protos},
 		{"go mod tidy", false, (*checker).tidy},
@@ -624,6 +625,15 @@ func (c *checker) squawkConfig() string {
 
 func (c *checker) migrations(ctx context.Context) error {
 	return c.over(ctx, "SQL migration", sqlMigration, "squawk", "--config", c.squawkConfig(), "--reporter", "gcc")
+}
+
+func (c *checker) migrationSafety(context.Context) error {
+	files := c.matched(sqlMigration)
+	if len(files) == 0 {
+		return inapplicable("the repository has no SQL migration")
+	}
+
+	return checkMigrations(c.repo, files)
 }
 
 func sqlcConfig(file string) bool {

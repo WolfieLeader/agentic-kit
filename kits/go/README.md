@@ -13,7 +13,7 @@ Targets Go 1.27 (`go1.27.5`) and golangci-lint v2.16.0, and nothing older.
 | `settings.yaml` | Linter settings shared by every profile. |
 | `fixtures/` | A Go module the profiles are tested on: code that must be flagged, and code that must pass. |
 | `analyzers/` | Separate Go module providing `kit-vet`: custom `go/analysis` passes and upstream `x/tools` checks omitted from `golangci-lint`. |
-| `cmd/kit` | `kit sync` renders a project's `.golangci.yml` from its `agentic-kit.yaml`. `kit check` runs every check of the project, `kit fix` applies safe mechanical fixes, and `kit hooks` writes the git hooks that call `kit check`. |
+| `cmd/kit` | `kit sync` renders a project's `.golangci.yml` from its `agentic-kit.yaml`. `kit check` runs every check of the project, `kit fix` applies safe mechanical fixes, `kit hooks` writes hardened git hooks, and `kit verify-binary` checks compiled Go binaries. |
 | `agentic-kit.yaml`, `.golangci.yml` | The kit's own code as a project of the kit. |
 
 ## What the profiles enforce
@@ -64,8 +64,9 @@ The roles differ in a few rules: a command may print and may use the local time 
    ```
 
 3. Run `go tool kit sync`. It writes `.golangci.yml`, which golangci-lint finds on its own. Commit both files.
-4. Run `go tool kit hooks` once in each clone. It writes two git hooks: `kit check -fast` before a commit, `kit check` before a push.
-5. Run `go tool kit check` in CI, in the folder of `go.mod`, with the [tools](../../tools/README.md) installed and the whole history fetched (`fetch-depth: 0` in `actions/checkout`), which the secret scan reads.
+4. Run `go tool kit hooks` once in each clone. It writes three git hooks: `pre-commit` (`kit check -fast`), `commit-msg` (refuses commits on `main`/`master`, enforces Conventional Commits, blocks AI attribution trailers), and `pre-push` (refuses pushes to `main`/`master`, requires a clean tracked tree, runs `kit check`).
+5. Run `go tool kit verify-binary <path>` in release workflows to verify Go `1.27.x`, `CGO_ENABLED=0`, `-trimpath`, no `-race`, and clean VCS state via `debug/buildinfo`.
+6. Run `go tool kit check` in CI, in the folder of `go.mod`, with the [tools](../../tools/README.md) installed and the whole history fetched (`fetch-depth: 0` in `actions/checkout`), which the secret scan reads.
 
 ### One command for every check
 
@@ -85,6 +86,7 @@ The roles differ in a few rules: a command may print and may use the local time 
 | `hadolint` | A `Dockerfile`, `Dockerfile.<name>` or `<name>.Dockerfile` that breaks a rule of any level, style included. | yes |
 | `checkmake` | A `Makefile`, `GNUmakefile` or `.mk` file that breaks a rule. | yes |
 | `squawk` | An unsafe PostgreSQL migration DDL or lock pattern in `migrations/*.sql` or `drizzle/*.sql`. | yes |
+| `migrations` | A destructive expand/contract DDL (`DROP TABLE`, `DROP COLUMN`, `TRUNCATE`, `RENAME`, `ALTER COLUMN ... TYPE`, `ADD COLUMN ... NOT NULL` without `DEFAULT`) in the Up section of `migrations/*.sql` or `drizzle/*.sql` without `-- contract-ok: <reason>`. | yes |
 | `sqlc` | A query or rule error found offline by `sqlc vet --no-remote` when `sqlc.yaml` exists. | yes |
 | `buf` | A Protocol Buffers lint or formatting issue (`buf lint`, `buf format -d --exit-code`) when `buf.yaml` exists. | yes |
 | `go mod tidy` | `go mod tidy -diff` shows a change to `go.mod` or `go.sum`. | |

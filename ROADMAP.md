@@ -116,5 +116,7 @@ Nothing on this page is dropped. The order only says what is built first.
 | --- | --- |
 | [Go lint atlas](atlases/go-lint/README.md) | done |
 | [Go kit](kits/go/README.md) | done |
+| [Go custom analyzers (`kit-vet`)](kits/go/analyzers/README.md) | done |
 | [Tools for agents](tools/README.md) | done |
-| [Kit sync, check, fix and hooks for Go](kits/go/README.md#use-the-kit-in-a-project) | done |
+| [Kit sync, check, fix, hooks and binary verification for Go](kits/go/README.md#use-the-kit-in-a-project) | done |
+| [Agent guard (`agent-guard`)](guard/README.md) | done |

@@ -45,3 +45,9 @@ jobs:
           kit check -fast
           go mod tidy -diff
           go test -race -count=1 -shuffle=on ./...
+      - name: Check guard module
+        working-directory: guard
+        run: |
+          kit check -fast
+          go mod tidy -diff
+          go test -race -count=1 -shuffle=on ./...

@@ -4,8 +4,8 @@ How open-source Go projects and companies lint and check Go code: the linters th
 
 ## Snapshot
 
-- Date: 2026-11-03, for repository default branches, release tags and star counts. The sources in [data-stores.md](data-stores.md) were read on 2026-11-10. Entries marked "read 2026-12-07" were added or re-read on that date.
-- Reference versions: golangci-lint v2.15.0 and Go 1.27.3. golangci-lint v2.15.0 has 115 linters; its `standard` set is errcheck, govet, ineffassign, staticcheck and unused.
+- Date: 2026-11-03, for repository default branches, release tags and star counts. The sources in [data-stores.md](data-stores.md) were read on 2026-11-10. Entries marked "read 2026-12-07" were added or re-read on that date. Toolchain updates, paired CLI releases, and [skills-and-harnesses.md](skills-and-harnesses.md) were checked on 2026-12-10.
+- Reference versions: golangci-lint v2.15.0 and Go 1.27.3 for the 2026-11-03 repository snapshot; re-checked on golangci-lint v2.16.0 (same 115 linters; `gosec` gained `G125`) and Go 1.27.5 on 2026-12-10. golangci-lint's `standard` set is errcheck, govet, ineffassign, staticcheck and unused.
 
 ## Numbers
 
@@ -30,6 +30,7 @@ How open-source Go projects and companies lint and check Go code: the linters th
 | [oss-findings.md](oss-findings.md) | Findings across the repositories: Go team analyzers, CI practices, repositories without a golangci-lint configuration. |
 | [lint-patterns.md](lint-patterns.md) | The forbidigo, depguard, ruleguard and semgrep rules found in the configurations, and other enforcement scripts. |
 | [agents.md](agents.md) | Agent instruction files, AI contribution policies and how repositories point agents at their checks. |
+| [skills-and-harnesses.md](skills-and-harnesses.md) | Public Go and cross-language skill catalogs (2026-12-10), rule-to-enforcement extraction matrix, and 2026 harness-engineering findings. |
 | [companies/](companies/README.md) | What companies publish about their Go quality practice, by region. |
 | [practitioners.md](practitioners.md) | Posts, talks and discussion threads by practitioners. |
 | [recurring-checks.md](recurring-checks.md) | Checks and practices that recur across companies and projects, and who runs each one. |

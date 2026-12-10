@@ -39,14 +39,22 @@ func steps() []step {
 	return []step{
 		{"kit sync", true, (*checker).synced},
 		{"golangci-lint", true, (*checker).lint},
+		{"kit-vet", true, (*checker).vet},
 		{"gitleaks", true, (*checker).secrets},
 		{"typos", true, (*checker).spelling},
+		{"lychee", true, (*checker).links},
+		{"rumdl", true, (*checker).markdown},
+		{"skills", true, (*checker).skills},
 		{"actionlint", true, (*checker).workflows},
 		{"zizmor", true, (*checker).workflowAudit},
 		{"shellcheck", true, (*checker).shell},
 		{"shfmt", true, (*checker).shellFormat},
 		{"hadolint", true, (*checker).dockerfiles},
 		{"checkmake", true, (*checker).makefiles},
+		{"squawk", true, (*checker).migrations},
+		{"migrations", true, (*checker).migrationSafety},
+		{"sqlc", true, (*checker).sqlQueries},
+		{"buf", true, (*checker).protos},
 		{"go mod tidy", false, (*checker).tidy},
 		{"go generate", false, (*checker).generated},
 		{"go test", false, (*checker).tests},
@@ -59,6 +67,8 @@ func fixSteps() []step {
 		{"kit sync", true, (*checker).syncConfig},
 		{"golangci-lint", true, (*checker).lintFix},
 		{"shfmt", true, (*checker).shellFix},
+		{"buf", true, (*checker).protosFix},
+		{"rumdl", true, (*checker).markdownFix},
 	}
 }
 
@@ -335,6 +345,57 @@ func (c *checker) lintFix(ctx context.Context) error {
 	return tool(ctx, c.module, "golangci-lint", "run", "--fix", "--allow-serial-runners", "./...")
 }
 
+// vet runs kit-vet (custom Go static analyzers + x/tools passes omitted from
+// golangci-lint's govet) when installed on PATH or declared as a go.mod tool.
+func (c *checker) vet(ctx context.Context) error {
+	if _, err := exec.LookPath("kit-vet"); err == nil {
+		return tool(ctx, c.module, "kit-vet", "./...")
+	}
+
+	if c.hasGoModTool("kit-vet") {
+		return tool(ctx, c.module, "go", "tool", "kit-vet", "./...")
+	}
+
+	return inapplicable("kit-vet is not installed (run: go install github.com/WolfieLeader/agentic-kit/kits/go/analyzers/cmd/kit-vet@latest)")
+}
+
+func (c *checker) hasGoModTool(name string) bool {
+	root, err := os.OpenRoot(c.module)
+	if err != nil {
+		return false
+	}
+
+	data, readErr := root.ReadFile("go.mod")
+	_ = root.Close()
+	if readErr != nil {
+		return false
+	}
+
+	suffix := "/" + name
+	inBlock := false
+
+	for line := range strings.Lines(string(data)) {
+		text, _, _ := strings.Cut(line, "//")
+		fields := strings.Fields(text)
+		if len(fields) == 0 {
+			continue
+		}
+
+		switch {
+		case fields[0] == "tool" && len(fields) >= 2 && fields[1] == "(":
+			inBlock = true
+		case inBlock && fields[0] == ")":
+			inBlock = false
+		case fields[0] == "tool" && len(fields) >= 2 && strings.HasSuffix(fields[1], suffix):
+			return true
+		case inBlock && strings.HasSuffix(fields[0], suffix):
+			return true
+		}
+	}
+
+	return false
+}
+
 // secrets scans what is about to be committed in the fast run, and every
 // commit the repository holds in the full one.
 func (c *checker) secrets(ctx context.Context) error {
@@ -509,6 +570,143 @@ func (c *checker) makefiles(ctx context.Context) error {
 	}
 
 	return c.over(ctx, "Makefile", makefile, "checkmake")
+}
+
+func markdownFile(file string) bool {
+	return path.Ext(file) == ".md"
+}
+
+func (c *checker) links(ctx context.Context) error {
+	return c.over(ctx, "Markdown file", markdownFile, "lychee", "--offline", "--no-progress", "--mode", "plain", "--include-fragments")
+}
+
+func (c *checker) hasRumdlConfig() bool {
+	return slices.ContainsFunc(c.files, func(file string) bool {
+		base := path.Base(file)
+
+		return base == ".rumdl.toml" || base == "rumdl.toml"
+	})
+}
+
+func (c *checker) markdown(ctx context.Context) error {
+	if !c.hasRumdlConfig() {
+		return inapplicable("the repository has no .rumdl.toml")
+	}
+
+	return c.over(ctx, "Markdown file", markdownFile, "rumdl", "check", "--no-cache")
+}
+
+func (c *checker) markdownFix(ctx context.Context) error {
+	if !c.hasRumdlConfig() {
+		return inapplicable("the repository has no .rumdl.toml")
+	}
+
+	return c.over(ctx, "Markdown file", markdownFile, "rumdl", "fmt", "--no-cache")
+}
+
+func (c *checker) skills(context.Context) error {
+	files := c.matched(skillFile)
+	if len(files) == 0 {
+		return inapplicable("the repository has no SKILL.md")
+	}
+
+	return checkSkills(c.repo, files)
+}
+
+func sqlMigration(file string) bool {
+	if path.Ext(file) != ".sql" {
+		return false
+	}
+
+	return slices.ContainsFunc(strings.Split(path.Dir(file), "/"), func(part string) bool {
+		return part == "migrations" || part == "drizzle"
+	})
+}
+
+func (c *checker) squawkConfig() string {
+	for _, name := range []string{".squawk.toml", "squawk.toml"} {
+		if slices.Contains(c.files, name) {
+			return "./" + name
+		}
+	}
+
+	return os.DevNull
+}
+
+func (c *checker) migrations(ctx context.Context) error {
+	return c.over(ctx, "SQL migration", sqlMigration, "squawk", "--config", c.squawkConfig(), "--reporter", "gcc")
+}
+
+func (c *checker) migrationSafety(context.Context) error {
+	files := c.matched(sqlMigration)
+	if len(files) == 0 {
+		return inapplicable("the repository has no SQL migration")
+	}
+
+	return checkMigrations(c.repo, files)
+}
+
+func sqlcConfig(file string) bool {
+	base := path.Base(file)
+
+	return base == "sqlc.yaml" || base == "sqlc.yml"
+}
+
+func (c *checker) sqlQueries(ctx context.Context) error {
+	configs := c.matched(sqlcConfig)
+	if len(configs) == 0 {
+		return inapplicable("the repository has no sqlc.yaml")
+	}
+
+	var problems []error
+
+	for _, file := range configs {
+		dir := filepath.Join(c.repo, filepath.FromSlash(path.Dir(file)))
+		if err := tool(ctx, dir, "sqlc", "vet", "--no-remote", "-f", "./"+path.Base(file)); err != nil {
+			problems = append(problems, err)
+		}
+	}
+
+	return errors.Join(problems...)
+}
+
+func bufConfig(file string) bool {
+	return path.Base(file) == "buf.yaml"
+}
+
+func (c *checker) protos(ctx context.Context) error {
+	configs := c.matched(bufConfig)
+	if len(configs) == 0 {
+		return inapplicable("the repository has no buf.yaml")
+	}
+
+	var problems []error
+
+	for _, file := range configs {
+		dir := filepath.Join(c.repo, filepath.FromSlash(path.Dir(file)))
+		problems = append(problems,
+			tool(ctx, dir, "buf", "lint"),
+			tool(ctx, dir, "buf", "format", "-d", "--exit-code"),
+		)
+	}
+
+	return errors.Join(problems...)
+}
+
+func (c *checker) protosFix(ctx context.Context) error {
+	configs := c.matched(bufConfig)
+	if len(configs) == 0 {
+		return inapplicable("the repository has no buf.yaml")
+	}
+
+	var problems []error
+
+	for _, file := range configs {
+		dir := filepath.Join(c.repo, filepath.FromSlash(path.Dir(file)))
+		problems = append(problems, tool(ctx, dir, "buf", "format", "-w"))
+	}
+
+	return errors.Join(problems...)
 }
 
 func (c *checker) tidy(ctx context.Context) error {

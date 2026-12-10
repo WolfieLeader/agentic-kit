@@ -459,6 +459,19 @@ The packages in the right column are described in the tables above.
 - staticcheck-in-`go fix` (golang/go#76918) and self-service analyzers (golang/go#59869) are both still open.
 - nilaway has no releases and is not in golangci-lint.
 
+## Paired CLI tools for Go, SQL, Protobuf, docs, debugging, and security (checked 2026-12-10)
+
+| Tool | Repository | Latest (2026-12-10) | Distribution | Role |
+| --- | --- | --- | --- | --- |
+| `squawk` | https://github.com/sbdchd/squawk | `v2.75.0` | Direct GitHub release binaries (`linux-x64`, `linux-arm64`, `darwin-arm64`, `darwin-x64`); not in Homebrew core | PostgreSQL migration DDL/lock linter (Rust CST parser) |
+| `buf` | https://github.com/bufbuild/buf | `v1.76.0` | GitHub releases + Homebrew (`buf`) | Protobuf lint, format, and breaking-change detection |
+| `sqlc` | https://github.com/sqlc-dev/sqlc | `v1.31.1` | GitHub releases + Homebrew (`sqlc`) | Compile SQL to typed Go (`pgx/v5`) + `sqlc vet` query linting |
+| `rumdl` | https://github.com/rvben/rumdl | `v0.4.1` | GitHub releases + Homebrew (`rumdl`) | Fast Rust Markdown linter and formatter |
+| `delve` (`dlv`) | https://github.com/go-delve/delve | `v1.27.2` | Homebrew (`delve`) + `go install` | Go debugger (CLI and DAP) for breakpoint/runtime root-cause analysis |
+| `osv-scanner` | https://github.com/google/osv-scanner | `v2.7.1` | GitHub releases + Homebrew (`osv-scanner`) | Multi-ecosystem SCA vulnerability scanner |
+| `capslock` | https://github.com/google/capslock | `v0.3.4` | `go install` / source tag | Go transitive dependency capability analysis (`NETWORK`, `FILES`, `OPERATING_SYSTEM`, `ARBITRARY_EXECUTION`) |
+| `opengrep` | https://github.com/opengrep/opengrep | `v2.1.0` | GitHub releases | LGPL-2.1 open-source fork of Semgrep (cross-file AST/taint SAST) |
+
 ## Sources
 
 All fetched 2026-11-03 unless noted.

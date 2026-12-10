@@ -8,13 +8,17 @@ Run from `kits/go`:
 
 - `go run ./cmd/render` — regenerate `profiles/`, `LINTERS.md`, `STACK.md`, `.golangci.yml`, and generated fixtures after changing `decisions.yaml`, `checks.yaml`, `picks.yaml`, or `settings.yaml`.
 - `go run ./cmd/kit check -fast -quiet` — fast offline checks (quiet on pass).
-- `go run ./cmd/kit check` — full check suite (`kit sync -check`, `golangci-lint`, `gitleaks`, `typos`, `actionlint`, `zizmor`, `shellcheck`, `shfmt`, `hadolint`, `checkmake`, `go mod tidy -diff`, `go generate`, `go test -race -count=1 -shuffle=on`, `govulncheck`).
-- `go run ./cmd/kit fix` — sync `.golangci.yml` and apply safe offline Go and shell fixes.
+- `go run ./cmd/kit check` — full check suite (`kit sync -check`, `golangci-lint`, `kit-vet`, `gitleaks`, `typos`, `lychee`, `rumdl`, `skills`, `actionlint`, `zizmor`, `shellcheck`, `shfmt`, `hadolint`, `checkmake`, `squawk`, `migrations`, `sqlc`, `buf`, `go mod tidy -diff`, `go generate`, `go test -race -count=1 -shuffle=on`, `govulncheck`).
+- `go run ./cmd/kit fix` — sync `.golangci.yml` and apply safe offline Go, shell, Protobuf, and Markdown fixes.
 - `KIT_ONLINE=1 go test ./...` — also verifies third-party paths in `picks.yaml` against `proxy.golang.org` and runs `govulncheck` tests.
+
+Run from `kits/go/analyzers` and `guard`:
+
+- `go mod tidy -diff && go test -race -count=1 -shuffle=on ./...`
 
 Run from the repository root:
 
-- `sh tools/check.sh` — verify `tools/tools.tsv`, `tools/Brewfile`, and `kits/go/decisions.yaml` agree.
+- `sh tools/check.sh` — verify `tools/tools.tsv`, `tools/Brewfile`, `tools/macos.sh`, and `kits/go/decisions.yaml` agree.
 
 ## Landmines
 

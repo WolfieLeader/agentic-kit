@@ -1,6 +1,6 @@
 # Linters
 
-The 115 linters of golangci-lint v2.15.0 and how the 281 surveyed configurations use them. Snapshot basis and method: [README.md](README.md).
+The 115 linters of golangci-lint v2.15.0 (unchanged linter count in v2.16.0, checked 2026-12-10) and how the 281 surveyed configurations use them. Snapshot basis and method: [README.md](README.md).
 
 - **On**: configurations in which the linter is effectively enabled, after resolving the default set, `enable` and `disable` against the v2.15.0 linter list. A repository pinned to an older golangci-lint runs fewer.
 - **Named**: configurations that list the linter by name under `enable`. The rest of **On** comes from a default set: 21 configurations use `default: all` or `enable-all`, which adds every linter they do not disable. Names from older golangci-lint versions (for example `gomnd`, `goerr113`) are not counted.

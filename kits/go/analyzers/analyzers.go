@@ -1,0 +1,49 @@
+// Package analyzers exports the Go static analyzers bundled into kit-vet.
+//
+// It lives in its own Go module so consumer applications do not inherit
+// golang.org/x/tools in their production module graph.
+package analyzers
+
+import (
+	"golang.org/x/tools/go/analysis"
+	"golang.org/x/tools/go/analysis/passes/scannererr"
+	"golang.org/x/tools/go/analysis/passes/sqlrowserr"
+
+	"github.com/WolfieLeader/agentic-kit/kits/go/analyzers/boundedio"
+	"github.com/WolfieLeader/agentic-kit/kits/go/analyzers/httpclienttimeout"
+	"github.com/WolfieLeader/agentic-kit/kits/go/analyzers/jsonduration"
+	"github.com/WolfieLeader/agentic-kit/kits/go/analyzers/jsonv2omitempty"
+	"github.com/WolfieLeader/agentic-kit/kits/go/analyzers/mainrootctx"
+	"github.com/WolfieLeader/agentic-kit/kits/go/analyzers/pgxrowsaffected"
+	"github.com/WolfieLeader/agentic-kit/kits/go/analyzers/shutdown"
+	"github.com/WolfieLeader/agentic-kit/kits/go/analyzers/slogsafe"
+	"github.com/WolfieLeader/agentic-kit/kits/go/analyzers/testclock"
+	"github.com/WolfieLeader/agentic-kit/kits/go/analyzers/timeequal"
+	"github.com/WolfieLeader/agentic-kit/kits/go/analyzers/txscope"
+)
+
+// All returns every analyzer run by kit-vet: upstream x/tools passes not yet
+// wired into golangci-lint's govet plus the kit's custom analyzers.
+func All() []*analysis.Analyzer {
+	all := make([]*analysis.Analyzer, 0, 2+len(Custom()))
+	all = append(all, scannererr.Analyzer, sqlrowserr.Analyzer)
+
+	return append(all, Custom()...)
+}
+
+// Custom returns the custom go/analysis passes authored in this module.
+func Custom() []*analysis.Analyzer {
+	return []*analysis.Analyzer{
+		boundedio.Analyzer,
+		httpclienttimeout.Analyzer,
+		jsonduration.Analyzer,
+		jsonv2omitempty.Analyzer,
+		mainrootctx.Analyzer,
+		pgxrowsaffected.Analyzer,
+		shutdown.Analyzer,
+		slogsafe.Analyzer,
+		testclock.Analyzer,
+		timeequal.Analyzer,
+		txscope.Analyzer,
+	}
+}

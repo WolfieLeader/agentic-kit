@@ -4,24 +4,25 @@ The command-line tools the kits call and agents work with, the same set on macOS
 
 | Tool | For |
 | --- | --- |
-| `go`, `golangci-lint` | The [Go kit](../kits/go/README.md), at the versions it pins. |
+| `go`, `golangci-lint`, `delve` (`dlv`) | The [Go kit](../kits/go/README.md): compiler, linter, and debugger, at the versions it pins. |
 | `rg`, `fd`, `ast-grep` | Search: text, files, syntax. |
 | `jq`, `yq` | Read and change JSON and YAML. |
 | `gh` | GitHub. |
 | `shellcheck`, `shfmt` | Lint and format shell scripts. |
-| `actionlint`, `zizmor` | Lint and audit GitHub Actions workflows. |
+| `actionlint`, `zizmor` | Lint and audit GitHub Actions workflows and composite actions. |
 | `hadolint`, `checkmake` | Lint Dockerfiles and Makefiles. |
-| `gitleaks` | Find secrets. |
-| `typos` | Find misspelled words, in code and in prose. |
-| `lychee` | Check links. |
+| `buf` | Lint and format Protocol Buffers (`.proto`). |
+| `sqlc`, `squawk` | Vet SQL queries (`sqlc vet`) and lint PostgreSQL migrations (`squawk`). |
+| `gitleaks`, `osv-scanner` | Find secrets and scan multi-ecosystem dependency vulnerabilities. |
+| `typos`, `lychee`, `rumdl` | Spelling, offline Markdown links, and Markdown linting. |
 | `scc` | Count code. |
 
 ## Install
 
-macOS, with Homebrew:
+macOS (Homebrew + direct checksum-verified releases for tools not in Homebrew core, such as `squawk`):
 
 ```sh
-brew bundle --file tools/Brewfile
+sh tools/macos.sh
 ```
 
 Ubuntu, amd64 or arm64:
@@ -37,7 +38,7 @@ Homebrew installs its current version of each formula, so macOS can be ahead of 
 
 ## Change the list
 
-1. Add or change the tool in `Brewfile` and in `tools.tsv`: one row per architecture, with the release URL, its sha256, and the path of the binary inside the archive.
+1. Add or change the tool in `Brewfile` (or `# direct: <name>` + `macos.sh` when not in Homebrew core) and in `tools.tsv`: one row per architecture, with the release URL, its sha256, and the path of the binary inside the archive.
 2. Run `sh tools/check.sh`. It fails when the two lists name different tools, a tool lacks an architecture, or the pins differ from the Go kit's.
 
 CI installs the list on Ubuntu amd64 and arm64, runs every tool, and lints these scripts with the tools it just installed.

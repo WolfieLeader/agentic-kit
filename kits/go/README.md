@@ -12,7 +12,8 @@ Targets Go 1.27 (`go1.27.5`) and golangci-lint v2.16.0, and nothing older.
 | `checks.yaml` | Every check inside the linters that have their own (govet, staticcheck, gocritic, gosec, modernize, testifylint, revive), on or off with the reason. |
 | `settings.yaml` | Linter settings shared by every profile. |
 | `fixtures/` | A Go module the profiles are tested on: code that must be flagged, and code that must pass. |
-| `cmd/kit` | `kit sync` renders a project's `.golangci.yml` from its `agentic-kit.yaml`. `kit check` runs every check of the project, `kit fix` applies safe mechanical fixes, and `kit hooks` writes the git hooks that call `kit check`. |
+| `analyzers/` | Separate Go module providing `kit-vet`: custom `go/analysis` passes and upstream `x/tools` checks omitted from `golangci-lint`. |
+| `cmd/kit` | `kit sync` renders a project's `.golangci.yml` from its `agentic-kit.yaml`. `kit check` runs every check of the project, `kit fix` applies safe mechanical fixes, `kit hooks` writes hardened git hooks, and `kit verify-binary` checks compiled Go binaries. |
 | `agentic-kit.yaml`, `.golangci.yml` | The kit's own code as a project of the kit. |
 
 ## What the profiles enforce
@@ -63,8 +64,9 @@ The roles differ in a few rules: a command may print and may use the local time 
    ```
 
 3. Run `go tool kit sync`. It writes `.golangci.yml`, which golangci-lint finds on its own. Commit both files.
-4. Run `go tool kit hooks` once in each clone. It writes two git hooks: `kit check -fast` before a commit, `kit check` before a push.
-5. Run `go tool kit check` in CI, in the folder of `go.mod`, with the [tools](../../tools/README.md) installed and the whole history fetched (`fetch-depth: 0` in `actions/checkout`), which the secret scan reads.
+4. Run `go tool kit hooks` once in each clone. It writes three git hooks: `pre-commit` (`kit check -fast`), `commit-msg` (refuses commits on `main`/`master`, enforces Conventional Commits, blocks AI attribution trailers), and `pre-push` (refuses pushes to `main`/`master`, requires a clean tracked tree, runs `kit check`).
+5. Run `go tool kit verify-binary <path>` in release workflows to verify Go `1.27.x`, `CGO_ENABLED=0`, `-trimpath`, no `-race`, and clean VCS state via `debug/buildinfo`.
+6. Run `go tool kit check` in CI, in the folder of `go.mod`, with the [tools](../../tools/README.md) installed and the whole history fetched (`fetch-depth: 0` in `actions/checkout`), which the secret scan reads.
 
 ### One command for every check
 
@@ -74,12 +76,20 @@ The roles differ in a few rules: a command may print and may use the local time 
 | --- | --- | --- |
 | `kit sync` | What `kit sync -check` catches, listed further down. | yes |
 | `golangci-lint` | A finding, or a golangci-lint that is not the release the kit pins. It waits for another golangci-lint that is running, such as an editor's. | yes |
+| `kit-vet` | A finding from the custom Go analyzers and upstream `x/tools` passes (`scannererr`, `sqlrowserr`, `timeequal`, `txscope`, `boundedio`, `httpclienttimeout`, `jsonduration`, `jsonv2omitempty`, `mainrootctx`, `pgxrowsaffected`, `shutdown`, `slogsafe`, `testclock`) when `kit-vet` is installed on `PATH` or as a `go.mod` tool. | yes |
 | `gitleaks` | A secret: in what is staged (fast), or in any commit of the repository. | yes |
 | `typos` | A misspelled word, in any file, the ones whose name begins with a dot included. | yes |
+| `lychee` | A broken local Markdown link or heading anchor (runs offline). | yes |
+| `rumdl` | A Markdown lint issue (runs when the repository has `.rumdl.toml` or `rumdl.toml`). | yes |
+| `skills` | An invalid `SKILL.md` frontmatter, disallowed key, folder/name mismatch, oversized description, duplicate skill name, or empty body under `skills/` / `.claude/skills/` / `.agents/skills/`. | yes |
 | `actionlint`, `zizmor` | A mistake or a security hole in a GitHub Actions workflow or composite action (`.github/actions/**/action.y*ml`). zizmor runs with `--offline --strict-collection` and refuses inline `# zizmor: ignore` comments (use `zizmor.yml`). | yes |
 | `shellcheck`, `shfmt` | A bug or the wrong layout in a shell script, found by extension or by its first line. | yes |
 | `hadolint` | A `Dockerfile`, `Dockerfile.<name>` or `<name>.Dockerfile` that breaks a rule of any level, style included. | yes |
 | `checkmake` | A `Makefile`, `GNUmakefile` or `.mk` file that breaks a rule. | yes |
+| `squawk` | An unsafe PostgreSQL migration DDL or lock pattern in `migrations/*.sql` or `drizzle/*.sql`. | yes |
+| `migrations` | A destructive expand/contract DDL (`DROP TABLE`, `DROP COLUMN`, `TRUNCATE`, `RENAME`, `ALTER COLUMN ... TYPE`, `ADD COLUMN ... NOT NULL` without `DEFAULT`) in the Up section of `migrations/*.sql` or `drizzle/*.sql` without `-- contract-ok: <reason>`. | yes |
+| `sqlc` | A query or rule error found offline by `sqlc vet --no-remote` when `sqlc.yaml` exists. | yes |
+| `buf` | A Protocol Buffers lint or formatting issue (`buf lint`, `buf format -d --exit-code`) when `buf.yaml` exists. | yes |
 | `go mod tidy` | `go mod tidy -diff` shows a change to `go.mod` or `go.sum`. | |
 | `go generate` | Running the `//go:generate` lines changes a file that git does not ignore: what is committed is stale. The step runs the generators and leaves the new files in place. | |
 | `go test` | A failing test, or a data race: the tests run with `-race -count=1 -shuffle=on`. | |
@@ -229,7 +239,7 @@ Inside those linters every check is decided by name in `checks.yaml`, and a prof
 - errcheck reports `defer f.Close()` on a file that was only read: it cannot tell that file from one that was written, where the error means lost data. Write `_ = f.Close()` with a `//nolint:errcheck` and the reason.
 - musttag does not know `sigs.k8s.io/yaml`, the choice for types with JSON tags.
 - rowserrcheck reports rows from pgx only in a package that imports `github.com/jackc/pgx/v5` itself. A package that reaches pgx through `pgxpool` alone is not checked.
-- `a != b` on two `time.Time` values is not reported, though it also compares the clock reading and the location. staticcheck QF1009 knows `==` only. revive's `time-equal` knows both and is off: it checks types itself and cannot load a package outside the standard library, and in a package that imports one, the module's own included, its findings for one file come and go between runs.
+- `a != b` on two `time.Time` values is not reported by `golangci-lint` alone (`staticcheck QF1009` knows `==` only, and `revive`'s `time-equal` is off for flaky type loading). Install [`kit-vet`](analyzers/README.md) to enforce `timeequal` in `kit check`.
 - musttag v0.14.0 stops the whole run with an error on `json.Unmarshal(f())`, where `f` returns both arguments. The error names musttag; pass the two values as two arguments.
 
 ## Moving to a new golangci-lint or Go

@@ -29,9 +29,25 @@ jobs:
         run: |
           PREFIX="$RUNNER_TEMP/tools" sh tools/ubuntu.sh
           echo "$RUNNER_TEMP/tools/bin" >> "$GITHUB_PATH"
+      - name: Build kit and kit-vet
+        run: |
+          go build -C kits/go -o "$RUNNER_TEMP/tools/bin/kit" ./cmd/kit
+          go build -C kits/go/analyzers -o "$RUNNER_TEMP/tools/bin/kit-vet" ./cmd/kit-vet
       # The kit checks itself with the command a project runs.
       - name: Check
         working-directory: kits/go
-        run: go run ./cmd/kit check
+        run: kit check
         env:
           KIT_ONLINE: "1"
+      - name: Check analyzers module
+        working-directory: kits/go/analyzers
+        run: |
+          kit check -fast
+          go mod tidy -diff
+          go test -race -count=1 -shuffle=on ./...
+      - name: Check guard module
+        working-directory: guard
+        run: |
+          kit check -fast
+          go mod tidy -diff
+          go test -race -count=1 -shuffle=on ./...

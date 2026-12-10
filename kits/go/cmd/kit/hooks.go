@@ -9,6 +9,7 @@ import (
 	"maps"
 	"os"
 	"path/filepath"
+	"regexp"
 	"slices"
 	"strings"
 )
@@ -17,10 +18,20 @@ import (
 // it is somebody else's, and is left alone.
 const hookMarker = "# Written by kit hooks: run it again to change this file."
 
-// hookRuns says what each hook runs: the fast checks before a commit, which
-// happens often, and all of them before a push.
+var (
+	conventionalHeader = regexp.MustCompile(`^(feat|fix|docs|style|refactor|perf|test|build|ci|chore|revert)(\([a-z0-9][a-z0-9._/-]*\))?!?: .+$`)
+	commitAITrailer    = regexp.MustCompile(`(?i)(co-authored-by\s*:[^\n]*(claude|anthropic|codex|openai|copilot|gemini|cursor)|generated\s+with\s+\[?claude)`)
+)
+
+// hookRuns says what each hook runs: fast checks before a commit, message and
+// branch checks on commit-msg, and protected-branch + clean-tree + full checks
+// before a push.
 func hookRuns() map[string]string {
-	return map[string]string{"pre-commit": "check -fast", "pre-push": "check"}
+	return map[string]string{
+		"pre-commit": "check -fast",
+		"commit-msg": `hook-commit-msg "$1"`,
+		"pre-push":   "hook-pre-push",
+	}
 }
 
 // hooks writes the git hooks of the repository the project is in.
@@ -56,6 +67,130 @@ func hooks(ctx context.Context, dir string, out io.Writer) error {
 	}
 
 	return errors.Join(append(problems, root.Close())...)
+}
+
+// hookCommitMsg enforces commit hygiene: no direct commits on main/master,
+// Conventional Commits header format, and no AI attribution trailers.
+func hookCommitMsg(ctx context.Context, dir, msgFile string) error {
+	if msgFile == "" {
+		return errors.New("usage: kit hook-commit-msg <commit-msg-file>")
+	}
+
+	if branch, err := output(ctx, dir, "git", "symbolic-ref", "--short", "HEAD"); err == nil {
+		b := strings.TrimSpace(branch)
+		if b == "main" || b == "master" {
+			return fmt.Errorf("direct commits on %s are refused: create a feature branch", b)
+		}
+	}
+
+	raw, err := readCommitMessage(ctx, dir, msgFile)
+	if err != nil {
+		return err
+	}
+
+	return validateCommitMessage(string(raw))
+}
+
+func readCommitMessage(ctx context.Context, dir, msgFile string) ([]byte, error) {
+	candidates := []string{msgFile}
+	if !filepath.IsAbs(msgFile) {
+		candidates = []string{filepath.Join(dir, msgFile)}
+		if top, err := output(ctx, dir, "git", "rev-parse", "--show-toplevel"); err == nil {
+			candidates = append(candidates, filepath.Join(strings.TrimSpace(top), msgFile))
+		}
+	}
+
+	for _, p := range candidates {
+		root, err := os.OpenRoot(filepath.Dir(p))
+		if err != nil {
+			continue
+		}
+
+		data, readErr := root.ReadFile(filepath.Base(p))
+		closeErr := root.Close()
+		if readErr == nil {
+			return data, closeErr
+		}
+	}
+
+	return nil, fmt.Errorf("read commit message file %s: not found", msgFile)
+}
+
+func validateCommitMessage(raw string) error {
+	var bodyLines []string
+	for line := range strings.Lines(raw) {
+		trimmed := strings.TrimRight(line, "\r\n")
+		if strings.HasPrefix(trimmed, "#") {
+			continue
+		}
+
+		bodyLines = append(bodyLines, trimmed)
+	}
+
+	text := strings.TrimSpace(strings.Join(bodyLines, "\n"))
+	if text == "" {
+		return errors.New("commit message is empty")
+	}
+
+	var problems []error
+
+	header, _, _ := strings.Cut(text, "\n")
+	header = strings.TrimSpace(header)
+	if !strings.HasPrefix(header, "Merge ") && !strings.HasPrefix(header, "Revert ") && !conventionalHeader.MatchString(header) {
+		problems = append(problems, fmt.Errorf("commit subject %q does not follow Conventional Commits (e.g. feat(go): add analyzer)", header))
+	}
+
+	if commitAITrailer.MatchString(text) {
+		problems = append(problems, errors.New("AI attribution trailers are not allowed in commit messages"))
+	}
+
+	return errors.Join(problems...)
+}
+
+// hookPrePush refuses pushes to main/master, refuses pushing with uncommitted
+// tracked changes, and runs the full `kit check` suite.
+func hookPrePush(ctx context.Context, dir string, stdin io.Reader, out io.Writer) error {
+	if err := checkPushRefs(stdin); err != nil {
+		return err
+	}
+
+	dirty, err := output(ctx, dir, "git", "status", "--porcelain", "--untracked-files=no")
+	if err != nil {
+		return fmt.Errorf("check working tree: %w", err)
+	}
+
+	if strings.TrimSpace(dirty) != "" {
+		return errors.New("tracked files have uncommitted changes: commit or stash them before pushing so kit check verifies what is pushed")
+	}
+
+	return check(ctx, dir, false, false, out)
+}
+
+func checkPushRefs(stdin io.Reader) error {
+	if stdin == nil {
+		return nil
+	}
+
+	const maxRefs = 1 << 20
+
+	data, err := io.ReadAll(io.LimitReader(stdin, maxRefs))
+	if err != nil {
+		return fmt.Errorf("read pushed refs: %w", err)
+	}
+
+	for line := range strings.Lines(string(data)) {
+		fields := strings.Fields(line)
+		if len(fields) < 3 {
+			continue
+		}
+
+		remoteRef := fields[2]
+		if remoteRef == "refs/heads/main" || remoteRef == "refs/heads/master" {
+			return fmt.Errorf("direct pushes to %s are refused: push a branch and open a pull request", remoteRef)
+		}
+	}
+
+	return nil
 }
 
 // hooksFolder asks git where the repository's hooks are: the folder every

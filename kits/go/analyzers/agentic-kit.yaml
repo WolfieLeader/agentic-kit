@@ -1,0 +1,6 @@
+go:
+  role: cli
+  exceptions:
+    - linter: nilnil
+      path: ^internal/typeutil/typeutil\.go$
+      why: go/analysis requires Analyzer.Run to return (nil, nil) when Analyzer.ResultType is nil; returning a non-nil result fails analysis.Validate.

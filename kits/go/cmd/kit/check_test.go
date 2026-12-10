@@ -23,13 +23,21 @@ func passing() map[string]string {
 		"app.go":           "// Package app adds numbers.\npackage app\n\n// Add returns the sum of a and b.\nfunc Add(a, b int) int { return a + b }\n",
 		"app_test.go": "package app_test\n\nimport (\n\t\"testing\"\n\n\t\"example.com/app\"\n)\n\n" +
 			"func TestAdd(t *testing.T) {\n\tt.Parallel()\n\n\tif got := app.Add(1, 2); got != 3 {\n\t\tt.Errorf(\"Add(1, 2) = %d, want 3\", got)\n\t}\n}\n",
-		"README.md": "# app\n\nAdds numbers.\n",
+		"README.md":            "# app\n\nAdds numbers.\n",
+		".rumdl.toml":          "[global]\ndisable = [\"MD013\"]\n",
+		"skills/demo/SKILL.md": "---\nname: demo\ndescription: Example skill.\n---\n\n# Demo\n\nBody.\n",
 		".github/workflows/ci.yml": "name: CI\n\non:\n  pull_request:\n\npermissions:\n  contents: read\n\njobs:\n  test:\n    name: Test\n" +
 			"    runs-on: ubuntu-24.04\n    steps:\n      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1\n" +
 			"        with:\n          persist-credentials: false\n      - run: go test ./...\n",
-		"build.sh":   "#!/bin/sh\nset -eu\n\nif [ \"${1:-}\" = fast ]; then\n\tgo build ./...\nfi\n",
-		"Dockerfile": "FROM scratch\nCOPY app /app\nENTRYPOINT [\"/app\"]\n",
-		"Makefile":   ".PHONY: all clean test\n\nall: test\n\nclean:\n\tgo clean\n\ntest:\n\tgo test ./...\n",
+		"build.sh":                 "#!/bin/sh\nset -eu\n\nif [ \"${1:-}\" = fast ]; then\n\tgo build ./...\nfi\n",
+		"Dockerfile":               "FROM scratch\nCOPY app /app\nENTRYPOINT [\"/app\"]\n",
+		"Makefile":                 ".PHONY: all clean test\n\nall: test\n\nclean:\n\tgo clean\n\ntest:\n\tgo test ./...\n",
+		"migrations/001_init.sql":  "-- +goose Up\nCREATE TABLE IF NOT EXISTS users (id uuid PRIMARY KEY, email text NOT NULL);\n",
+		"sql/schema.sql":           "CREATE TABLE users (id uuid PRIMARY KEY, name text NOT NULL);\n",
+		"sql/query.sql":            "-- name: GetUser :one\nSELECT id, name FROM users WHERE id = $1;\n",
+		"sqlc.yaml":                "version: \"2\"\nsql:\n  - engine: postgresql\n    queries: sql/query.sql\n    schema: sql/schema.sql\n    gen:\n      go:\n        package: db\n        out: internal/db\n        sql_package: pgx/v5\n",
+		"proto/buf.yaml":           "version: v2\nlint:\n  use:\n    - STANDARD\n",
+		"proto/acme/v1/item.proto": "syntax = \"proto3\";\n\npackage acme.v1;\n\nmessage Item {\n  string id = 1;\n}\n",
 	}
 }
 
@@ -168,6 +176,7 @@ func TestCheckFindsOneDefectPerTool(t *testing.T) {
 	}{
 		{"kit sync", ".golangci.yml", "version: \"2\"\n"},
 		{"golangci-lint", "lost.go", "package app\n\nimport \"os\"\n\n// Lost drops an error.\nfunc Lost() { os.Remove(\"x\") }\n"},
+		{"kit-vet", "timecmp.go", "package app\n\nimport \"time\"\n\n// Different compares two instants.\nfunc Different(a, b time.Time) bool { return a != b }\n"},
 		{"gitleaks", "deploy.env", "GITHUB_TOKEN=" + secret() + "\n"},
 		// The word is misspelled here in two halves, so that this file has no misspelling.
 		{"typos", "README.md", "# app\n\nAdds the numbers it rec" + "ieves.\n"},
@@ -183,6 +192,14 @@ func TestCheckFindsOneDefectPerTool(t *testing.T) {
 		{"shfmt", "build.sh", "#!/bin/sh\nset -eu\n\nif [ \"${1:-}\" = fast ]; then\n    go build ./...\nfi\n"},
 		{"hadolint", "Dockerfile", "FROM ubuntu:latest\nCOPY app /app\nENTRYPOINT [\"/app\"]\n"},
 		{"checkmake", "Makefile", "all: test\n\nclean:\n\tgo clean\n\ntest:\n\tgo test ./...\n"},
+		{"lychee", "README.md", "# app\n\nSee [missing](file:///no-such-file.md).\n"},
+		{"rumdl", "README.md", "# app\n\n### Skipped heading level\n"},
+		{"skills", "skills/demo/SKILL.md", "---\nname: wrong-name\ndescription: Example skill.\n---\n\n# Demo\n\nBody.\n"},
+		{"squawk", "migrations/002_idx.sql", "-- +goose Up\nCREATE INDEX idx_users_email ON users (email);\n"},
+		{"migrations", "migrations/002_trunc.sql", "-- +goose Up\nSET lock_timeout = '1s';\nSET statement_timeout = '5s';\nTRUNCATE TABLE users;\n"},
+		{"sqlc", "sql/query.sql", "-- name: GetUser :one\nSELECT missing_col FROM users WHERE id = $1;\n"},
+		{"buf", "proto/acme/v1/item.proto", "syntax = \"proto3\";\n\npackage acme.v1;\n\nmessage item {\n  string id = 1;\n}\n"},
+		{"buf", "proto/acme/v1/item.proto", "syntax = \"proto3\";\n\npackage acme.v1;\n\nmessage Item {\nstring id=1;\n}\n"},
 	}
 
 	for _, tt := range tests {
@@ -264,7 +281,10 @@ func TestCheckRunsTheProject(t *testing.T) {
 // for the build-file linters.
 func TestCheckSkipsWhatIsNotThere(t *testing.T) {
 	files := passing()
-	for _, name := range []string{".github/workflows/ci.yml", "build.sh", "Dockerfile", "Makefile"} {
+	for _, name := range []string{
+		".github/workflows/ci.yml", "build.sh", "Dockerfile", "Makefile",
+		"README.md", ".rumdl.toml", "skills/demo/SKILL.md", "migrations/001_init.sql", "sqlc.yaml", "proto/buf.yaml",
+	} {
 		delete(files, name)
 	}
 
@@ -277,7 +297,7 @@ func TestCheckSkipsWhatIsNotThere(t *testing.T) {
 		t.Fatalf("kit check -fast: %v\n%s", err, out.String())
 	}
 
-	for _, step := range []string{"actionlint", "zizmor", "shellcheck", "shfmt", "hadolint", "checkmake"} {
+	for _, step := range []string{"lychee", "rumdl", "skills", "actionlint", "zizmor", "shellcheck", "shfmt", "hadolint", "checkmake", "squawk", "migrations", "sqlc", "buf"} {
 		if !strings.Contains(out.String(), "skip  "+step+": ") {
 			t.Errorf("%s was not skipped:\n%s", step, out.String())
 		}
@@ -407,7 +427,7 @@ func TestHooksLeaveAnotherHookAlone(t *testing.T) {
 	var out bytes.Buffer
 
 	err := run(t.Context(), []string{"hooks"}, dir, &out)
-	wantError(t, err, "the pre-push hook was not written by kit hooks: add `(cd '.' && go tool kit check)` to it")
+	wantError(t, err, "the pre-push hook was not written by kit hooks: add `(cd '.' && go tool kit hook-pre-push)` to it")
 
 	if got := read(t, dir, ".git/hooks/pre-push"); got != theirs {
 		t.Errorf("the pre-push hook was replaced: %q", got)
@@ -415,6 +435,10 @@ func TestHooksLeaveAnotherHookAlone(t *testing.T) {
 
 	if got := read(t, dir, ".git/hooks/pre-commit"); !strings.Contains(got, "go tool kit check -fast") {
 		t.Errorf("the pre-commit hook was not written: %q", got)
+	}
+
+	if got := read(t, dir, ".git/hooks/commit-msg"); !strings.Contains(got, `go tool kit hook-commit-msg "$1"`) {
+		t.Errorf("the commit-msg hook was not written: %q", got)
 	}
 }
 
@@ -610,6 +634,8 @@ func TestFix(t *testing.T) {
 	write(t, dir, ".golangci.yml", strings.Replace(read(t, dir, ".golangci.yml"), "    - godox\n", "", 1))
 	write(t, dir, "fmt.go", "package app\n\nimport (\n\t\"strings\"\n\t\"fmt\"\n)\n\n// Format joins a and b.\nfunc Format(a, b string) string {\n\treturn fmt.Sprint(strings.TrimSpace(a), b)\n}\n")
 	write(t, dir, "build.sh", "#!/bin/sh\nset -eu\n\nif [ \"${1:-}\" = fast ]; then\n    go build ./...\nfi\n")
+	write(t, dir, "README.md", "# app\n\n\nAdds numbers.\n")
+	write(t, dir, "proto/acme/v1/item.proto", "syntax = \"proto3\";\n\npackage acme.v1;\n\nmessage Item {\nstring id=1;\n}\n")
 
 	var out bytes.Buffer
 	if err := run(t.Context(), []string{"fix"}, dir, &out); err != nil {
@@ -621,4 +647,45 @@ func TestFix(t *testing.T) {
 	if err := run(t.Context(), []string{"check", "-fast"}, dir, &out); err != nil {
 		t.Errorf("kit check -fast after fix: %v\n%s", err, out.String())
 	}
+}
+
+func TestHookCommitMsg(t *testing.T) {
+	alone(t)
+
+	dir := repository(t, ".", passing())
+	write(t, dir, ".git/COMMIT_EDITMSG", "feat(go): add analyzer\n")
+
+	// Direct commit on main is refused.
+	wantError(t, hookCommitMsg(t.Context(), dir, ".git/COMMIT_EDITMSG"), "direct commits on main are refused")
+
+	// Switch to feature branch.
+	git(t, dir, "checkout", "-q", "-b", "feat/work")
+
+	if err := hookCommitMsg(t.Context(), dir, ".git/COMMIT_EDITMSG"); err != nil {
+		t.Fatalf("valid commit on feature branch failed: %v", err)
+	}
+
+	write(t, dir, ".git/COMMIT_EDITMSG", "wip stuff\n")
+	wantError(t, hookCommitMsg(t.Context(), dir, ".git/COMMIT_EDITMSG"), "Conventional Commits")
+
+	write(t, dir, ".git/COMMIT_EDITMSG", "feat: add x\n\nCo-Authored-By: Claude <noreply@anthropic.com>\n")
+	wantError(t, hookCommitMsg(t.Context(), dir, ".git/COMMIT_EDITMSG"), "AI attribution trailers")
+}
+
+func TestHookPrePushGuards(t *testing.T) {
+	alone(t)
+
+	dir := repository(t, ".", passing())
+	git(t, dir, "checkout", "-q", "-b", "feat/work")
+
+	var out bytes.Buffer
+
+	// Refuses direct push to main.
+	refs := "refs/heads/feat/work 1111111 refs/heads/main 2222222\n"
+	wantError(t, hookPrePush(t.Context(), dir, strings.NewReader(refs), &out), "direct pushes to refs/heads/main are refused")
+
+	// Refuses pushing with dirty tracked file.
+	write(t, dir, "README.md", "# app\n\nChanged locally.\n")
+	featureRefs := "refs/heads/feat/work 1111111 refs/heads/feat/work 0000000\n"
+	wantError(t, hookPrePush(t.Context(), dir, strings.NewReader(featureRefs), &out), "uncommitted changes")
 }

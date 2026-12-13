@@ -114,7 +114,9 @@ The class comes from a closed list, so a count means something: `go tool kit fin
 
 The Go steps read the module. The others read every file of the git repository the module is in that git does not ignore, so a project in a folder of a larger repository checks that repository's workflows and scripts too.
 
-Each tool keeps its own way to accept a finding, in a file that is reviewed: `agentic-kit.yaml` for the linters, `.gitleaksignore` for a string that is not a secret, `typos.toml` for a word, `checkmake.ini`, `.hadolint.yaml`, `zizmor.yml`. A real secret is revoked, not ignored.
+Each tool keeps its own way to accept a finding, in a file that is reviewed: `agentic-kit.yaml` for the linters, `.gitleaksignore` for a string that is not a secret, `typos.toml` for a word, `checkmake.ini`, `.hadolint.yaml`, `zizmor.yml`, `per-file-ignores` in `.rumdl.toml`, `lint.ignore_only` in `buf.yaml`. A real secret is revoked, not ignored.
+
+A comment that turns a finding off inside a file is not accepted where the tool's configuration can hold the exception: gitleaks runs with `--ignore-gitleaks-allow` and hadolint with `--disable-ignore-pragma`, and an inline `# zizmor: ignore`, `<!-- rumdl-disable -->`, `<!-- markdownlint-disable -->` or `// buf:lint:ignore` fails its step. Where the configuration can only turn a rule off everywhere, the comment stays, but it names what it turns off and why: `# shellcheck disable=SC2086 # why` and `-- squawk-ignore ban-drop-column -- why`. A `squawk-ignore-file` comment, or one without rules or a reason, fails.
 
 `kit hooks` replaces only a hook it wrote for this project. Any other one stays, and the message says what to add to it: a hook somebody else wrote, one that was changed by hand, or the hook of another project in the same repository (a hook serves one project). It writes into the folder git names, so worktrees and a `core.hooksPath` inside the repository work; a folder outside the repository is refused, because other repositories use it too.
 

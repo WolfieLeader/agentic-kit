@@ -203,6 +203,16 @@ func TestCheckFindsOneDefectPerTool(t *testing.T) {
 		{"sqlc", "sql/query.sql", "-- name: GetUser :one\nSELECT missing_col FROM users WHERE id = $1;\n"},
 		{"buf", "proto/acme/v1/item.proto", "syntax = \"proto3\";\n\npackage acme.v1;\n\nmessage item {\n  string id = 1;\n}\n"},
 		{"buf", "proto/acme/v1/item.proto", "syntax = \"proto3\";\n\npackage acme.v1;\n\nmessage Item {\nstring id=1;\n}\n"},
+		// A comment in the file never turns a finding off: the exception goes
+		// to the tool's configuration, where a review sees it.
+		{"gitleaks", "deploy.env", "GITHUB_TOKEN=" + secret() + " # gitleaks:allow\n"},
+		{"hadolint", "tools/Dockerfile", "FROM scratch\nCOPY app /app\n# hadolint ignore=SC2006\nRUN echo `date`\n"},
+		{"hadolint", "tools/Dockerfile", "# hadolint global ignore=SC2006\nFROM scratch\nCOPY app /app\nRUN echo `date`\n"},
+		{"shellcheck", "build.sh", "#!/bin/sh\n# shellcheck disable=SC2086\nset -eu\n\ngo build $1\n"},
+		{"rumdl", "README.md", "# app\n\n<!-- rumdl-disable MD001 -->\n### Skipped heading level\n"},
+		{"rumdl", "README.md", "# app\n\n<!-- markdownlint-disable-next-line MD001 -->\n### Skipped heading level\n"},
+		{"squawk", "migrations/002_idx.sql", "-- +goose Up\n-- squawk-ignore-file\nCREATE INDEX idx_users_email ON users (email);\n"},
+		{"buf", "proto/acme/v1/item.proto", "syntax = \"proto3\";\n\npackage acme.v1;\n\n// buf:lint:ignore MESSAGE_PASCAL_CASE\nmessage item {\n  string id = 1;\n}\n"},
 	}
 
 	for _, tt := range tests {
@@ -225,6 +235,27 @@ func TestCheckFindsOneDefectPerTool(t *testing.T) {
 				t.Error("the output holds the secret")
 			}
 		})
+	}
+}
+
+// TestCheckAllowsReasonedExceptions passes an exception that names what it
+// turns off and why, where the tool's configuration cannot hold it for one
+// file, and a suppression comment that Markdown only shows as text.
+func TestCheckAllowsReasonedExceptions(t *testing.T) {
+	alone(t)
+
+	files := passing()
+	files["build.sh"] = "#!/bin/sh\nset -eu\n\n# shellcheck disable=SC2086 # the flags are split on purpose\ngo build $1\n"
+	files["migrations/002_idx.sql"] = "-- +goose Up\nSET lock_timeout = '1s';\nSET statement_timeout = '5s';\n" +
+		"-- squawk-ignore require-concurrent-index-creation -- the table is created in this release and empty\n" +
+		"CREATE INDEX IF NOT EXISTS idx_users_email ON users (email);\n"
+	files["README.md"] = "# app\n\nAdds numbers. A `<!-- rumdl-disable -->` comment is refused:\n\n" +
+		"```markdown\n<!-- markdownlint-disable MD001 -->\n```\n"
+	dir := repository(t, ".", files)
+
+	var out bytes.Buffer
+	if err := run(t.Context(), []string{"check", "-fast"}, dir, &out); err != nil {
+		t.Errorf("check: %v, want a pass\n%s", err, out.String())
 	}
 }
 

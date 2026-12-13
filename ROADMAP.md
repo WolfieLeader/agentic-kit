@@ -84,13 +84,14 @@ Where the pick depends on the TypeScript style, the table gives both: a project 
 | Job | Plain TypeScript | Effect style | Notes |
 | --- | --- | --- | --- |
 | SQL | Drizzle ORM 1.0 (`drizzle-orm` 1.0.0-rc.6, drizzle-kit for migrations) | same | Approved by the owner on the release candidate. |
+| PostgreSQL driver | `pg` (node-postgres), through `drizzle-orm/node-postgres` | same | Decided by the owner. Other drivers (`postgres`, `@neondatabase/serverless`) are refused. |
 | Schema | Zod 4.6: `zod` on the server, `zod/mini` in browser bundles where size counts | Effect Schema, server and browser | One schema library per project. Effect's HTTP API takes its endpoint schemas as Effect `Schema` values (TypeScript atlas, `layers.md`). |
 
 Open, each settled by an atlas with evidence, per layer where the answer differs:
 
 - HTTP server: Hono, or Effect's HTTP server.
 - HTTP client: `fetch`, axios, or Effect's HTTP client; on React Native, Expo's `fetch` or Nitro Fetch.
-- Data and infrastructure clients: PostgreSQL driver, Valkey and Redis clients, job queues, object storage, migration runner.
+- Data and infrastructure clients: Valkey and Redis clients, document, edge-SQL, search and analytics stores, job queues, object storage, migration runner.
 - Service providers: hosting and cloud, managed databases and caches, authentication, email, payments, observability, product analytics and feature flags, LLM APIs.
 - Application libraries: logging, dates and time, IDs, configuration, password hashing, tokens, money, retries, CLIs, testing.
 

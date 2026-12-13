@@ -12,6 +12,7 @@ An atlas holds facts only. It makes no recommendation and records no decision.
 | [docker](docker/README.md) | Image builds, Dockerfile linting, image scanning, signing and Compose practice | 2026-12-13 |
 | [kubernetes](kubernetes/README.md) | Manifest and Helm chart linting, validation, policy and security practice in Kubernetes | 2026-12-13 |
 | [typescript](typescript/README.md) | Type checking, linting, formatting and agent practice in TypeScript, and the facts behind the first slice's open picks | 2026-12-13 |
+| [html-css](html-css/README.md) | Linting, validation, formatting, accessibility and browser-compatibility checks for HTML (with htmx and templates) and CSS (with Tailwind CSS v4) | 2026-12-13 |
 
 ## Conventions
 

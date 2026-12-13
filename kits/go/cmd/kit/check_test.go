@@ -279,6 +279,11 @@ func TestCheckRunsTheProject(t *testing.T) {
 		{"", "README.md", files["README.md"]},
 		{"go mod tidy", "go.mod", "module example.com/app\n\ngo 1.27.0\n\nrequire example.com/dep v0.0.0\n\nreplace example.com/dep => ./dep\n"},
 		{"go generate", "doc.go", "// Package app adds.\npackage app\n"},
+		// Noon in UTC is the same day in every zone a machine is likely to be
+		// in, and the next day in the zone the tests run in.
+		{"go test", "zone_test.go", "package app_test\n\nimport (\n\t\"testing\"\n\t\"time\"\n)\n\n" +
+			"func TestNoonIsTheSameDay(t *testing.T) {\n\tt.Parallel()\n\n" +
+			"\tif got := time.Date(2026, 1, 1, 12, 0, 0, 0, time.UTC).Local().Day(); got != 1 {\n\t\tt.Errorf(\"day = %d, want 1\", got)\n\t}\n}\n"},
 		{"go test", "race_test.go", "package app_test\n\nimport (\n\t\"sync\"\n\t\"testing\"\n)\n\n" +
 			"func TestRace(t *testing.T) {\n\tvar wg sync.WaitGroup\n\n\tn := 0\n\n\tfor range 2 {\n\t\twg.Go(func() { n++ })\n\t}\n\n\twg.Wait()\n\tt.Log(n)\n}\n"},
 	}

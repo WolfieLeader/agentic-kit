@@ -108,7 +108,7 @@ The class comes from a closed list, so a count means something: `go tool kit fin
 | `buf` | A Protocol Buffers lint or formatting issue (`buf lint`, `buf format -d --exit-code`) when `buf.yaml` exists. | yes |
 | `go mod tidy` | `go mod tidy -diff` shows a change to `go.mod` or `go.sum`. | |
 | `go generate` | Running the `//go:generate` lines changes a file that git does not ignore: what is committed is stale. The step runs the generators and leaves the new files in place. | |
-| `go test` | A failing test, or a data race: the tests run with `-race -count=1 -shuffle=on`. | |
+| `go test` | A failing test, or a data race: the tests run with `-race -count=1 -shuffle=on`, in the `Pacific/Chatham` time zone (12:45 or 13:45 ahead of UTC), so a test that takes local time for UTC fails on every machine. | |
 | `govulncheck` | A known vulnerability in code the project can reach. It asks the Go vulnerability database. | |
 
 The Go steps read the module. The others read every file of the git repository the module is in that git does not ignore, so a project in a folder of a larger repository checks that repository's workflows and scripts too.

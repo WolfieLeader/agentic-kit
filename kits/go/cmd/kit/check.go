@@ -1058,8 +1058,13 @@ func (c *checker) snapshot(ctx context.Context) (map[string]content, error) {
 	return files, root.Close()
 }
 
+// testZone is the local time zone the tests run in: 12:45 or 13:45 ahead of
+// UTC, so a test that reads local time as UTC, or as whole hours, fails on
+// every machine and not only on one abroad.
+const testZone = "Pacific/Chatham"
+
 func (c *checker) tests(ctx context.Context) error {
-	return tool(ctx, c.module, "go", "test", "-race", "-count=1", "-shuffle=on", "./...")
+	return tool(ctx, c.module, "go", "test", "-race", "-count=1", "-shuffle=on", "-exec", "env TZ="+testZone, "./...")
 }
 
 func (c *checker) dependencies(ctx context.Context) error {

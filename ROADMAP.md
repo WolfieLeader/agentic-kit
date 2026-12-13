@@ -61,6 +61,18 @@ A project picks one layer per axis. Every layer below is planned; the slice says
 
 Another runtime or platform joins this table when a project needs it.
 
+### TypeScript toolchain
+
+Decided, one tool per job. `kit check` fails when a refused tool's configuration file, dependency or lockfile is in the project, and the kit's agent file names the paved command for each job.
+
+| Job | Pick | Refused |
+| --- | --- | --- |
+| Lint | oxlint, with type-aware rules on (oxlint-tsgolint, or tsrs once it is installed) | ESLint, typescript-eslint, Biome, XO, TSLint |
+| Format | oxfmt | Prettier, Biome, dprint |
+| Type check | TypeScript 7 (`tsc`); tsrs where a project opts in for speed | TypeScript 6 and older as the checker |
+| Packages | pnpm, with release age, trust policy and reviewed build scripts on | npm, Yarn and Bun lockfiles |
+| Monorepo tasks | pnpm workspaces with Turborepo | Nx, Lerna, Rush |
+
 ## Picks still open
 
 A kit has one pick per job. These are known choices the TypeScript atlas has to settle with evidence, per layer where the answer differs:

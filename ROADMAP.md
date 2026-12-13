@@ -20,7 +20,7 @@ Targets were the newest stable releases on 2026-12-10.
 | Kit | Targets | Axes and layers | Atlas |
 | --- | --- | --- | --- |
 | [Go](kits/go/README.md) | Go 1.27 (`go1.27.5`), golangci-lint 2.16 | Role: service, library, CLI. One stack for every role. | [go-lint](atlases/go-lint/README.md) |
-| TypeScript | Node 26, TypeScript 7, React 19, Astro 7, Effect 4.2, Zod 4.6 | Runtime: Node, Cloudflare Workers, Convex, Bun, browser, Expo (React Native), NitroUI (experimental). UI: React, Vue, Svelte, SolidJS, Effect UI (experimental). Framework: Astro, Next.js, TanStack Start, SvelteKit, Nuxt. Role: service, web app, mobile app, library, CLI. Style: Effect. | in progress |
+| TypeScript | Node 26, TypeScript 7, React 19, Astro 7, Effect 4.2, Zod 4.6 | Runtime: Node, Cloudflare Workers, Convex, Bun, browser, Expo (React Native), NitroUI (experimental). UI: React, Vue, Svelte, SolidJS, Effect UI (experimental). Framework: Astro, Next.js, TanStack Start, SvelteKit, Nuxt. Role: service, web app, mobile app, library, CLI. Style: Effect (recommended) or plain. | in progress |
 | HTML and CSS | HTML, HTMX 2, CSS, Tailwind 4 | Documents and templates; HTMX attributes; stylesheets. | in progress |
 | Markdown | Markdown, MDX | Docs, agent instruction files and skills. | in progress |
 | SQL | PostgreSQL first | Dialect: PostgreSQL, MySQL, SQLite. Kind: migrations, queries. | not started |
@@ -55,7 +55,7 @@ A project picks one layer per axis. Every layer below is planned; the slice says
 | Framework | SvelteKit | second |
 | Framework | Nuxt | second |
 | Server | Hono or Effect's HTTP server (open pick) | first |
-| Style | Effect 4.2 | first |
+| Style | Effect 4.2 (recommended), or plain TypeScript (supported for teams that do not want Effect) | first |
 | Schema | Zod 4.6 | first |
 | Role | service, web app, mobile app, library, CLI | with the runtime it needs |
 
@@ -79,10 +79,12 @@ A kit is opinionated about every job a project hires a dependency or a provider 
 
 Decided:
 
-| Job | Pick | Notes |
-| --- | --- | --- |
-| SQL in TypeScript | Drizzle ORM 1.0 (`drizzle-orm` 1.0.0-rc.6, with drizzle-kit for migrations) | Approved by the owner on the release candidate. |
-| Schema in TypeScript | Zod 4.6: `zod` on the server, `zod/mini` in browser bundles where size counts | One schema library; no second validator. |
+Where the pick depends on the TypeScript style, the table gives both: a project is Effect or plain, and gets the picks of its style only.
+
+| Job | Plain TypeScript | Effect style | Notes |
+| --- | --- | --- | --- |
+| SQL | Drizzle ORM 1.0 (`drizzle-orm` 1.0.0-rc.6, drizzle-kit for migrations) | same | Approved by the owner on the release candidate. |
+| Schema | Zod 4.6: `zod` on the server, `zod/mini` in browser bundles where size counts | Effect Schema, server and browser | One schema library per project. Effect's HTTP API takes its endpoint schemas as Effect `Schema` values (TypeScript atlas, `layers.md`). |
 
 Open, each settled by an atlas with evidence, per layer where the answer differs:
 

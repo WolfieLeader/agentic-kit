@@ -706,15 +706,21 @@ func githubAction(file string) bool {
 	return strings.HasPrefix(file, ".github/actions/") && (base == "action.yml" || base == "action.yaml")
 }
 
+// zizmorInput is a file zizmor audits: a workflow, a composite action, or the
+// Dependabot configuration, whose updates need a cooldown.
+func zizmorInput(file string) bool {
+	return githubAction(file) || file == ".github/dependabot.yml" || file == ".github/dependabot.yaml"
+}
+
 func (c *checker) workflows(ctx context.Context) error {
 	return c.over(ctx, "workflow", workflow, "actionlint", "-no-color")
 }
 
-// workflowAudit runs zizmor over workflows and composite actions without the
-// audits that ask GitHub, with strict input collection, and refuses inline
-// zizmor ignore comments.
+// workflowAudit runs zizmor over workflows, composite actions and the
+// Dependabot configuration without the audits that ask GitHub, with strict
+// input collection, and refuses inline zizmor ignore comments.
 func (c *checker) workflowAudit(ctx context.Context) error {
-	return c.overJudged(ctx, "workflow or GitHub action", githubAction, zizmorIgnore,
+	return c.overJudged(ctx, "workflow, GitHub action or Dependabot configuration", zizmorInput, zizmorIgnore,
 		"zizmor", "--offline", "--strict-collection", "--no-progress", "--color", "never")
 }
 

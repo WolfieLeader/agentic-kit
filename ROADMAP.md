@@ -84,7 +84,7 @@ Where the pick depends on the TypeScript style, the table gives both: a project 
 | Job | Plain TypeScript | Effect style | Notes |
 | --- | --- | --- | --- |
 | SQL | Drizzle ORM 1.0 (`drizzle-orm` 1.0.0-rc.6, drizzle-kit for migrations) | same | Approved by the owner on the release candidate. |
-| PostgreSQL driver | `pg` (node-postgres), through `drizzle-orm/node-postgres` | same | Decided by the owner. Other drivers (`postgres`, `@neondatabase/serverless`) are refused. |
+| PostgreSQL driver | Drizzle's own client, `drizzle-orm/postgres` (`connect`, `drizzle`; migrations through `drizzle-orm/postgres/migrator`) | same: plain Drizzle on its own driver, not Drizzle's Effect driver | Decided by the owner. Shipped in `drizzle-orm` 1.0.0-rc.6 (`postgres/index.d.ts`). Refused: `pg`, `postgres`, `@neondatabase/serverless`, and the `drizzle-orm/node-postgres`, `drizzle-orm/postgres-js` and `drizzle-orm/effect-postgres` adapters. |
 | Schema | Zod 4.6: `zod` on the server, `zod/mini` in browser bundles where size counts | Zod, as in plain; Effect Schema is allowed too | The owner prefers Zod in both styles. Effect's HTTP API takes its endpoint schemas as Effect `Schema` values (TypeScript atlas, `layers.md`), so an Effect project may use Effect Schema there. No third validator. |
 
 Open, each settled by an atlas with evidence, per layer where the answer differs:

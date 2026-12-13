@@ -206,6 +206,7 @@ func TestCheckFindsOneDefectPerTool(t *testing.T) {
 		{"hidden text", "skills/demo/SKILL.md", "---\nname: demo\ndescription: Example skill.\n---\n\n# Demo\n\nBody.\U000E0041\n"},
 		{"hidden text", "AGENTS.md", "# Agents\n\nRun the tests.\u200b\n"},
 		{"squawk", "migrations/002_idx.sql", "-- +goose Up\nCREATE INDEX idx_users_email ON users (email);\n"},
+		{"squawk", "migrations/002_revoke.sql", "-- +goose Up\nREVOKE SELECT ON users FROM app;\n"},
 		{"sqlc", "sql/query.sql", "-- name: GetUser :one\nSELECT missing_col FROM users WHERE id = $1;\n"},
 		{"buf", "proto/acme/v1/item.proto", "syntax = \"proto3\";\n\npackage acme.v1;\n\nmessage item {\n  string id = 1;\n}\n"},
 		{"buf", "proto/acme/v1/item.proto", "syntax = \"proto3\";\n\npackage acme.v1;\n\nmessage Item {\nstring id=1;\n}\n"},

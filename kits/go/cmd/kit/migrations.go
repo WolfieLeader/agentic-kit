@@ -119,13 +119,29 @@ func gooseUp(content string) (string, bool) {
 	return up, transaction
 }
 
+// squawkIncluded are squawk's rules that are off by default and that the kit
+// turns on: each changes what existing clients see or may do, so a migration
+// that does it says why in a squawk-ignore comment. A project's .squawk.toml
+// can still exclude one. The other rules off by default stay off:
+// require-timeout-settings is an alias of two rules on by default, and
+// require-table-schema, ban-add-column, ban-add-enum-value,
+// ban-new-write-restriction, ban-set-default, ban-replace-view-function and
+// ban-create-policy refuse what a migration normally does.
+var squawkIncluded = []string{
+	"ban-drop-index", "ban-drop-trigger", "ban-disable-trigger", "ban-drop-policy", "ban-alter-policy-condition",
+	"ban-alter-policy-roles", "ban-alter-row-level-security", "ban-revoke", "ban-alter-role-options",
+	"ban-alter-database-options", "ban-alter-system-options", "ban-alter-function-options", "ban-alter-view-options",
+	"ban-replica-identity", "ban-alter-sequence-values", "ban-alter-extension", "ban-alter-generated-expression",
+	"ban-add-composite-attribute", "ban-detach-inheritance",
+}
+
 func (c *checker) squawk(ctx context.Context, dir, transaction string, files []string) error {
 	config := c.squawkConfig()
 	if config != os.DevNull {
 		config = filepath.Join(c.repo, config)
 	}
 
-	args := append([]string{"--config", config, "--reporter", "json", transaction}, files...)
+	args := append([]string{"--config", config, "--reporter", "json", "--include", strings.Join(squawkIncluded, ","), transaction}, files...)
 
 	// squawk exits 1 when it finds something, so its report is read either way.
 	stdout, stderr, err := command(ctx, dir, "", "squawk", args...)

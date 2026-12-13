@@ -11,6 +11,7 @@ An atlas holds facts only. It makes no recommendation and records no decision.
 | [terraform](terraform/README.md) | Linting, testing, security scanning and module practice in Terraform and OpenTofu | 2026-12-13 |
 | [docker](docker/README.md) | Image builds, Dockerfile linting, image scanning, signing and Compose practice | 2026-12-13 |
 | [kubernetes](kubernetes/README.md) | Manifest and Helm chart linting, validation, policy and security practice in Kubernetes | 2026-12-13 |
+| [typescript](typescript/README.md) | Type checking, linting, formatting and agent practice in TypeScript, and the facts behind the first slice's open picks | 2026-12-13 |
 
 ## Conventions
 

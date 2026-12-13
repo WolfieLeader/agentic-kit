@@ -719,11 +719,6 @@ func (c *checker) workflows(ctx context.Context) error {
 // workflowAudit runs zizmor over workflows, composite actions and the
 // Dependabot configuration without the audits that ask GitHub, with strict
 // input collection, and refuses inline zizmor ignore comments.
-func (c *checker) workflowAudit(ctx context.Context) error {
-	return c.overJudged(ctx, "workflow, GitHub action or Dependabot configuration", zizmorInput, zizmorIgnore,
-		"zizmor", "--offline", "--strict-collection", "--no-progress", "--color", "never")
-}
-
 // shfmtBatch bounds each shfmt -f invocation so large repositories do not hit
 // the operating system's command-line length limit.
 const shfmtBatch = 256

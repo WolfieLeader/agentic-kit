@@ -45,6 +45,7 @@ func steps() []step {
 		{"lychee", true, (*checker).links},
 		{"rumdl", true, (*checker).markdown},
 		{"skills", true, (*checker).skills},
+		{"hidden text", true, (*checker).hiddenText},
 		{"actionlint", true, (*checker).workflows},
 		{"zizmor", true, (*checker).workflowAudit},
 		{"shellcheck", true, (*checker).shell},

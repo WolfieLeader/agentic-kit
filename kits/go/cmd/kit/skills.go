@@ -9,6 +9,7 @@ import (
 	"regexp"
 	"slices"
 	"strings"
+	"unicode"
 	"unicode/utf8"
 
 	"go.yaml.in/yaml/v4"
@@ -37,6 +38,26 @@ var claudeFields = []string{
 	"when_to_use", "argument-hint", "arguments", "disable-model-invocation", "user-invocable", "disallowed-tools",
 	"model", "effort", "context", "agent", "background", "hooks", "paths", "shell",
 }
+
+// shellTools are the tools whose grants run shell commands.
+var shellTools = []string{"Bash", "PowerShell"}
+
+// commandRunners run whatever command or code they are given, so a grant
+// that starts with one grants every command.
+var commandRunners = []string{
+	"bash", "sh", "zsh", "dash", "ksh", "fish", "pwsh", "powershell", "cmd",
+	"env", "eval", "exec", "command", "builtin", "xargs", "sudo", "doas", "nohup", "nice", "time", "timeout", "watch",
+	"node", "deno", "bun", "python", "python3", "perl", "ruby", "php", "osascript",
+	"npx", "pnpx", "bunx", "uvx", "invoke-expression", "iex", "start-process",
+}
+
+// injectedCommand is a command Claude Code runs while it loads a skill: !`
+// at the start of a line or after white space
+// (code.claude.com/docs/en/skills#inject-dynamic-context).
+var injectedCommand = regexp.MustCompile("(?:^|\\s)!`([^`]*)")
+
+const runsOnLoad = "runs a shell command when the skill loads, with no prompt, and PreToolUse hooks do not see it: " +
+	"tell the agent to run the command instead"
 
 // skillChoices are the values a field with a fixed set of them takes.
 var skillChoices = map[string][]string{
@@ -111,7 +132,7 @@ func claudeLoads(root *os.Root, file string) bool {
 }
 
 func validateSkill(file, content string, claude bool) (string, []string) {
-	front, body, err := splitFrontmatter(content)
+	front, body, bodyLine, err := splitFrontmatter(content)
 	if err != nil {
 		return "", []string{fmt.Sprintf("%s: %v", file, err)}
 	}
@@ -153,6 +174,8 @@ func validateSkill(file, content string, claude bool) (string, []string) {
 		problems = append(problems, file+": skill body after frontmatter is empty")
 	}
 
+	problems = append(problems, injectedCommands(file, body, bodyLine)...)
+
 	return name, problems
 }
 
@@ -179,6 +202,10 @@ func validateSkillField(file, key string, value any, claude bool) []string {
 
 			return wrong("text")
 		}
+
+		if key == "allowed-tools" {
+			return broadGrants(file, value)
+		}
 	case "disable-model-invocation", "user-invocable", "background":
 		if _, ok := value.(bool); !ok {
 			return wrong("true or false")
@@ -188,9 +215,8 @@ func validateSkillField(file, key string, value any, claude bool) []string {
 			return wrong("one of " + strings.Join(skillChoices[key], ", "))
 		}
 	case "hooks":
-		if _, ok := value.(map[string]any); !ok {
-			return wrong("a map of hook events")
-		}
+		return []string{file + ": hooks run commands on the agent's tool calls while the skill is active, " +
+			"out of sight of whoever reads the skill: put them in .claude/settings.json, where every session runs them"}
 	}
 
 	return nil
@@ -269,18 +295,112 @@ func validateSkillDescription(file, desc string) []string {
 	return problems
 }
 
-func splitFrontmatter(content string) (string, string, error) {
+// splitFrontmatter returns the frontmatter, the body and the number of the
+// body's first line.
+func splitFrontmatter(content string) (string, string, int, error) {
 	normalized := strings.ReplaceAll(content, "\r\n", "\n")
 	lines := strings.Split(normalized, "\n")
 	if len(lines) < 3 || strings.TrimSpace(lines[0]) != "---" {
-		return "", "", errors.New("missing opening `---` YAML frontmatter delimiter on line 1")
+		return "", "", 0, errors.New("missing opening `---` YAML frontmatter delimiter on line 1")
 	}
 
 	for i := 1; i < len(lines); i++ {
 		if strings.TrimSpace(lines[i]) == "---" {
-			return strings.Join(lines[1:i], "\n"), strings.Join(lines[i+1:], "\n"), nil
+			return strings.Join(lines[1:i], "\n"), strings.Join(lines[i+1:], "\n"), i + 2, nil
 		}
 	}
 
-	return "", "", errors.New("missing closing `---` YAML frontmatter delimiter")
+	return "", "", 0, errors.New("missing closing `---` YAML frontmatter delimiter")
+}
+
+// injectedCommands reports the commands Claude Code runs as it loads the
+// skill: !`command` inline, and a fenced block opened with ```!.
+func injectedCommands(file, body string, firstLine int) []string {
+	var problems []string
+
+	for i, line := range strings.Split(body, "\n") {
+		if strings.HasPrefix(strings.TrimSpace(line), "```!") {
+			problems = append(problems, fmt.Sprintf("%s:%d: ```! %s", file, firstLine+i, runsOnLoad))
+
+			continue
+		}
+
+		for _, command := range injectedCommand.FindAllStringSubmatch(line, -1) {
+			problems = append(problems, fmt.Sprintf("%s:%d: !%#q %s", file, firstLine+i, command[1], runsOnLoad))
+		}
+	}
+
+	return problems
+}
+
+// broadGrants reports the allowed-tools grants that let the agent run any
+// command without asking while the skill is active.
+func broadGrants(file string, value any) []string {
+	var problems []string
+
+	for _, grant := range toolGrants(value) {
+		if broadGrant(grant) {
+			problems = append(problems, fmt.Sprintf("%s: allowed-tools grants %q, which runs any command without a prompt while the skill is active: "+
+				"grant the commands it needs, as in Bash(git status *)", file, grant))
+		}
+	}
+
+	return problems
+}
+
+// toolGrants splits allowed-tools into its grants: at spaces and commas
+// outside parentheses, in text and in each item of a list.
+func toolGrants(value any) []string {
+	texts := []string{}
+	if text, ok := value.(string); ok {
+		texts = append(texts, text)
+	}
+
+	if items, ok := value.([]any); ok {
+		for _, item := range items {
+			text, _ := item.(string)
+			texts = append(texts, text)
+		}
+	}
+
+	var grants []string
+
+	for _, text := range texts {
+		depth, start := 0, 0
+
+		for i, r := range text {
+			switch {
+			case r == '(':
+				depth++
+			case r == ')' && depth > 0:
+				depth--
+			case depth == 0 && (r == ',' || unicode.IsSpace(r)):
+				grants = append(grants, text[start:i])
+				start = i + utf8.RuneLen(r)
+			}
+		}
+
+		grants = append(grants, text[start:])
+	}
+
+	return slices.DeleteFunc(grants, func(grant string) bool { return grant == "" })
+}
+
+// broadGrant says whether a grant runs any shell command: a shell tool with no
+// command named, only wildcards, or a command that runs other commands.
+func broadGrant(grant string) bool {
+	tool, args, scoped := strings.Cut(grant, "(")
+	if !slices.Contains(shellTools, tool) {
+		return false
+	}
+
+	args = strings.TrimSpace(strings.TrimSuffix(args, ")"))
+	if !scoped || strings.Trim(args, "*: ") == "" {
+		return true
+	}
+
+	first, _, _ := strings.Cut(args, " ")
+	first = path.Base(strings.Trim(strings.TrimSuffix(first, ":*"), `"'`))
+
+	return slices.Contains(commandRunners, strings.ToLower(first))
 }

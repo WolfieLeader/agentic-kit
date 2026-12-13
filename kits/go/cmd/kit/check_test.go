@@ -195,6 +195,9 @@ func TestCheckFindsOneDefectPerTool(t *testing.T) {
 		{"lychee", "README.md", "# app\n\nSee [missing](file:///no-such-file.md).\n"},
 		{"rumdl", "README.md", "# app\n\n### Skipped heading level\n"},
 		{"skills", "skills/demo/SKILL.md", "---\nname: wrong-name\ndescription: Example skill.\n---\n\n# Demo\n\nBody.\n"},
+		{"skills", "skills/demo/SKILL.md", "---\nname: demo\ndescription: Example skill.\nallowed-tools: Bash\n---\n\n# Demo\n\nBody.\n"},
+		{"hidden text", "skills/demo/SKILL.md", "---\nname: demo\ndescription: Example skill.\n---\n\n# Demo\n\nBody.\U000E0041\n"},
+		{"hidden text", "AGENTS.md", "# Agents\n\nRun the tests.\u200b\n"},
 		{"squawk", "migrations/002_idx.sql", "-- +goose Up\nCREATE INDEX idx_users_email ON users (email);\n"},
 		{"migrations", "migrations/002_trunc.sql", "-- +goose Up\nSET lock_timeout = '1s';\nSET statement_timeout = '5s';\nTRUNCATE TABLE users;\n"},
 		{"sqlc", "sql/query.sql", "-- name: GetUser :one\nSELECT missing_col FROM users WHERE id = $1;\n"},
@@ -297,7 +300,7 @@ func TestCheckSkipsWhatIsNotThere(t *testing.T) {
 		t.Fatalf("kit check -fast: %v\n%s", err, out.String())
 	}
 
-	for _, step := range []string{"lychee", "rumdl", "skills", "actionlint", "zizmor", "shellcheck", "shfmt", "hadolint", "checkmake", "squawk", "migrations", "sqlc", "buf"} {
+	for _, step := range []string{"lychee", "rumdl", "skills", "hidden text", "actionlint", "zizmor", "shellcheck", "shfmt", "hadolint", "checkmake", "squawk", "migrations", "sqlc", "buf"} {
 		if !strings.Contains(out.String(), "skip  "+step+": ") {
 			t.Errorf("%s was not skipped:\n%s", step, out.String())
 		}

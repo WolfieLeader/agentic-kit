@@ -121,6 +121,51 @@ func TestValidateSkill(t *testing.T) {
 			want:    "description and when_to_use are 1600 characters",
 		},
 		{
+			name:    "a command the skill runs as it loads",
+			path:    "skills/go-debug/SKILL.md",
+			content: "---\nname: go-debug\ndescription: valid\n---\n\n# Go Debug\n\nThe diff: !`git diff HEAD`\n",
+			want:    "skills/go-debug/SKILL.md:8: !`git diff HEAD` runs a shell command when the skill loads",
+		},
+		{
+			name:    "a block of commands the skill runs as it loads",
+			path:    ".claude/skills/go-debug/SKILL.md",
+			content: "---\nname: go-debug\ndescription: valid\n---\n\nSteps.\n\n```!\ngo version\n```\n",
+			claude:  true,
+			want:    ".claude/skills/go-debug/SKILL.md:8: ```! runs a shell command when the skill loads",
+		},
+		{
+			name:    "hooks in a skill",
+			path:    ".claude/skills/go-debug/SKILL.md",
+			content: "---\nname: go-debug\ndescription: valid\nhooks:\n  PreToolUse: []\n---\n\nBody.\n",
+			claude:  true,
+			want:    "hooks run commands on the agent's tool calls while the skill is active",
+		},
+		{
+			name:    "a grant of every shell command",
+			path:    "skills/go-debug/SKILL.md",
+			content: "---\nname: go-debug\ndescription: valid\nallowed-tools: Read Bash\n---\n\nBody.\n",
+			want:    "allowed-tools grants \"Bash\", which runs any command without a prompt",
+		},
+		{
+			name:    "a wildcard grant of every shell command",
+			path:    ".claude/skills/go-debug/SKILL.md",
+			content: "---\nname: go-debug\ndescription: valid\nallowed-tools: [Read, \"Bash(*)\"]\n---\n\nBody.\n",
+			claude:  true,
+			want:    "allowed-tools grants \"Bash(*)\"",
+		},
+		{
+			name:    "a grant of a shell that runs any command",
+			path:    "skills/go-debug/SKILL.md",
+			content: "---\nname: go-debug\ndescription: valid\nallowed-tools: Bash(git status *), Bash(sh -c *)\n---\n\nBody.\n",
+			want:    "allowed-tools grants \"Bash(sh -c *)\"",
+		},
+		{
+			name:    "a grant of a package runner",
+			path:    "skills/go-debug/SKILL.md",
+			content: "---\nname: go-debug\ndescription: valid\nallowed-tools: Bash(npx:*)\n---\n\nBody.\n",
+			want:    "allowed-tools grants \"Bash(npx:*)\"",
+		},
+		{
 			name:    "metadata that is not text",
 			path:    "skills/go-debug/SKILL.md",
 			content: "---\nname: go-debug\ndescription: valid\nmetadata:\n  pinned: [a, b]\n---\n\nBody.\n",
@@ -166,7 +211,16 @@ func TestValidateSkillAccepts(t *testing.T) {
 			"---\nname: go-debug\ndescription: valid\nwhen_to_use: When a Go test hangs.\nargument-hint: \"[package]\"\n" +
 				"arguments: [package]\ndisable-model-invocation: true\nuser-invocable: true\nallowed-tools: [Read, Grep]\n" +
 				"disallowed-tools: AskUserQuestion\nmodel: inherit\neffort: high\ncontext: fork\nagent: Explore\nbackground: false\n" +
-				"hooks:\n  PreToolUse: []\npaths: \"**/*.go\"\nshell: bash\n---\n\nBody.\n", true,
+				"paths: \"**/*.go\"\nshell: bash\n---\n\nBody.\n", true,
+		},
+		{
+			"shell grants that name their commands", ".claude/skills/go-debug/SKILL.md",
+			"---\nname: go-debug\ndescription: valid\nallowed-tools: Bash(git status *) Bash(git diff:*), " +
+				"Bash(\"${CLAUDE_SKILL_DIR}/scripts/render.sh\" *) PowerShell(Get-ChildItem *)\n---\n\nBody.\n", true,
+		},
+		{
+			"a bang that runs nothing", "skills/go-debug/SKILL.md",
+			"---\nname: go-debug\ndescription: valid\n---\n\nNever skip it! Set KEY=!`cmd` only in docs, and write `x != y`.\n", false,
 		},
 	} {
 		t.Run(tt.name, func(t *testing.T) {

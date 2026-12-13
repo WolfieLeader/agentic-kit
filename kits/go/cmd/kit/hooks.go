@@ -20,6 +20,7 @@ const hookMarker = "# Written by kit hooks: run it again to change this file."
 
 var (
 	conventionalHeader = regexp.MustCompile(`^(feat|fix|docs|style|refactor|perf|test|build|ci|chore|revert)(\([a-z0-9][a-z0-9._/-]*\))?!?: .+$`)
+	autosquashPrefix   = regexp.MustCompile(`^((fixup|squash|amend)! )+`)
 	commitAITrailer    = regexp.MustCompile(`(?i)(co-authored-by\s*:[^\n]*(claude|anthropic|codex|openai|copilot|gemini|cursor)|generated\s+with\s+\[?claude)`)
 )
 
@@ -120,6 +121,11 @@ func validateCommitMessage(raw string) error {
 	var bodyLines []string
 	for line := range strings.Lines(raw) {
 		trimmed := strings.TrimRight(line, "\r\n")
+		// git commit -v puts the diff below this line; git drops it all.
+		if trimmed == "# ------------------------ >8 ------------------------" {
+			break
+		}
+
 		if strings.HasPrefix(trimmed, "#") {
 			continue
 		}
@@ -135,7 +141,8 @@ func validateCommitMessage(raw string) error {
 	var problems []error
 
 	header, _, _ := strings.Cut(text, "\n")
-	header = strings.TrimSpace(header)
+	// A fixup!, squash! or amend! subject names the commit it folds into.
+	header = autosquashPrefix.ReplaceAllString(strings.TrimSpace(header), "")
 	if !strings.HasPrefix(header, "Merge ") && !strings.HasPrefix(header, "Revert ") && !conventionalHeader.MatchString(header) {
 		problems = append(problems, fmt.Errorf("commit subject %q does not follow Conventional Commits (e.g. feat(go): add analyzer)", header))
 	}

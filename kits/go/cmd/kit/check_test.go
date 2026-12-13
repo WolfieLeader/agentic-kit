@@ -689,3 +689,38 @@ func TestHookPrePushGuards(t *testing.T) {
 	featureRefs := "refs/heads/feat/work 1111111 refs/heads/feat/work 0000000\n"
 	wantError(t, hookPrePush(t.Context(), dir, strings.NewReader(featureRefs), &out), "uncommitted changes")
 }
+
+func TestValidateCommitMessage(t *testing.T) {
+	t.Parallel()
+
+	const scissors = "# ------------------------ >8 ------------------------\n# Do not modify or remove the line above.\n"
+
+	for _, tc := range []struct {
+		name, message, want string
+	}{
+		{"conventional", "feat(go): add analyzer\n", ""},
+		{"fixup", "fixup! feat(go): add analyzer\n", ""},
+		{"fixup of a fixup", "fixup! fixup! feat(go): add analyzer\n", ""},
+		{"squash", "squash! fix: handle empty input\n", ""},
+		{"amend", "amend! feat: add x\n\nfeat: add x and y\n", ""},
+		{"fixup of a bad subject", "fixup! wip stuff\n", "Conventional Commits"},
+		{"diff below scissors", "feat: add x\n" + scissors + "diff --git a/x b/x\n+Co-Authored-By: Claude <noreply@anthropic.com>\n", ""},
+		{"trailer above scissors", "feat: add x\n\nCo-Authored-By: Claude <noreply@anthropic.com>\n" + scissors, "AI attribution trailers"},
+		{"only a diff", scissors + "diff --git a/x b/x\n", "commit message is empty"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+
+			err := validateCommitMessage(tc.message)
+			if tc.want == "" {
+				if err != nil {
+					t.Fatalf("validateCommitMessage: %v", err)
+				}
+
+				return
+			}
+
+			wantError(t, err, tc.want)
+		})
+	}
+}

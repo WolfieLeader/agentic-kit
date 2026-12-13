@@ -64,7 +64,7 @@ The roles differ in a few rules: a command may print and may use the local time 
    ```
 
 3. Run `go tool kit sync`. It writes `.golangci.yml`, which golangci-lint finds on its own. Commit both files.
-4. Run `go tool kit hooks` once in each clone. It writes three git hooks: `pre-commit` (`kit check -fast`), `commit-msg` (refuses commits on `main`/`master`, enforces Conventional Commits, blocks AI attribution trailers), and `pre-push` (refuses pushes to `main`/`master`, requires a clean tracked tree, runs `kit check`).
+4. Run `go tool kit hooks` once in each clone. It writes three git hooks: `pre-commit` (`kit check -fast`), `commit-msg` (refuses commits on `main`/`master`, enforces Conventional Commits and accepts `fixup!`, `squash!` and `amend!` subjects on top of one, ignores the diff `git commit -v` adds, blocks AI attribution trailers), and `pre-push` (refuses pushes to `main`/`master`, requires a clean tracked tree, runs `kit check`).
 5. Run `go tool kit verify-binary <path>` in release workflows to verify Go `1.27.x`, `CGO_ENABLED=0`, `-trimpath`, no `-race`, and clean VCS state via `debug/buildinfo`.
 6. Run `go tool kit check` in CI, in the folder of `go.mod`, with the [tools](../../tools/README.md) installed and the whole history fetched (`fetch-depth: 0` in `actions/checkout`), which the secret scan reads.
 

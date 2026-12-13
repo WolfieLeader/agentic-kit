@@ -53,7 +53,6 @@ func steps() []step {
 		{"hadolint", true, (*checker).dockerfiles},
 		{"checkmake", true, (*checker).makefiles},
 		{"squawk", true, (*checker).migrations},
-		{"migrations", true, (*checker).migrationSafety},
 		{"sqlc", true, (*checker).sqlQueries},
 		{"buf", true, (*checker).protos},
 		{"go mod tidy", false, (*checker).tidy},
@@ -483,8 +482,23 @@ func output(ctx context.Context, dir, name string, args ...string) (string, erro
 
 // outputFrom is output for a command that reads its input.
 func outputFrom(ctx context.Context, dir, input, name string, args ...string) (string, error) {
+	stdout, stderr, err := command(ctx, dir, input, name, args...)
+	if err != nil {
+		said := strings.TrimSpace(strings.TrimSpace(stdout) + "\n" + strings.TrimSpace(stderr))
+		if said != "" {
+			return "", errors.New(said)
+		}
+
+		return "", fmt.Errorf("%s: %w", name, err)
+	}
+
+	return stdout, nil
+}
+
+// command runs a tool and returns what it wrote to each stream.
+func command(ctx context.Context, dir, input, name string, args ...string) (string, string, error) {
 	if _, err := exec.LookPath(name); err != nil {
-		return "", fmt.Errorf("%s is not installed: tools/README.md in the kit's repository lists the tools and how to install them", name)
+		return "", "", fmt.Errorf("%s is not installed: tools/README.md in the kit's repository lists the tools and how to install them", name)
 	}
 
 	// One buffer each: the two are written at the same time.
@@ -499,16 +513,12 @@ func outputFrom(ctx context.Context, dir, input, name string, args ...string) (s
 	// output open: the command has ended, and its verdict stands.
 	cmd.WaitDelay = leftRunning
 
-	if err := cmd.Run(); err != nil && !errors.Is(err, exec.ErrWaitDelay) {
-		said := strings.TrimSpace(strings.TrimSpace(stdout.String()) + "\n" + strings.TrimSpace(stderr.String()))
-		if said != "" {
-			return "", errors.New(said)
-		}
-
-		return "", fmt.Errorf("%s: %w", name, err)
+	err := cmd.Run()
+	if errors.Is(err, exec.ErrWaitDelay) {
+		err = nil
 	}
 
-	return stdout.String(), nil
+	return stdout.String(), stderr.String(), err
 }
 
 // tool runs a command in dir for its verdict alone.
@@ -877,19 +887,6 @@ func (c *checker) squawkConfig() string {
 	}
 
 	return os.DevNull
-}
-
-func (c *checker) migrations(ctx context.Context) error {
-	return c.overJudged(ctx, "SQL migration", sqlMigration, squawkIgnore, "squawk", "--config", c.squawkConfig(), "--reporter", "gcc")
-}
-
-func (c *checker) migrationSafety(context.Context) error {
-	files := c.matched(sqlMigration)
-	if len(files) == 0 {
-		return inapplicable("the repository has no SQL migration")
-	}
-
-	return checkMigrations(c.repo, files)
 }
 
 func sqlcConfig(file string) bool {

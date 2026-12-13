@@ -199,7 +199,6 @@ func TestCheckFindsOneDefectPerTool(t *testing.T) {
 		{"hidden text", "skills/demo/SKILL.md", "---\nname: demo\ndescription: Example skill.\n---\n\n# Demo\n\nBody.\U000E0041\n"},
 		{"hidden text", "AGENTS.md", "# Agents\n\nRun the tests.\u200b\n"},
 		{"squawk", "migrations/002_idx.sql", "-- +goose Up\nCREATE INDEX idx_users_email ON users (email);\n"},
-		{"migrations", "migrations/002_trunc.sql", "-- +goose Up\nSET lock_timeout = '1s';\nSET statement_timeout = '5s';\nTRUNCATE TABLE users;\n"},
 		{"sqlc", "sql/query.sql", "-- name: GetUser :one\nSELECT missing_col FROM users WHERE id = $1;\n"},
 		{"buf", "proto/acme/v1/item.proto", "syntax = \"proto3\";\n\npackage acme.v1;\n\nmessage item {\n  string id = 1;\n}\n"},
 		{"buf", "proto/acme/v1/item.proto", "syntax = \"proto3\";\n\npackage acme.v1;\n\nmessage Item {\nstring id=1;\n}\n"},
@@ -331,7 +330,7 @@ func TestCheckSkipsWhatIsNotThere(t *testing.T) {
 		t.Fatalf("kit check -fast: %v\n%s", err, out.String())
 	}
 
-	for _, step := range []string{"lychee", "rumdl", "skills", "hidden text", "actionlint", "zizmor", "shellcheck", "shfmt", "hadolint", "checkmake", "squawk", "migrations", "sqlc", "buf"} {
+	for _, step := range []string{"lychee", "rumdl", "skills", "hidden text", "actionlint", "zizmor", "shellcheck", "shfmt", "hadolint", "checkmake", "squawk", "sqlc", "buf"} {
 		if !strings.Contains(out.String(), "skip  "+step+": ") {
 			t.Errorf("%s was not skipped:\n%s", step, out.String())
 		}
@@ -831,6 +830,55 @@ func TestValidateCommitMessage(t *testing.T) {
 			}
 
 			wantError(t, err, tc.want)
+		})
+	}
+}
+
+// TestSquawkReadsMigrationsAsGooseRuns checks the Up section alone, inside a
+// transaction unless the file says NO TRANSACTION, and reports lines from 1.
+func TestSquawkReadsMigrationsAsGooseRuns(t *testing.T) {
+	t.Parallel()
+
+	const timeouts = "SET lock_timeout = '1s';\nSET statement_timeout = '5s';\n"
+
+	tests := []struct {
+		name, content, want string
+	}{
+		{"a down section that drops", "-- +goose Up\nCREATE TABLE IF NOT EXISTS items (id bigint PRIMARY KEY);\n\n-- +goose Down\nDROP TABLE items;\n", ""},
+		{"a concurrent index outside a transaction", "-- +goose NO TRANSACTION\n-- +goose Up\n" + timeouts +
+			"CREATE INDEX CONCURRENTLY IF NOT EXISTS idx_users_email ON users (email);\n", ""},
+		{"a concurrent index in a transaction", "-- +goose Up\n" + timeouts +
+			"CREATE INDEX CONCURRENTLY IF NOT EXISTS idx_users_email ON users (email);\n", "migrations/002.sql:4:14: ban-concurrent-index-creation-in-transaction"},
+		{"a drop in the up section", "-- +goose Up\n" + timeouts + "DROP TABLE IF EXISTS users;\n\n-- +goose Down\n", "migrations/002.sql:4:1: ban-drop-table"},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+
+			files := passing()
+			files["migrations/002.sql"] = tt.content
+			dir := repository(t, ".", files)
+
+			c, err := newChecker(t.Context(), dir, true, false)
+			if err != nil {
+				t.Fatalf("read the repository: %v", err)
+			}
+
+			var out bytes.Buffer
+
+			err = c.run(t.Context(), only("squawk"), &out)
+			if tt.want == "" {
+				if err != nil {
+					t.Fatalf("squawk: %v, want a pass\n%s", err, out.String())
+				}
+
+				return
+			}
+
+			if err == nil || !strings.Contains(out.String(), tt.want) {
+				t.Errorf("squawk: %v, want a failure with %q\n%s", err, tt.want, out.String())
+			}
 		})
 	}
 }

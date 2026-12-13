@@ -103,8 +103,7 @@ The class comes from a closed list, so a count means something: `go tool kit fin
 | `shellcheck`, `shfmt` | A bug or the wrong layout in a shell script, found by extension or by its first line. | yes |
 | `hadolint` | A `Dockerfile`, `Dockerfile.<name>` or `<name>.Dockerfile` that breaks a rule of any level, style included. | yes |
 | `checkmake` | A `Makefile`, `GNUmakefile` or `.mk` file that breaks a rule. | yes |
-| `squawk` | An unsafe PostgreSQL migration DDL or lock pattern in `migrations/*.sql` or `drizzle/*.sql`. | yes |
-| `migrations` | A destructive expand/contract DDL (`DROP TABLE`, `DROP COLUMN`, `TRUNCATE`, `RENAME`, `ALTER COLUMN ... TYPE`, `ADD COLUMN ... NOT NULL` without `DEFAULT`) in the Up section of `migrations/*.sql` or `drizzle/*.sql` without `-- contract-ok: <reason>`. | yes |
+| `squawk` | An unsafe PostgreSQL migration in `migrations/*.sql` or `drizzle/*.sql`: a lock or rewrite, a missing timeout, or a change that breaks running code (a drop, a rename, a type change, a required column). It reads the migration as goose runs it: the Up section alone, inside a transaction unless the file says `-- +goose NO TRANSACTION`. | yes |
 | `sqlc` | A query or rule error found offline by `sqlc vet --no-remote` when `sqlc.yaml` exists. | yes |
 | `buf` | A Protocol Buffers lint or formatting issue (`buf lint`, `buf format -d --exit-code`) when `buf.yaml` exists. | yes |
 | `go mod tidy` | `go mod tidy -diff` shows a change to `go.mod` or `go.sum`. | |

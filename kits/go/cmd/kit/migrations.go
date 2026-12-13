@@ -1,183 +1,148 @@
 package main
 
 import (
+	"context"
+	"encoding/json/v2"
 	"errors"
 	"fmt"
 	"os"
-	"regexp"
+	"path/filepath"
 	"strings"
 )
 
-var (
-	gooseDownLine = regexp.MustCompile(`(?i)^\s*--\s*\+goose\s+down\b`)
-	contractOKTag = regexp.MustCompile(`(?i)--\s*contract-ok\s*:\s*(.*)$`)
+// squawkFinding is one entry of squawk's JSON report. Its lines and columns
+// count from 0.
+type squawkFinding struct {
+	File     string `json:"file"`
+	Line     int    `json:"line"`
+	Column   int    `json:"column"`
+	Level    string `json:"level"`
+	Message  string `json:"message"`
+	RuleName string `json:"rule_name"`
+}
 
-	contractRules = []struct {
-		pattern *regexp.Regexp
-		why     string
-	}{
-		{
-			regexp.MustCompile(`(?i)\bdrop\s+table\b`),
-			"DROP TABLE breaks running code during rolling deploys; split expand/contract or add `-- contract-ok: <reason>`",
-		},
-		{
-			regexp.MustCompile(`(?i)\bdrop\s+column\b`),
-			"DROP COLUMN breaks running code still reading the column; split expand/contract or add `-- contract-ok: <reason>`",
-		},
-		{
-			regexp.MustCompile(`(?i)\btruncate\b`),
-			"TRUNCATE destroys table data and takes ACCESS EXCLUSIVE lock; add `-- contract-ok: <reason>` if intentional",
-		},
-		{
-			regexp.MustCompile(`(?i)\brename\s+(column|to)\b`),
-			"RENAME breaks running code referencing the old name; expand with a new name first or add `-- contract-ok: <reason>`",
-		},
-		{
-			regexp.MustCompile(`(?i)\balter\s+column\b[^;]*\btype\b`),
-			"ALTER COLUMN ... TYPE rewrites the table under lock; add a new column or `-- contract-ok: <reason>`",
-		},
+// migrations runs squawk on each migration as goose runs it: the Up section
+// alone, inside a transaction unless the file says NO TRANSACTION. A Down
+// section undoes its Up section, so a drop there is expected. A migration
+// with no goose annotation is read whole, inside a transaction.
+func (c *checker) migrations(ctx context.Context) error {
+	files := c.matched(sqlMigration)
+	if len(files) == 0 {
+		return inapplicable("the repository has no SQL migration")
 	}
 
-	addNotNullStmt = regexp.MustCompile(`(?i)\badd\s+(?:column\s+)?(?:if\s+not\s+exists\s+)?\S+\s+[^;]*\bnot\s+null\b`)
-	hasDefaultWord = regexp.MustCompile(`(?i)\bdefault\b`)
-)
+	// squawk reads copies of the Up sections, at the same paths, so its
+	// excluded_paths and its report name the files as they are.
+	dir, err := os.MkdirTemp("", "kit-squawk-")
+	if err != nil {
+		return fmt.Errorf("make a folder for the Up sections: %w", err)
+	}
 
-// checkMigrations enforces expand/contract safety on SQL migration files.
-// Goose `-- +goose Down` sections are skipped so rollback scripts can drop
-// objects they created.
-func checkMigrations(repo string, files []string) error {
-	root, err := os.OpenRoot(repo)
+	err = c.squawkUpSections(ctx, dir, files)
+
+	return errors.Join(c.judgeLines(files, squawkIgnore), err, os.RemoveAll(dir))
+}
+
+func (c *checker) squawkUpSections(ctx context.Context, dir string, files []string) error {
+	repo, err := os.OpenRoot(c.repo)
 	if err != nil {
 		return fmt.Errorf("open the repository: %w", err)
 	}
 
-	var problems []string
+	sections, err := os.OpenRoot(dir)
+	if err != nil {
+		return errors.Join(fmt.Errorf("open the folder for the Up sections: %w", err), repo.Close())
+	}
+
+	var inTransaction, alone []string
 
 	for _, file := range files {
-		data, readErr := root.ReadFile(file)
+		data, readErr := repo.ReadFile(file)
 		if readErr != nil {
-			return errors.Join(fmt.Errorf("read %s: %w", file, readErr), root.Close())
+			return errors.Join(fmt.Errorf("read %s: %w", file, readErr), repo.Close(), sections.Close())
 		}
 
-		problems = append(problems, checkMigrationContent(file, string(data))...)
-	}
+		up, transaction := gooseUp(string(data))
 
-	closeErr := root.Close()
-	if len(problems) > 0 {
-		return errors.Join(errors.New(strings.Join(problems, "\n")), closeErr)
-	}
-
-	return closeErr
-}
-
-type sqlStmt struct {
-	startLine int
-	sql       string
-	approved  bool
-	bareTag   int
-}
-
-func checkMigrationContent(file, content string) []string {
-	var problems []string
-
-	for _, stmt := range parseUpStatements(content) {
-		if stmt.bareTag > 0 {
-			problems = append(problems, fmt.Sprintf("%s:%d: `-- contract-ok:` requires a non-empty reason", file, stmt.bareTag))
+		writeErr := sections.MkdirAll(filepath.Dir(file), 0o750)
+		if writeErr == nil {
+			writeErr = sections.WriteFile(file, []byte(up), 0o600)
 		}
 
-		if stmt.approved {
+		if writeErr != nil {
+			return errors.Join(fmt.Errorf("copy the Up section of %s: %w", file, writeErr), repo.Close(), sections.Close())
+		}
+
+		// A name is passed with ./ before it: a file called --version is a file.
+		if transaction {
+			inTransaction = append(inTransaction, "./"+file)
+		} else {
+			alone = append(alone, "./"+file)
+		}
+	}
+
+	problems := []error{repo.Close(), sections.Close()}
+	if len(inTransaction) > 0 {
+		problems = append(problems, c.squawk(ctx, dir, "--assume-in-transaction", inTransaction))
+	}
+
+	if len(alone) > 0 {
+		problems = append(problems, c.squawk(ctx, dir, "--no-assume-in-transaction", alone))
+	}
+
+	return errors.Join(problems...)
+}
+
+// gooseUp returns what goose runs of a migration going up, and whether it
+// runs it in a transaction. goose reads an annotation from any comment line
+// that holds +goose, in any case.
+func gooseUp(content string) (string, bool) {
+	lines := strings.SplitAfter(content, "\n")
+	up, transaction := content, true
+	cut := false
+
+	for i, line := range lines {
+		if !strings.HasPrefix(strings.TrimSpace(line), "--") || !strings.Contains(line, "+goose") {
 			continue
 		}
 
-		problems = append(problems, checkContractStatement(file, stmt)...)
-	}
+		annotation := strings.TrimSpace(strings.Replace(strings.ReplaceAll(line, "--", ""), "+goose", "", 1))
 
-	return problems
-}
-
-type stmtParser struct {
-	stmts       []sqlStmt
-	buf         strings.Builder
-	startLine   int
-	approved    bool
-	bareTagLine int
-}
-
-func (p *stmtParser) flush() {
-	text := strings.TrimSpace(p.buf.String())
-	if text != "" || p.bareTagLine > 0 {
-		p.stmts = append(p.stmts, sqlStmt{
-			startLine: p.startLine,
-			sql:       text,
-			approved:  p.approved,
-			bareTag:   p.bareTagLine,
-		})
-	}
-
-	p.buf.Reset()
-	p.startLine = 0
-	p.approved = false
-	p.bareTagLine = 0
-}
-
-func (p *stmtParser) addLine(lineNum int, rawLine string) {
-	if m := contractOKTag.FindStringSubmatch(rawLine); m != nil {
-		if strings.TrimSpace(m[1]) == "" {
-			p.bareTagLine = lineNum
-		} else {
-			p.approved = true
+		switch {
+		case strings.EqualFold(annotation, "NO TRANSACTION"):
+			transaction = false
+		case strings.EqualFold(annotation, "Down") && !cut:
+			up, cut = strings.Join(lines[:i], ""), true
 		}
 	}
 
-	code, _, _ := strings.Cut(rawLine, "--")
-	parts := strings.Split(code, ";")
-	for idx, part := range parts {
-		if trimmed := strings.TrimSpace(part); trimmed != "" {
-			if p.startLine == 0 {
-				p.startLine = lineNum
-			}
-
-			if p.buf.Len() > 0 {
-				p.buf.WriteByte(' ')
-			}
-
-			p.buf.WriteString(trimmed)
-		}
-
-		if idx < len(parts)-1 {
-			p.flush()
-		}
-	}
+	return up, transaction
 }
 
-func parseUpStatements(content string) []sqlStmt {
-	var p stmtParser
-
-	for i, rawLine := range strings.Split(content, "\n") {
-		if gooseDownLine.MatchString(rawLine) {
-			break
-		}
-
-		p.addLine(i+1, rawLine)
+func (c *checker) squawk(ctx context.Context, dir, transaction string, files []string) error {
+	config := c.squawkConfig()
+	if config != os.DevNull {
+		config = filepath.Join(c.repo, config)
 	}
 
-	p.flush()
+	args := append([]string{"--config", config, "--reporter", "json", transaction}, files...)
 
-	return p.stmts
-}
+	// squawk exits 1 when it finds something, so its report is read either way.
+	stdout, stderr, err := command(ctx, dir, "", "squawk", args...)
 
-func checkContractStatement(file string, stmt sqlStmt) []string {
-	var problems []string
-
-	for _, rule := range contractRules {
-		if rule.pattern.MatchString(stmt.sql) {
-			problems = append(problems, fmt.Sprintf("%s:%d: %s", file, stmt.startLine, rule.why))
-		}
+	var findings []squawkFinding
+	if jsonErr := json.Unmarshal([]byte(stdout), &findings); jsonErr != nil {
+		return errors.Join(err, errors.New(strings.TrimSpace(stdout+"\n"+stderr)))
 	}
 
-	if addNotNullStmt.MatchString(stmt.sql) && !hasDefaultWord.MatchString(stmt.sql) {
-		problems = append(problems, fmt.Sprintf("%s:%d: ADD COLUMN ... NOT NULL without DEFAULT breaks running instances; add a DEFAULT or backfill first, or annotate `-- contract-ok: <reason>`", file, stmt.startLine))
+	var lines []string
+	for _, f := range findings {
+		lines = append(lines, fmt.Sprintf("%s:%d:%d: %s: %s", f.File, f.Line+1, f.Column+1, f.RuleName, f.Message))
 	}
 
-	return problems
+	if len(lines) > 0 {
+		return errors.New(strings.Join(lines, "\n"))
+	}
+
+	return err
 }

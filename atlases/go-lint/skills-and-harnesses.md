@@ -44,7 +44,7 @@ Every rule class appearing across the Go skill repositories above, [analyzers.md
 | `context.Background()`/`TODO()` inside non-`main` helpers in `main.go` | `samber/golang-context`, `cxuu/golang-skills` | Partial (`forbidigo` allows all of `main.go`) | Custom `go/analysis` analyzer (`mainrootctx`) |
 | Dropped `pgconn.CommandTag` row count on `UPDATE`/`DELETE` or `:execresult` calls | `samber/golang-database` | No | Custom `go/analysis` analyzer (`pgxrowsaffected`) |
 | Logging whole structs, `http.Header`, or raw query strings (`r.URL.String()`, `r.URL.RawQuery`) via `slog` | `samber/golang-security`, Datadog `telemetrysafety`, CockroachDB `fmtsafe` | No | Custom `go/analysis` analyzer (`slogsafe`) |
-| Postgres migration lock/DDL hazards and expand/contract breaks | `timescale/pg-aiguide`, Mattermost `concurrentIndex` | No | `squawk` CLI (`v2.75.0`) + migration expand/contract guard |
+| Postgres migration lock/DDL hazards and expand/contract breaks | `timescale/pg-aiguide`, Mattermost `concurrentIndex` | No | `squawk` CLI (`v2.75.0`) on each migration's Up section |
 | SQL queries checked against schema and custom query rules | `sqlc` ecosystem | No | `sqlc vet` (`v1.31.1`) |
 | Protobuf style, formatting, and breaking wire changes | Buf ecosystem, [oss-findings.md](oss-findings.md) | No | `buf lint` / `buf format` (`v1.76.0`) |
 | Markdown broken local links and formatting/structure | Repo documentation checks | No | `lychee --offline` + `rumdl` (`v0.4.1`) |

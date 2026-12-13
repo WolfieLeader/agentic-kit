@@ -86,6 +86,20 @@ This holds for every kit, not only TypeScript. The Go kit's picks and bans are i
 
 Decided:
 
+Every kit, for the shell (pinned by checksum in [tools/tools.tsv](tools/tools.tsv), named in each kit's agent file):
+
+| Job | Pick | Instead of |
+| --- | --- | --- |
+| Search text | `rg` (ripgrep) | `grep -r` |
+| Find files | `fd` | `find` |
+| Read and edit JSON | `jq` | `sed`, `awk` or `grep` on JSON |
+| Read and edit YAML | `yq` | `sed`, `awk` or `grep` on YAML |
+| Search and rewrite code by syntax | `ast-grep` | regular expressions over code |
+| GitHub | `gh` | `curl` against the API |
+| Secrets in the repository | `gitleaks` | hand-rolled patterns |
+| Known-vulnerable dependencies | `osv-scanner` (and `govulncheck` for Go) | none |
+| Code size | `scc` | `wc -l` |
+
 Where the pick depends on the TypeScript style, the table gives both: a project is Effect or plain, and gets the picks of its style only.
 
 | Job | Plain TypeScript | Effect style | Notes |

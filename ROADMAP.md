@@ -77,6 +77,8 @@ Decided, one tool per job. `kit check` fails when a refused tool's configuration
 
 A kit is opinionated about every job a project hires a dependency or a provider for: one pick per job, and the alternatives refused. The kit tells agents the pick in its agent file and enforces it where a check can: a refused dependency, import, configuration file or lockfile fails `kit check`. A project's dependency list is the picks and nothing that duplicates one.
 
+This holds for every kit, not only TypeScript. The Go kit's picks and bans are in [its README](kits/go/README.md) (the stack, and choices such as valkey-go or go-redis by server). Docker, Kubernetes, Terraform, SQL, CI and the rest each get a picks table from their atlas. A job with no pick is a gap to settle, not a free choice.
+
 Decided:
 
 Where the pick depends on the TypeScript style, the table gives both: a project is Effect or plain, and gets the picks of its style only.
@@ -87,12 +89,12 @@ Where the pick depends on the TypeScript style, the table gives both: a project 
 | PostgreSQL driver | Drizzle's own client, `drizzle-orm/postgres` (`connect`, `drizzle`; migrations through `drizzle-orm/postgres/migrator`) | same: plain Drizzle on its own driver, not Drizzle's Effect driver | Decided by the owner. Shipped in `drizzle-orm` 1.0.0-rc.6 (`postgres/index.d.ts`). Refused: `pg`, `postgres`, `@neondatabase/serverless`, and the `drizzle-orm/node-postgres`, `drizzle-orm/postgres-js` and `drizzle-orm/effect-postgres` adapters. |
 | Schema | Zod 4.6: `zod` on the server, `zod/mini` in browser bundles where size counts | Zod, as in plain; Effect Schema is allowed too | The owner prefers Zod in both styles. Effect's HTTP API takes its endpoint schemas as Effect `Schema` values (TypeScript atlas, `layers.md`), so an Effect project may use Effect Schema there. No third validator. |
 
-Open, each settled by an atlas with evidence, per layer where the answer differs:
+Open, for every kit, each settled by an atlas with evidence, per layer and language where the answer differs:
 
 - HTTP server: Hono, or Effect's HTTP server.
 - HTTP client: `fetch`, axios, or Effect's HTTP client; on React Native, Expo's `fetch` or Nitro Fetch.
-- Data and infrastructure clients: Valkey and Redis clients, document, edge-SQL, search and analytics stores, job queues, object storage, migration runner.
-- Service providers: hosting and cloud, managed databases and caches, authentication, email, payments, observability, product analytics and feature flags, LLM APIs.
+- Data and infrastructure clients: Valkey and Redis clients; document (MongoDB), edge-SQL, search, analytics and vector stores; brokers (Kafka, NATS, RabbitMQ, cloud queues), job queues and durable workflows; object storage; migration runner.
+- Service providers: hosting and cloud, managed databases, caches and brokers, secrets management, authentication, email, payments, logs, traces, metrics and errors, product analytics and feature flags, LLM APIs, object storage and CDN, DNS and container registries.
 - Application libraries: logging, dates and time, IDs, configuration, password hashing, tokens, money, retries, CLIs, testing.
 
 ## Beyond linting

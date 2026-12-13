@@ -4,7 +4,7 @@ agentic-kit gives coding agents what they need to build a project to a high stan
 
 ## How it is built
 
-- **Start slim.** The list below is a map, not a promise to build everything at once. One kit is finished, tested and useful before the next one starts.
+- **Shared core first, then kits in parallel.** The list below is a map, not a promise to build everything at once. What every kit uses lands first and alone: one `kit` binary, the language-neutral steps, the agent guard and the agent harness. After it, kits are built side by side, each in its own folder, and each is finished, tested and useful before it is marked done.
 - **Atlas first.** An [atlas](atlases/README.md) records what public projects and companies do, with sources. A [kit](kits/README.md) makes decisions and cites the atlas for each one. No kit is written before its atlas.
 - **Newest release only.** A kit targets the newest stable release of its language, runtime and frameworks, and uses everything that release has. Older releases are not supported.
 - **Opinionated.** One pick per job: a library, a tool, a way to do it. What the pick replaces is banned, and the ban's message names the pick. An agent with two ways to do something uses both. Where the pick depends on what a project runs, the project chooses one, and the other is banned.
@@ -20,12 +20,13 @@ Targets were the newest stable releases on 2026-12-10.
 | Kit | Targets | Axes and layers | Atlas |
 | --- | --- | --- | --- |
 | [Go](kits/go/README.md) | Go 1.27 (`go1.27.5`), golangci-lint 2.16 | Role: service, library, CLI. One stack for every role. | [go-lint](atlases/go-lint/README.md) |
-| TypeScript | Node 26, TypeScript 7, React 19, Astro 7, Effect 4.2, Zod 4.6 | Runtime: Node, Cloudflare Workers, Convex, Bun, browser, Expo (React Native), NitroUI (experimental). UI: React, Vue, Svelte, SolidJS, Effect UI (experimental). Framework: Astro, Next.js, TanStack Start, SvelteKit, Nuxt. Role: service, web app, mobile app, library, CLI. Style: Effect. | not started |
-| HTML | HTML, HTMX 2 | Documents and templates; HTMX attributes. | not started |
+| TypeScript | Node 26, TypeScript 7, React 19, Astro 7, Effect 4.2, Zod 4.6 | Runtime: Node, Cloudflare Workers, Convex, Bun, browser, Expo (React Native), NitroUI (experimental). UI: React, Vue, Svelte, SolidJS, Effect UI (experimental). Framework: Astro, Next.js, TanStack Start, SvelteKit, Nuxt. Role: service, web app, mobile app, library, CLI. Style: Effect. | in progress |
+| HTML and CSS | HTML, HTMX 2, CSS, Tailwind 4 | Documents and templates; HTMX attributes; stylesheets. | in progress |
+| Markdown | Markdown, MDX | Docs, agent instruction files and skills. | in progress |
 | SQL | PostgreSQL first | Dialect: PostgreSQL, MySQL, SQLite. Kind: migrations, queries. | not started |
-| Docker | Set by the atlas. | Dockerfiles, Compose files. | not started |
-| Kubernetes | Set by the atlas. | Manifests, Helm charts. | not started |
-| Terraform | Set by the atlas. | Modules, providers, plans. | not started |
+| Docker | Set by the atlas. | Dockerfiles, Compose files. | in progress |
+| Kubernetes | Set by the atlas. | Manifests, Helm charts. | in progress |
+| Terraform | Set by the atlas. | Modules, providers, plans. | in progress |
 | Rust, Python, Swift, Kotlin | Set by each atlas. | Set by each atlas. | not started |
 
 SQL appears twice: as its own kit for migration and query files, and inside each language kit as rules for how code uses a database.
@@ -82,31 +83,38 @@ A kit has one pick per job. These are known choices the TypeScript atlas has to 
 
 ## Order
 
-Now:
+Done:
 
 1. Go kit: decisions for all 115 golangci-lint linters, the stack, a profile per role, fixtures and CI.
 2. Tools for agents: the Brewfile and the Ubuntu installer.
 3. Kit sync for Go: a project's own exceptions, and a drift check.
 4. Check entrypoint and git hooks, with the dependency scan, the secret scan, the build-file linters and a spelling check over every file.
 
-Next:
+Also done: the agent guard, the Go custom analyzers, and the external skills catalog with its `SKILL.md` validator.
 
-5. Agent guard.
-6. Go custom analyzers, and rules for how Go code uses SQL.
-7. TypeScript atlas, which settles the open picks.
-8. TypeScript kit, one slice at a time: base, Node, Cloudflare Workers, React and Effect first.
+Now, in parallel (research only, so nothing conflicts):
+
+5. Atlases: TypeScript (which settles the open picks), Docker, Kubernetes, Terraform, GitHub Actions, HTML and CSS, Markdown; then SQL and security (SAST and SCA).
+
+Now, alone (every kit builds on it):
+
+6. Shared core: one Go module and one `kit` binary (the analyzers and the guard fold in); the language-neutral steps run without a `go.mod`; `kit check` stays offline and gives the same answer every run, and `kit audit` runs what asks the network (vulnerability and licence databases, online workflow audits); `kit sync` writes the agent harness (settings, hooks, MCP servers, `AGENTS.md`), a CI workflow and branch rules; pinned tools are checked by version on every platform.
+
+Then, in parallel, each after its atlas:
+
+7. TypeScript kit, one slice at a time: base, Node, Cloudflare Workers, React and Effect first.
+8. SQL kit: migrations (squawk with every rule decided, suppressions, immutability, ordering) and queries.
+9. Docker, Kubernetes and Terraform kits.
+10. HTML, CSS and Markdown kits.
 
 Later:
 
-9. The second TypeScript slice: Convex, Bun, the browser, Expo, Astro, Next.js, TanStack Start, Vue with Nuxt, Svelte with SvelteKit and SolidJS; then the experimental layers, NitroUI and Effect UI.
-10. SQL atlas and kit.
-11. HTML kit.
-12. Docker, Kubernetes and Terraform: an atlas and a kit each.
-13. Skills and reviewer agents.
-14. Validation rules for Go and TypeScript.
-15. Atlases for serverless and workers, cloud SDKs and data stores.
-16. Project structure and the wiki.
-17. The next languages: Rust, Python, Swift, Kotlin.
+11. The second TypeScript slice: Convex, Bun, the browser, Expo, Astro, Next.js, TanStack Start, Vue with Nuxt, Svelte with SvelteKit and SolidJS; then the experimental layers, NitroUI and Effect UI.
+12. Skills and reviewer agents.
+13. Validation rules for Go and TypeScript.
+14. Atlases for serverless and workers, cloud SDKs and data stores.
+15. Project structure and the wiki.
+16. The next languages: Rust, Python, Swift, Kotlin.
 
 Nothing on this page is dropped. The order only says what is built first.
 

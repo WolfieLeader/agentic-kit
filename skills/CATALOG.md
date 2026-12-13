@@ -1,6 +1,6 @@
 # External Skills and Agents Catalog
 
-Curated public skill and agent repositories worth consulting or selectively adopting alongside `agentic-kit`. Metadata verified on 2026-12-10; research notes and rule-to-enforcement extractions live in [atlases/go-lint/skills-and-harnesses.md](../atlases/go-lint/skills-and-harnesses.md).
+Curated public skill and agent repositories worth consulting or selectively adopting alongside `agentic-kit`. Metadata verified on 2026-12-10 (the `temper` and `tankpkg` rows on 2026-12-13); research notes and rule-to-enforcement extractions live in [atlases/go-lint/skills-and-harnesses.md](../atlases/go-lint/skills-and-harnesses.md).
 
 ## Go debugging, profiling, and idioms
 
@@ -23,6 +23,8 @@ Curated public skill and agent repositories worth consulting or selectively adop
 | [addyosmani/agent-skills](https://github.com/addyosmani/agent-skills) | MIT | Production engineering skills for API design, security checklists, performance, observability, and frontend UI. | Architecture and web/UI design checklists alongside language-specific linters. |
 | [obra/superpowers](https://github.com/obra/superpowers) | MIT | Structured engineering workflow skills: systematic debugging, verification before completion, planning, and receiving code review. | Process discipline for complex multi-PR changes. |
 | [timescale/pg-aiguide](https://github.com/timescale/pg-aiguide) | Apache-2.0 | PostgreSQL indexing, schema, migration, and query-safety skills plus an MCP documentation server. | Deep PostgreSQL schema/query design paired with `squawk`, `sqlc`, and `kit check`'s `migrations` guard. |
+| [bookingcom/temper](https://github.com/bookingcom/temper) | Apache-2.0 | Claude Code plugin with a Python standard-library CLI (read at commit `9cb7ce2`). Intent, plan, build, review, check and finish, with three human approvals. Each test must fail before it passes, and a script judges every check from recorded evidence. A `PreToolUse` hold denies project edits until the plan is approved, a `pre-commit` gate refuses commits while a check fails, and a failed check gets at most two agent retries. | Reference design for evidence-judged gates and plan-approval holds. Its hooks fail open and its README says it is not a sandbox, so `agent-guard` and `kit check` stay the enforcement. |
+| [tankpkg/packages](https://github.com/tankpkg/packages) ([`@tank/bulletproof`](https://www.tankpkg.dev/skills/%40tank/bulletproof)) | MIT | 131 skills, each with a `tank.json` permission manifest (read at commit `cde3054`). `@tank/bulletproof` (registry v1.1.0) joins intent-driven development (`skills/idd`: `INTENT.md`, critique, section locking, drift checks) with real-system BDD end-to-end tests (`skills/bdd-e2e-testing`). The repository has no `bulletproof` folder; its bridge between the two is `skills/idd-bdd-pack`. | The intent, failing scenario, code loop for features. Its "no mocking" rule conflicts with the kit's `go.uber.org/mock` pick, and its `name: "@tank/..."` frontmatter fails the `SKILL.md` validator: rename it when vendoring. |
 
 ## Adoption checklist
 

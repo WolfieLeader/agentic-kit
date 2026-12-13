@@ -77,6 +77,11 @@ Decided, one tool per job. `kit check` fails when a refused tool's configuration
 
 A kit is opinionated about every job a project hires a dependency or a provider for: one pick per job, and the alternatives refused. The kit tells agents the pick in its agent file and enforces it where a check can: a refused dependency, import, configuration file or lockfile fails `kit check`. A project's dependency list is the picks and nothing that duplicates one.
 
+Two rules shape every pick:
+
+- **The platform first.** The language's standard library or the platform's built-in when it does the job (Go `log/slog`, Web APIs on Workers). On a platform, its own SDK, binding and CLI, not a compatibility layer: the R2 binding on Cloudflare, not the AWS S3 SDK pointed at R2; the `cf` CLI where it covers the job, not wrangler.
+- **No layer that is not needed.** OpenTelemetry only where a project needs it: one vendor with a native SDK, or the standard library writing JSON logs a backend ingests, needs no OpenTelemetry.
+
 This holds for every kit, not only TypeScript. The Go kit's picks and bans are in [its README](kits/go/README.md) (the stack, and choices such as valkey-go or go-redis by server). Docker, Kubernetes, Terraform, SQL, CI and the rest each get a picks table from their atlas. A job with no pick is a gap to settle, not a free choice.
 
 Decided:
@@ -93,8 +98,8 @@ Open, for every kit, each settled by an atlas with evidence, per layer and langu
 
 - HTTP server: Hono, or Effect's HTTP server.
 - HTTP client: `fetch`, axios, or Effect's HTTP client; on React Native, Expo's `fetch` or Nitro Fetch.
-- Data and infrastructure clients: Valkey and Redis clients; document (MongoDB), edge-SQL, search, analytics and vector stores; brokers (Kafka, NATS, RabbitMQ, cloud queues), job queues and durable workflows; object storage; migration runner.
-- Service providers: hosting and cloud, managed databases, caches and brokers, secrets management, authentication, email, payments, logs, traces, metrics and errors, product analytics and feature flags, LLM APIs, object storage and CDN, DNS and container registries.
+- Data and infrastructure clients: Valkey and Redis clients; document (MongoDB), edge-SQL, search, analytics, vector and graph stores; brokers (Kafka, NATS, RabbitMQ, cloud queues), job queues and durable workflows; object storage; migration runner.
+- Service providers: hosting and cloud, managed databases, caches and brokers, secrets management, authentication, email, payments, logs, traces, metrics and errors, product analytics and feature flags, LLM APIs, object storage and CDN, DNS and container registries; per platform, its SDKs and CLI.
 - Application libraries: logging, dates and time, IDs, configuration, password hashing, tokens, money, retries, CLIs, testing.
 
 ## Beyond linting

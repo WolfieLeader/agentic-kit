@@ -73,12 +73,24 @@ Decided, one tool per job. `kit check` fails when a refused tool's configuration
 | Packages | pnpm, with release age, trust policy and reviewed build scripts on | npm, Yarn and Bun lockfiles |
 | Monorepo tasks | pnpm workspaces with Turborepo | Nx, Lerna, Rush |
 
-## Picks still open
+## Picks
 
-A kit has one pick per job. These are known choices the TypeScript atlas has to settle with evidence, per layer where the answer differs:
+A kit is opinionated about every job a project hires a dependency or a provider for: one pick per job, and the alternatives refused. The kit tells agents the pick in its agent file and enforces it where a check can: a refused dependency, import, configuration file or lockfile fails `kit check`. A project's dependency list is the picks and nothing that duplicates one.
+
+Decided:
+
+| Job | Pick | Notes |
+| --- | --- | --- |
+| SQL in TypeScript | Drizzle ORM 1.0 (`drizzle-orm` 1.0.0-rc.6, with drizzle-kit for migrations) | Approved by the owner on the release candidate. |
+| Schema in TypeScript | Zod 4.6: `zod` on the server, `zod/mini` in browser bundles where size counts | One schema library; no second validator. |
+
+Open, each settled by an atlas with evidence, per layer where the answer differs:
 
 - HTTP server: Hono, or Effect's HTTP server.
 - HTTP client: `fetch`, axios, or Effect's HTTP client; on React Native, Expo's `fetch` or Nitro Fetch.
+- Data and infrastructure clients: PostgreSQL driver, Valkey and Redis clients, job queues, object storage, migration runner.
+- Service providers: hosting and cloud, managed databases and caches, authentication, email, payments, observability, product analytics and feature flags, LLM APIs.
+- Application libraries: logging, dates and time, IDs, configuration, password hashing, tokens, money, retries, CLIs, testing.
 
 ## Beyond linting
 

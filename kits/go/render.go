@@ -22,7 +22,7 @@ const (
 )
 
 // Fixtures is the folder of the module that the profiles are tested on.
-const Fixtures = "fixtures"
+const Fixtures = "testdata/fixtures"
 
 // ProfilePath returns the generated configuration file of a role, relative to
 // the kit's folder.

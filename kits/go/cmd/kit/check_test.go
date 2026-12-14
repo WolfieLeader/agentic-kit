@@ -5,6 +5,7 @@ import (
 	"cmp"
 	"crypto/sha256"
 	"encoding/hex"
+	"errors"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -40,6 +41,7 @@ func passing() map[string]string {
 		"sqlc.yaml":                "version: \"2\"\nsql:\n  - engine: postgresql\n    queries: sql/query.sql\n    schema: sql/schema.sql\n    gen:\n      go:\n        package: db\n        out: internal/db\n        sql_package: pgx/v5\n",
 		"proto/buf.yaml":           "version: v2\nlint:\n  use:\n    - STANDARD\n",
 		"proto/acme/v1/item.proto": "syntax = \"proto3\";\n\npackage acme.v1;\n\nmessage Item {\n  string id = 1;\n}\n",
+		"testdata/sample/go.mod":   "module example.com/sample\n\ngo 1.27.0\n",
 	}
 }
 
@@ -192,6 +194,7 @@ func TestCheckFindsOneDefectPerTool(t *testing.T) {
 		step, file, content string
 	}{
 		{"kit sync", ".golangci.yml", "version: \"2\"\n"},
+		{"modules", "tools/go.mod", "module example.com/app/tools\n\ngo 1.27.0\n"},
 		{"golangci-lint", "lost.go", "package app\n\nimport \"os\"\n\n// Lost drops an error.\nfunc Lost() { os.Remove(\"x\") }\n"},
 		{"kit-vet", "timecmp.go", "package app\n\nimport \"time\"\n\n// Different compares two instants.\nfunc Different(a, b time.Time) bool { return a != b }\n"},
 		{"gitleaks", "deploy.env", "GITHUB_TOKEN=" + secret() + "\n"},
@@ -210,6 +213,7 @@ func TestCheckFindsOneDefectPerTool(t *testing.T) {
 		{"shellcheck", "build.sh", "#!/bin/sh\nset -eu\n\ngo build $1\n"},
 		{"shellcheck", "my build.sh", "#!/bin/sh\nset -eu\n\ngo build $1\n"},
 		{"shellcheck", "--version", "#!/bin/sh\nset -eu\n\ngo build $1\n"},
+		{"shellcheck", ".github/actions/setup/action.yml", "name: Setup\ndescription: Setup\nruns:\n  using: composite\n  steps:\n    - run: go build $1\n      shell: bash\n"},
 		{"typos", ".env.example", "# The port the server rec" + "ieves on.\nPORT=8080\n"},
 		{"hadolint", "tools/Dockerfile", "FROM scratch\nCOPY app /app\nRUN echo `date`\n"},
 		{"shfmt", "build.sh", "#!/bin/sh\nset -eu\n\nif [ \"${1:-}\" = fast ]; then\n    go build ./...\nfi\n"},
@@ -234,6 +238,7 @@ func TestCheckFindsOneDefectPerTool(t *testing.T) {
 		{"hadolint", "tools/Dockerfile", "FROM scratch\nCOPY app /app\n# hadolint ignore=SC2006\nRUN echo `date`\n"},
 		{"hadolint", "tools/Dockerfile", "# hadolint global ignore=SC2006\nFROM scratch\nCOPY app /app\nRUN echo `date`\n"},
 		{"shellcheck", "build.sh", "#!/bin/sh\n# shellcheck disable=SC2086\nset -eu\n\ngo build $1\n"},
+		{"shellcheck", ".github/actions/setup/action.yml", "name: Setup\ndescription: Setup\nruns:\n  using: composite\n  steps:\n    - run: |\n        # shellcheck disable=SC2086\n        go build $1\n      shell: bash\n"},
 		{"rumdl", "README.md", "# app\n\n<!-- rumdl-disable MD001 -->\n### Skipped heading level\n"},
 		{"rumdl", "README.md", "# app\n\n<!-- markdownlint-disable-next-line MD001 -->\n### Skipped heading level\n"},
 		{"squawk", "migrations/002_idx.sql", "-- +goose Up\n-- squawk-ignore-file\nCREATE INDEX idx_users_email ON users (email);\n"},
@@ -284,6 +289,109 @@ func TestCheckAllowsReasonedExceptions(t *testing.T) {
 	}
 }
 
+// TestCheckReadsWhatTheToolsRead plants, one at a time, an input that a tool
+// reads and the step used to pass over: a file under a name the step did not
+// match, or settings from outside the files the project reviews. Each step
+// must fail on it, and pass on the project's own settings.
+func TestCheckReadsWhatTheToolsRead(t *testing.T) {
+	const (
+		// latest breaks DL3007.
+		latest = "FROM ubuntu:latest\nCOPY app /app\nENTRYPOINT [\"/app\"]\n"
+		// targetless has no all, clean or test target, and declares no phony one.
+		targetless = "build:\n\tgo build ./...\n"
+		makeQuiet  = "[minphony]\ndisabled = true\n[phonydeclared]\ndisabled = true\n"
+		brokenLink = "# app\n\nSee [missing](./nope.md).\n"
+		// The word is misspelled here in two halves, so that this file has no misspelling.
+		misspelled = "rec" + "ieves"
+	)
+
+	tests := []struct {
+		name, step string
+		// files are written into the repository, home into the user's
+		// folder, and above into the folder that holds the repository.
+		files, home, above map[string]string
+		fails              bool
+	}{
+		{name: "a Containerfile", step: "hadolint", files: map[string]string{"Containerfile": latest}, fails: true},
+		{name: "a Dockerfile with a suffix", step: "hadolint", files: map[string]string{"deploy/Dockerfile-prod": latest}, fails: true},
+		{name: "a .dockerfile", step: "hadolint", files: map[string]string{"deploy/api.dockerfile": latest}, fails: true},
+		{name: "the ignore file of a Dockerfile", step: "hadolint", files: map[string]string{"Dockerfile.dockerignore": "*\n!app\n"}},
+		{name: "a source file named for Dockerfiles", step: "hadolint", files: map[string]string{"src/DockerfileBuilder.java": "class DockerfileBuilder {}\n"}},
+		{name: "the user's hadolint settings", step: "hadolint", home: map[string]string{".hadolint.yaml": "ignored: [DL3007]\n"}, files: map[string]string{"Dockerfile": latest}, fails: true},
+		{name: "hadolint told not to fail", step: "hadolint", files: map[string]string{".hadolint.yaml": "no-fail: true\n", "Dockerfile": latest}, fails: true},
+		{name: "a hadolint format that passes", step: "hadolint", files: map[string]string{".hadolint.yaml": "format: codeclimate\n", "Dockerfile": latest}, fails: true},
+		{
+			name: "hadolint settings it cannot parse", step: "hadolint", fails: true,
+			files: map[string]string{
+				".hadolint.yaml": "trustedRegistries: docker.io\n",
+				"Dockerfile":     "FROM example.com/app:1.0\nCOPY app /app\nENTRYPOINT [\"/app\"]\n",
+			},
+		},
+		{name: "the project's hadolint settings", step: "hadolint", files: map[string]string{".hadolint.yaml": "ignored: [DL3007]\n", "Dockerfile": latest}},
+		{name: "a makefile", step: "checkmake", files: map[string]string{"tools/makefile": targetless}, fails: true},
+		{name: "a .make file", step: "checkmake", files: map[string]string{"tools/rules.make": targetless}, fails: true},
+		{name: "the user's checkmake settings", step: "checkmake", home: map[string]string{"checkmake.ini": makeQuiet}, files: map[string]string{"Makefile": targetless}, fails: true},
+		{name: "the project's checkmake settings", step: "checkmake", files: map[string]string{"checkmake.ini": makeQuiet, "Makefile": targetless}},
+		{
+			name: "a sqlc.json", step: "sqlc", fails: true,
+			files: map[string]string{
+				"db/sqlc.json":  `{"version": "2", "sql": [{"engine": "postgresql", "schema": "schema.sql", "queries": "query.sql", "gen": {"go": {"package": "db", "out": "gen"}}}]}`,
+				"db/schema.sql": "CREATE TABLE users (id bigserial PRIMARY KEY);\n",
+				"db/query.sql":  "-- name: GetUser :one\nSELECT missing_col FROM users;\n",
+			},
+		},
+		{name: "a path lychee reads as a pattern", step: "lychee", files: map[string]string{"app/[locale]/README.md": brokenLink}, fails: true},
+		{name: "lychee settings in package.json", step: "lychee", files: map[string]string{"package.json": `{"lychee": {"exclude_path": ["README.md"]}}`, "README.md": brokenLink}, fails: true},
+		{name: "the project's lychee settings", step: "lychee", files: map[string]string{"lychee.toml": "exclude_path = [\"README.md\"]\n", "README.md": brokenLink}},
+		{name: "a rule rumdl does not know", step: "rumdl", files: map[string]string{".rumdl.toml": "[global]\nenable = [\"MD999\"]\n", "README.md": "# app\n\n### Skipped heading level\n"}, fails: true},
+		{name: "a proto file outside every module", step: "buf", files: map[string]string{"api/legacy/b.proto": "syntax = \"proto3\";\n\npackage legacy;\n\nmessage bad_name {\n  string Foo = 1;\n}\n"}, fails: true},
+		{name: "typos settings in a folder below", step: "typos", files: map[string]string{"sub/pyproject.toml": "[tool.typos.default]\ncheck-file = false\n", "sub/a.txt": misspelled + "\n"}, fails: true},
+		{name: "typos settings above the repository", step: "typos", above: map[string]string{"_typos.toml": "[default]\ncheck-file = false\n"}, files: map[string]string{"a.txt": misspelled + "\n"}, fails: true},
+		{name: "the project's typos settings", step: "typos", files: map[string]string{"_typos.toml": "[default.extend-words]\n" + misspelled + " = \"" + misspelled + "\"\n", "a.txt": misspelled + "\n"}},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			alone(t)
+
+			// hadolint looks in the user's folder and its .config folder.
+			home := t.TempDir()
+			t.Setenv("HOME", home)
+			t.Setenv("XDG_CONFIG_HOME", filepath.Join(home, ".config"))
+
+			dir := repository(t, ".", passing())
+
+			for name, content := range tt.home {
+				write(t, home, name, content)
+			}
+
+			for name, content := range tt.above {
+				write(t, filepath.Dir(dir), name, content)
+			}
+
+			for name, content := range tt.files {
+				write(t, dir, name, content)
+			}
+
+			c, err := newChecker(t.Context(), dir, true, false)
+			if err != nil {
+				t.Fatalf("read the repository: %v", err)
+			}
+
+			var out bytes.Buffer
+
+			err = c.run(t.Context(), only(tt.step), &out)
+
+			switch got := failures(out.String()); {
+			case tt.fails && (err == nil || !slices.Equal(got, []string{tt.step})):
+				t.Errorf("the step passed: %v\n%s", err, out.String())
+			case !tt.fails && (err != nil || !strings.Contains(out.String(), "ok    "+tt.step)):
+				t.Errorf("the step did not pass: %v\n%s", err, out.String())
+			}
+		})
+	}
+}
+
 // only returns the steps with the given names.
 func only(names ...string) []step {
 	return slices.DeleteFunc(steps(), func(s step) bool { return !slices.Contains(names, s.name) })
@@ -299,19 +407,32 @@ func TestCheckRunsTheProject(t *testing.T) {
 
 	names := []string{"go mod tidy", "go generate", "go test"}
 
+	// said is a line of what the step prints.
 	tests := []struct {
-		step, file, content string
+		step, file, content, said string
 	}{
-		{"", "README.md", files["README.md"]},
-		{"go mod tidy", "go.mod", "module example.com/app\n\ngo 1.27.0\n\nrequire example.com/dep v0.0.0\n\nreplace example.com/dep => ./dep\n"},
-		{"go generate", "doc.go", "// Package app adds.\npackage app\n"},
+		{"", "README.md", files["README.md"], ""},
+		{"go mod tidy", "go.mod", "module example.com/app\n\ngo 1.27.0\n\nrequire example.com/dep v0.0.0\n\nreplace example.com/dep => ./dep\n", ""},
+		{"go generate", "doc.go", "// Package app adds.\npackage app\n", ""},
 		// Noon in UTC is the same day in every zone a machine is likely to be
 		// in, and the next day in the zone the tests run in.
-		{"go test", "zone_test.go", "package app_test\n\nimport (\n\t\"testing\"\n\t\"time\"\n)\n\n" +
-			"func TestNoonIsTheSameDay(t *testing.T) {\n\tt.Parallel()\n\n" +
-			"\tif got := time.Date(2026, 1, 1, 12, 0, 0, 0, time.UTC).Local().Day(); got != 1 {\n\t\tt.Errorf(\"day = %d, want 1\", got)\n\t}\n}\n"},
-		{"go test", "race_test.go", "package app_test\n\nimport (\n\t\"sync\"\n\t\"testing\"\n)\n\n" +
-			"func TestRace(t *testing.T) {\n\tvar wg sync.WaitGroup\n\n\tn := 0\n\n\tfor range 2 {\n\t\twg.Go(func() { n++ })\n\t}\n\n\twg.Wait()\n\tt.Log(n)\n}\n"},
+		{
+			"go test", "zone_test.go", "package app_test\n\nimport (\n\t\"testing\"\n\t\"time\"\n)\n\n" +
+				"func TestNoonIsTheSameDay(t *testing.T) {\n\tt.Parallel()\n\n" +
+				"\tif got := time.Date(2026, 1, 1, 12, 0, 0, 0, time.UTC).Local().Day(); got != 1 {\n\t\tt.Errorf(\"day = %d, want 1\", got)\n\t}\n}\n",
+			"--- FAIL: TestNoonIsTheSameDay",
+		},
+		{
+			"go test", "race_test.go", "package app_test\n\nimport (\n\t\"sync\"\n\t\"testing\"\n)\n\n" +
+				"func TestRace(t *testing.T) {\n\tvar wg sync.WaitGroup\n\n\tn := 0\n\n\tfor range 2 {\n\t\twg.Go(func() { n++ })\n\t}\n\n\twg.Wait()\n\tt.Log(n)\n}\n",
+			"--- FAIL: TestRace",
+		},
+		{
+			"go test", "early/early_test.go", "package early_test\n\nimport \"testing\"\n\nfunc TestMain(m *testing.M) {}\n\nfunc TestNever(t *testing.T) {}\n",
+			"example.com/app/early: its TestMain returned before m.Run, so its tests did not run",
+		},
+		// m.Run finds no test, and says so.
+		{"", "none/none_test.go", "package none_test\n\nimport \"testing\"\n\nfunc TestMain(m *testing.M) { m.Run() }\n", ""},
 	}
 
 	for _, tt := range tests {
@@ -337,6 +458,11 @@ func TestCheckRunsTheProject(t *testing.T) {
 			if got := failures(out.String()); (err == nil) != (want == nil) || !slices.Equal(got, want) {
 				t.Errorf("failed steps: %v (%v), want %v\n%s", got, err, want, out.String())
 			}
+
+			// go test runs with -json, and prints text.
+			if !strings.Contains(out.String(), tt.said) || strings.Contains(out.String(), `"Action"`) {
+				t.Errorf("the output does not say %q, or holds JSON:\n%s", tt.said, out.String())
+			}
 		})
 	}
 }
@@ -348,6 +474,7 @@ func TestCheckSkipsWhatIsNotThere(t *testing.T) {
 	for _, name := range []string{
 		".github/workflows/ci.yml", ".github/dependabot.yml", "build.sh", "Dockerfile", "Makefile",
 		"README.md", ".rumdl.toml", "skills/demo/SKILL.md", "migrations/001_init.sql", "sqlc.yaml", "proto/buf.yaml",
+		"testdata/sample/go.mod",
 	} {
 		delete(files, name)
 	}
@@ -361,10 +488,46 @@ func TestCheckSkipsWhatIsNotThere(t *testing.T) {
 		t.Fatalf("kit check -fast: %v\n%s", err, out.String())
 	}
 
-	for _, step := range []string{"lychee", "rumdl", "skills", "hidden text", "actionlint", "zizmor", "shellcheck", "shfmt", "hadolint", "checkmake", "squawk", "migration history", "sqlc", "buf"} {
+	for _, step := range []string{"modules", "lychee", "rumdl", "skills", "hidden text", "actionlint", "zizmor", "shellcheck", "shfmt", "hadolint", "checkmake", "squawk", "migration history", "sqlc", "buf"} {
 		if !strings.Contains(out.String(), "skip  "+step+": ") {
 			t.Errorf("%s was not skipped:\n%s", step, out.String())
 		}
+	}
+}
+
+// TestCheckFindsModulesNoRunReads puts modules around a project in a folder
+// of its repository. A module is read when it is a project of its own or test
+// data; the project's own go.mod is the one the Go steps read.
+func TestCheckFindsModulesNoRunReads(t *testing.T) {
+	t.Parallel()
+
+	const mod = "module example.com/m\n\ngo 1.27.0\n"
+
+	dir := repository(t, "app", map[string]string{
+		"app/go.mod":               mod,
+		"app/agentic-kit.yaml":     "go:\n  role: library\n",
+		"app/gen/go.mod":           mod,
+		"app/testdata/lint/go.mod": mod,
+		"go.mod":                   mod,
+		"tools/go.mod":             mod,
+		"tools/agentic-kit.yaml":   "go:\n  role: cli\n",
+		"testdata/deep/one/go.mod": mod,
+		"mytestdata/go.mod":        mod,
+	})
+
+	c, err := newChecker(t.Context(), filepath.Join(dir, "app"), true, false)
+	if err != nil {
+		t.Fatalf("read the repository: %v", err)
+	}
+
+	err = c.modules(t.Context())
+	if err == nil {
+		t.Fatal("the modules no run reads pass")
+	}
+
+	want := []string{"app/gen/go.mod", "go.mod", "mytestdata/go.mod"}
+	if got := strings.Split(err.Error(), "\n")[1:]; !slices.Equal(got, want) {
+		t.Errorf("reported %v, want %v\n%v", got, want, err)
 	}
 }
 
@@ -526,8 +689,9 @@ func TestCheckScansDependencies(t *testing.T) {
 		t.Fatalf("a project with no dependency: %v\n%s", err, out.String())
 	}
 
-	write(t, dir, "accept.go", "package app\n\nimport \"golang.org/x/text/language\"\n\n"+
-		"// Accept reads an Accept-Language header.\nfunc Accept(header string) int {\n\ttags, _, _ := language.ParseAcceptLanguage(header)\n\n\treturn len(tags)\n}\n")
+	accept := "package app\n\nimport \"golang.org/x/text/language\"\n\n" +
+		"// Accept reads an Accept-Language header.\nfunc Accept(header string) int {\n\ttags, _, _ := language.ParseAcceptLanguage(header)\n\n\treturn len(tags)\n}\n"
+	write(t, dir, "accept.go", accept)
 	write(t, dir, "go.mod", "module example.com/app\n\ngo 1.27.0\n\nrequire golang.org/x/text v0.3.7\n")
 
 	if _, err = output(t.Context(), dir, "go", "mod", "tidy"); err != nil {
@@ -539,6 +703,16 @@ func TestCheckScansDependencies(t *testing.T) {
 	err = c.run(t.Context(), only("govulncheck"), &out)
 	if err == nil || !strings.Contains(out.String(), "GO-2022-1059") {
 		t.Errorf("want the vulnerability reported: %v\n%s", err, out.String())
+	}
+
+	// The call behind one of the project's build tags is reached too.
+	write(t, dir, "agentic-kit.yaml", "go:\n  role: library\n  build-tags: [integration]\n")
+	write(t, dir, "accept.go", "//go:build integration\n\n"+accept)
+	out.Reset()
+
+	err = c.run(t.Context(), only("govulncheck"), &out)
+	if err == nil || !strings.Contains(out.String(), "GO-2022-1059") {
+		t.Errorf("want the vulnerability behind the build tag reported: %v\n%s", err, out.String())
 	}
 }
 
@@ -690,6 +864,195 @@ func TestCheckIgnoresGitignoredScripts(t *testing.T) {
 	}
 }
 
+// TestCheckFindsEveryShellScript plants a script that shellcheck and shfmt both
+// find fault with, under each name a script can have. shfmt -f, which found the
+// scripts before, leaves out all but the last two.
+func TestCheckFindsEveryShellScript(t *testing.T) {
+	alone(t)
+
+	const body = "if true; then\n    rm -rf $1/*\nfi\n"
+
+	scripts := []string{".deploy.sh", ".release", ".envrc", "scripts/run.ksh", "scripts/kshtool", "scripts/brewbash", "scripts/split", "scripts/build.sh"}
+	files := map[string]string{
+		".deploy.sh":       body,
+		".release":         "#!/bin/sh\n" + body,
+		".envrc":           body,
+		"scripts/run.ksh":  body,
+		"scripts/kshtool":  "#!/usr/bin/env ksh\n" + body,
+		"scripts/brewbash": "#!/usr/local/bin/bash\n" + body,
+		"scripts/split":    "#!/usr/bin/env -S bash -e\n" + body,
+		"scripts/build.sh": "#!/bin/sh\n" + body,
+		// shellcheck reads no zsh; shfmt does.
+		"scripts/prompt.zsh": "#!/bin/zsh\n" + body,
+		// Another extension, or another language: no shell script.
+		"notes.txt":    "#!/bin/sh\n" + body,
+		"scripts/tool": "#!/usr/bin/env python3\nprint(1)\n",
+	}
+
+	dir := repository(t, ".", passing())
+	for name, content := range files {
+		write(t, dir, name, content)
+	}
+
+	c, err := newChecker(t.Context(), dir, true, false)
+	if err != nil {
+		t.Fatalf("read the repository: %v", err)
+	}
+
+	var linted, formatted string
+	if err = c.shell(t.Context()); err != nil {
+		linted = err.Error()
+	}
+
+	if err = c.shellFormat(t.Context()); err != nil {
+		formatted = err.Error()
+	}
+
+	for _, name := range scripts {
+		if !strings.Contains(linted, "In ./"+name+" line") {
+			t.Errorf("shellcheck did not read %s:\n%s", name, linted)
+		}
+
+		if !strings.Contains(formatted, "--- ./"+name+".orig") {
+			t.Errorf("shfmt did not read %s:\n%s", name, formatted)
+		}
+	}
+
+	if strings.Contains(linted, "prompt.zsh") || !strings.Contains(formatted, "--- ./scripts/prompt.zsh.orig") {
+		t.Errorf("want the zsh script read by shfmt alone:\n%s\n%s", linted, formatted)
+	}
+
+	for _, name := range []string{"notes.txt", "scripts/tool"} {
+		if strings.Contains(linted+formatted, name) {
+			t.Errorf("%s was read as a shell script", name)
+		}
+	}
+}
+
+// compositeAction has run steps in each shell and style. The findings are in
+// the step at line 23, the one at line 25 that names no shell, and the one at
+// line 27 with an anchor, which the step at line 29 runs again.
+const compositeAction = `name: Setup
+description: Setup
+inputs:
+  fast:
+    description: Build fast
+runs:
+  using: composite
+  steps:
+    - run: echo "${{ inputs.fast }}" "$NAME"
+      shell: bash
+      env:
+        NAME: app
+    - run: |
+        if ${{ inputs.fast }}; then
+          echo fast
+        fi
+      shell: bash
+    - run: Write-Output $env:NAME
+      shell: pwsh
+    - run: |
+        echo start
+
+        rm -rf $DIR/*
+      shell: sh
+    - run: go build $1
+    - shell: bash
+      run: &vet go vet $1
+    - shell: bash
+      run: *vet
+`
+
+// TestShellcheckReadsCompositeActions checks the run steps of a composite
+// action as actionlint checks a workflow's: no finding for an expression or a
+// variable of env:, none for a shell shellcheck does not read, and each finding
+// at its line of the action.
+func TestShellcheckReadsCompositeActions(t *testing.T) {
+	alone(t)
+
+	dir := repository(t, ".", passing())
+	write(t, dir, ".github/actions/setup/action.yml", compositeAction)
+
+	c, err := newChecker(t.Context(), dir, true, false)
+	if err != nil {
+		t.Fatalf("read the repository: %v", err)
+	}
+
+	err = c.shell(t.Context())
+	if err == nil {
+		t.Fatal("shellcheck found nothing in the action")
+	}
+
+	var got []string
+
+	for line := range strings.Lines(err.Error()) {
+		where, _, _ := strings.Cut(line, " (")
+		got = append(got, where)
+	}
+
+	want := []string{
+		".github/actions/setup/action.yml:23: SC2115",
+		".github/actions/setup/action.yml:23: SC2086",
+		".github/actions/setup/action.yml:25: SC2086",
+		".github/actions/setup/action.yml:27: SC2086",
+		".github/actions/setup/action.yml:27: SC2086",
+	}
+	if !slices.Equal(got, want) {
+		t.Errorf("findings %q, want %q\n%s", got, want, err)
+	}
+}
+
+// TestShellcheckReadsNoConfiguration plants disable=all in each place
+// shellcheck reads its configuration from. The script and the step of the
+// action still fail.
+func TestShellcheckReadsNoConfiguration(t *testing.T) {
+	alone(t)
+
+	user := t.TempDir()
+	t.Setenv("HOME", user)
+	t.Setenv("XDG_CONFIG_HOME", filepath.Join(user, ".config"))
+
+	const action = "name: Setup\ndescription: Setup\nruns:\n  using: composite\n  steps:\n    - run: go build $1\n      shell: bash\n"
+
+	tests := []struct {
+		name, folder, file, content string
+	}{
+		{"the repository's .shellcheckrc", "", ".shellcheckrc", "disable=all\n"},
+		{"the repository's .editorconfig", "", ".editorconfig", "root = true\n\n[*]\nshellcheck.disable = all\n"},
+		{"a .shellcheckrc above the repository", "", "../.shellcheckrc", "disable=all\n"},
+		{"an .editorconfig above the repository", "", "../.editorconfig", "[*]\nshellcheck.disable = all\n"},
+		{"the user's .shellcheckrc", user, ".shellcheckrc", "disable=all\n"},
+		{"the user's shellcheckrc", user, ".config/shellcheckrc", "disable=all\n"},
+		{"the user's editorconfig.ini", user, ".config/editorconfig.ini", "[*]\nshellcheck.disable = all\n"},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			dir := repository(t, ".", passing())
+			write(t, dir, "build.sh", "#!/bin/sh\nset -eu\n\ngo build $1\n")
+			write(t, dir, ".github/actions/setup/action.yml", action)
+
+			folder := cmp.Or(tt.folder, dir)
+			write(t, folder, tt.file, tt.content)
+			t.Cleanup(func() {
+				if err := os.Remove(filepath.Join(folder, tt.file)); err != nil {
+					t.Errorf("remove %s: %v", tt.file, err)
+				}
+			})
+
+			c, err := newChecker(t.Context(), dir, true, false)
+			if err != nil {
+				t.Fatalf("read the repository: %v", err)
+			}
+
+			err = c.shell(t.Context())
+			if err == nil || !strings.Contains(err.Error(), "In ./build.sh line 4") || !strings.Contains(err.Error(), "action.yml:6: SC2086") {
+				t.Errorf("want the script and the step to fail: %v", err)
+			}
+		})
+	}
+}
+
 // TestFix syncs the configuration and applies Go and shell formatting fixes.
 func TestFix(t *testing.T) {
 	alone(t)
@@ -818,9 +1181,30 @@ func TestHookPrePushGuards(t *testing.T) {
 	refs := "refs/heads/feat/work 1111111 refs/heads/main 2222222\n"
 	wantError(t, hookPrePush(t.Context(), dir, strings.NewReader(refs), &out), "direct pushes to refs/heads/main are refused")
 
+	// Refuses pushing a commit HEAD does not hold: kit check reads HEAD.
+	git(t, dir, "switch", "-q", "-c", "feat/other")
+	write(t, dir, "other.md", "other\n")
+	git(t, dir, "add", "-A")
+	git(t, dir, "commit", "-q", "-m", "Other")
+
+	other := head(t, dir)
+
+	git(t, dir, "switch", "-q", "feat/work")
+
+	start := head(t, dir)
+	zero := strings.Repeat("0", len(start))
+	otherRefs := "refs/heads/feat/other " + other + " refs/heads/feat/other " + zero + "\n"
+	wantError(t, hookPrePush(t.Context(), dir, strings.NewReader(otherRefs), &out), "which HEAD does not hold")
+
+	// HEAD's own commits, and a deleted branch, pass.
+	ownRefs := "refs/heads/feat/work " + start + " refs/heads/feat/work " + zero + "\n(delete) " + zero + " refs/heads/old " + other + "\n"
+	if err := checkPushRefs(t.Context(), dir, strings.NewReader(ownRefs)); err != nil {
+		t.Errorf("checkPushRefs with HEAD and a deletion = %v, want nil", err)
+	}
+
 	// Refuses pushing with dirty tracked file.
 	write(t, dir, "README.md", "# app\n\nChanged locally.\n")
-	featureRefs := "refs/heads/feat/work 1111111 refs/heads/feat/work 0000000\n"
+	featureRefs := "refs/heads/feat/work " + start + " refs/heads/feat/work " + zero + "\n"
 	wantError(t, hookPrePush(t.Context(), dir, strings.NewReader(featureRefs), &out), "uncommitted changes")
 }
 
@@ -926,5 +1310,161 @@ func TestSquawkReadsMigrationsAsGooseRuns(t *testing.T) {
 				t.Errorf("squawk: %v, want a failure with %q\n%s", err, tt.want, out.String())
 			}
 		})
+	}
+}
+
+// head names the commit HEAD is on.
+func head(t *testing.T, dir string) string {
+	t.Helper()
+
+	sha, err := output(t.Context(), dir, "git", "rev-parse", "HEAD")
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	return strings.TrimSpace(sha)
+}
+
+// TestCheckVetsTheTaggedFiles checks that kit-vet reads the files behind the
+// project's build tags, as golangci-lint does.
+func TestCheckVetsTheTaggedFiles(t *testing.T) {
+	files := passing()
+	files["agentic-kit.yaml"] = "go:\n  role: library\n  build-tags: [integration]\n"
+	files["timecmp.go"] = "//go:build integration\n\npackage app\n\nimport \"time\"\n\n" +
+		"// Different compares two instants.\nfunc Different(a, b time.Time) bool { return a != b }\n"
+
+	dir := repository(t, ".", files)
+
+	c, err := newChecker(t.Context(), dir, true, false)
+	if err != nil {
+		t.Fatalf("read the repository: %v", err)
+	}
+
+	var out bytes.Buffer
+
+	err = c.run(t.Context(), only("kit-vet"), &out)
+	if got := failures(out.String()); err == nil || !slices.Equal(got, []string{"kit-vet"}) || !strings.Contains(out.String(), "timecmp.go") {
+		t.Errorf("failed steps: %v (%v), want kit-vet on timecmp.go\n%s", got, err, out.String())
+	}
+}
+
+// TestCheckIgnoresTheEnvironment sets, one at a time, a variable that turns
+// a tool's check off. The step still fails on its defect.
+func TestCheckIgnoresTheEnvironment(t *testing.T) {
+	alone(t)
+
+	files := passing()
+	files["lost.go"] = "package app\n\nimport \"os\"\n\n// Lost drops an error.\nfunc Lost() { os.Remove(\"x\") }\n"
+	files["fail_test.go"] = "package app_test\n\nimport \"testing\"\n\nfunc TestFail(t *testing.T) {\n\tt.Parallel()\n\tt.Fatal(\"the tests ran\")\n}\n"
+	files["Dockerfile"] = "FROM ubuntu:latest\nCOPY app /app\nENTRYPOINT [\"/app\"]\n"
+	files["build.sh"] = "#!/bin/sh\nset -eu\n\ngo build $1\n"
+	files[".github/workflows/ci.yml"] = strings.Replace(files[".github/workflows/ci.yml"], "        with:\n          persist-credentials: false\n", "", 1)
+
+	dir := repository(t, ".", files)
+
+	// zizmor v1.33.1 reads a file named in ZIZMOR_CONFIG in place of the repository's.
+	elsewhere := t.TempDir()
+	write(t, elsewhere, "zizmor.yml", "rules:\n  artipacked:\n    disable: true\n")
+
+	c, err := newChecker(t.Context(), dir, false, false)
+	if err != nil {
+		t.Fatalf("read the repository: %v", err)
+	}
+
+	tests := []struct {
+		step, variable, value string
+	}{
+		{"golangci-lint", "GOLANGCI_DIFF_PROCESSOR_PATCH", "x"},
+		{"go test", "GOFLAGS", "-run=^$"},
+		{"hadolint", "HADOLINT_NOFAIL", "1"},
+		{"zizmor", "ZIZMOR_CONFIG", filepath.Join(elsewhere, "zizmor.yml")},
+		{"shellcheck", "SHELLCHECK_OPTS", "-e SC2086"},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.variable, func(t *testing.T) {
+			t.Setenv(tt.variable, tt.value)
+
+			var out bytes.Buffer
+
+			err := c.run(t.Context(), only(tt.step), &out)
+			if got := failures(out.String()); err == nil || !slices.Equal(got, []string{tt.step}) {
+				t.Errorf("failed steps: %v (%v), want %s\n%s", got, err, tt.step, out.String())
+			}
+		})
+	}
+}
+
+// TestOverrides: the variables that change what a tool checks go, and the
+// one that only says where golangci-lint keeps its cache stays.
+func TestOverrides(t *testing.T) {
+	t.Parallel()
+
+	for variable, want := range map[string]bool{
+		"GOFLAGS=-run=^$":                  true,
+		"GOLANGCI_DIFF_PROCESSOR_PATCH=x":  true,
+		"GOLANGCI_LINT_CACHEPROG=./answer": true,
+		"GOLANGCI_LINT_CACHE=/tmp/cache":   false,
+		"HADOLINT_NOFAIL=1":                true,
+		"PATH=/usr/bin":                    false,
+	} {
+		if got := overrides(variable); got != want {
+			t.Errorf("overrides(%q) = %v, want %v", variable, got, want)
+		}
+	}
+}
+
+// TestCheckRefusesTheGoFlagsOfGoEnv checks the flags go env -w writes: the go
+// command reads them when GOFLAGS is empty, so the environment cannot clear
+// them, and the run does not start.
+func TestCheckRefusesTheGoFlagsOfGoEnv(t *testing.T) {
+	dir := repository(t, ".", passing())
+
+	t.Setenv("GOENV", filepath.Join(t.TempDir(), "env"))
+
+	if _, err := output(t.Context(), dir, "go", "env", "-w", "GOFLAGS=-run=^$"); err != nil {
+		t.Fatalf("go env -w: %v", err)
+	}
+
+	_, err := newChecker(t.Context(), dir, false, false)
+	wantError(t, err, "Remove it with go env -u GOFLAGS")
+}
+
+// TestCheckNeedsShellcheckForWorkflows runs actionlint with no shellcheck on
+// PATH, which leaves the scripts of the workflows unchecked.
+func TestCheckNeedsShellcheckForWorkflows(t *testing.T) {
+	files := passing()
+	files[".github/workflows/ci.yml"] = strings.Replace(files[".github/workflows/ci.yml"], "go test ./...", "go test $1", 1)
+
+	dir := repository(t, ".", files)
+
+	c, err := newChecker(t.Context(), dir, true, false)
+	if err != nil {
+		t.Fatalf("read the repository: %v", err)
+	}
+
+	actionlint, err := exec.LookPath("actionlint")
+	if err != nil {
+		t.Fatalf("find actionlint: %v", err)
+	}
+
+	bin := t.TempDir()
+
+	root, err := os.OpenRoot(bin)
+	if err != nil {
+		t.Fatalf("open %s: %v", bin, err)
+	}
+
+	if err = errors.Join(root.Symlink(actionlint, "actionlint"), root.Close()); err != nil {
+		t.Fatalf("link actionlint: %v", err)
+	}
+
+	t.Setenv("PATH", bin)
+
+	var out bytes.Buffer
+
+	err = c.run(t.Context(), only("actionlint"), &out)
+	if got := failures(out.String()); err == nil || !slices.Equal(got, []string{"actionlint"}) || !strings.Contains(out.String(), "shellcheck is not installed") {
+		t.Errorf("failed steps: %v (%v), want actionlint to need shellcheck\n%s", got, err, out.String())
 	}
 }

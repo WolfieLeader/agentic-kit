@@ -162,10 +162,11 @@ func validateCommitMessage(raw string, classes []string) error {
 	return errors.Join(problems...)
 }
 
-// hookPrePush refuses pushes to main/master, refuses pushing with uncommitted
-// tracked changes, and runs the full `kit check` suite.
+// hookPrePush refuses pushes to main/master, refuses pushing commits HEAD
+// does not hold or with uncommitted tracked changes, and runs the full
+// `kit check` suite.
 func hookPrePush(ctx context.Context, dir string, stdin io.Reader, out io.Writer) error {
-	if err := checkPushRefs(stdin); err != nil {
+	if err := checkPushRefs(ctx, dir, stdin); err != nil {
 		return err
 	}
 
@@ -181,7 +182,9 @@ func hookPrePush(ctx context.Context, dir string, stdin io.Reader, out io.Writer
 	return check(ctx, dir, false, false, out)
 }
 
-func checkPushRefs(stdin io.Reader) error {
+// checkPushRefs reads the lines git gives the hook, each `<local ref>
+// <local object> <remote ref> <remote object>` (githooks(5), pre-push).
+func checkPushRefs(ctx context.Context, dir string, stdin io.Reader) error {
 	if stdin == nil {
 		return nil
 	}
@@ -193,6 +196,8 @@ func checkPushRefs(stdin io.Reader) error {
 		return fmt.Errorf("read pushed refs: %w", err)
 	}
 
+	var pushed strings.Builder
+
 	for line := range strings.Lines(string(data)) {
 		fields := strings.Fields(line)
 		if len(fields) < 3 {
@@ -203,6 +208,26 @@ func checkPushRefs(stdin io.Reader) error {
 		if remoteRef == "refs/heads/main" || remoteRef == "refs/heads/master" {
 			return fmt.Errorf("direct pushes to %s are refused: push a branch and open a pull request", remoteRef)
 		}
+
+		// A deleted ref sends nothing: its object is all zeros.
+		if strings.Trim(fields[1], "0") != "" {
+			pushed.WriteString(fields[1] + "\n")
+		}
+	}
+
+	if pushed.Len() == 0 {
+		return nil
+	}
+
+	// kit check reads HEAD and its history: a commit HEAD does not hold
+	// would leave unchecked.
+	outside, err := outputFrom(ctx, dir, pushed.String(), "git", "rev-list", "--max-count=1", "--stdin", "^HEAD")
+	if err != nil {
+		return fmt.Errorf("compare the pushed commits with HEAD: %w", err)
+	}
+
+	if outside = strings.TrimSpace(outside); outside != "" {
+		return fmt.Errorf("the push sends commit %s, which HEAD does not hold, and kit check reads only HEAD: check out the branch you push, and push it from there", outside)
 	}
 
 	return nil

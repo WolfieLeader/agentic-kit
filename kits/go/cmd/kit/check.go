@@ -2,8 +2,10 @@ package main
 
 import (
 	"bytes"
+	"cmp"
 	"context"
 	"crypto/sha256"
+	"encoding/json/v2"
 	"errors"
 	"fmt"
 	"io"
@@ -18,6 +20,7 @@ import (
 	"time"
 
 	kit "github.com/WolfieLeader/agentic-kit/kits/go"
+	"go.yaml.in/yaml/v4"
 )
 
 // govulncheck is the release of the dependency scan the check runs. It has no
@@ -38,6 +41,7 @@ type step struct {
 func steps() []step {
 	return []step{
 		{"kit sync", true, (*checker).synced},
+		{"modules", true, (*checker).modules},
 		{"golangci-lint", true, (*checker).lint},
 		{"kit-vet", true, (*checker).vet},
 		{"gitleaks", true, (*checker).secrets},
@@ -99,11 +103,11 @@ type checker struct {
 	// tooManyNames says that links give the files agents read more names
 	// than the skills and hidden text steps read.
 	tooManyNames error
-	// shellScripts caches the repository's shell scripts once discovered.
-	shellScripts []string
-	scriptsFound bool
-	fast         bool
-	quiet        bool
+	// shells maps each shell script of the repository to its shell, once
+	// they are found.
+	shells map[string]string
+	fast   bool
+	quiet  bool
 }
 
 // check runs the project's checks: all of them, or the fast ones.
@@ -187,6 +191,18 @@ func newChecker(ctx context.Context, dir string, fast, quiet bool) (*checker, er
 	repo, err := output(ctx, module, "git", "rev-parse", "--show-toplevel")
 	if err != nil {
 		return nil, fmt.Errorf("the project is not in a git repository, and the checks read what git tracks: %w", err)
+	}
+
+	// The go command reads GOFLAGS from the file go env -w writes when the
+	// variable is empty (cmd/go/internal/cfg/cfg.go:437), so taking it out
+	// of the environment does not clear it.
+	flags, err := output(ctx, module, "go", "env", "GOFLAGS")
+	if err != nil {
+		return nil, fmt.Errorf("read the go command's GOFLAGS: %w", err)
+	}
+
+	if flags = strings.TrimSpace(flags); flags != "" {
+		return nil, fmt.Errorf("the go command's configuration sets GOFLAGS to %q, and every go command of the checks would take it: kit check sets the flags it needs itself. Remove it with go env -u GOFLAGS", flags)
 	}
 
 	c := &checker{module: module, repo: strings.TrimSpace(repo), fast: fast, quiet: quiet}
@@ -483,43 +499,85 @@ func output(ctx context.Context, dir, name string, args ...string) (string, erro
 
 // outputFrom is output for a command that reads its input.
 func outputFrom(ctx context.Context, dir, input, name string, args ...string) (string, error) {
-	stdout, stderr, err := command(ctx, dir, input, name, args...)
+	stdout, stderr, err := execute(ctx, dir, input, nil, name, args...)
 	if err != nil {
-		said := strings.TrimSpace(strings.TrimSpace(stdout) + "\n" + strings.TrimSpace(stderr))
-		if said != "" {
-			return "", errors.New(said)
-		}
-
-		return "", fmt.Errorf("%s: %w", name, err)
+		return "", failure(stdout, stderr, err)
 	}
 
 	return stdout, nil
 }
 
-// command runs a tool and returns what it wrote to each stream.
-func command(ctx context.Context, dir, input, name string, args ...string) (string, string, error) {
+// installed fails when the command is not on PATH.
+func installed(name string) error {
 	if _, err := exec.LookPath(name); err != nil {
-		return "", "", fmt.Errorf("%s is not installed: tools/README.md in the kit's repository lists the tools and how to install them", name)
+		return fmt.Errorf("%s is not installed: tools/README.md in the kit's repository lists the tools and how to install them", name)
+	}
+
+	return nil
+}
+
+// overrides reports whether a variable of the environment changes what a
+// tool checks. The kit sets what it needs itself, and none of these reaches
+// a tool. Every variable of a tool's prefix goes, those a later release adds
+// too:
+//   - GOFLAGS: the go command takes flags from it (cmd/go/internal/base/goflags.go:41),
+//     and so do golangci-lint and kit-vet, which load packages with it.
+//     -run=^$ runs no test.
+//   - GOLANGCI_DIFF_PROCESSOR_PATCH: golangci-lint v2.16.0 reports only the
+//     findings in the lines this patch changes (pkg/result/processors/diff.go:43).
+//     GOLANGCI_LINT_CACHEPROG names a program that answers for the cache, so
+//     it could answer with no findings. GOLANGCI_LINT_CACHE, only where the
+//     cache is, stays (internal/go/cache/default_gcil.go).
+//   - HADOLINT_NOFAIL, HADOLINT_IGNORE and the others turn hadolint v2.16.1's
+//     rules and its exit code off (src/Hadolint/Config/Environment.hs:21).
+//   - ZIZMOR_CONFIG: zizmor v1.33.1 reads this file in place of the
+//     repository's zizmor.yml (crates/zizmor/src/cli.rs:252).
+//   - SHELLCHECK_OPTS: shellcheck v0.12.0 takes options from it, -e among
+//     them (shellcheck.hs:202), and actionlint runs shellcheck too.
+func overrides(variable string) bool {
+	name, _, _ := strings.Cut(variable, "=")
+
+	return name == "GOFLAGS" || name == "SHELLCHECK_OPTS" ||
+		strings.HasPrefix(name, "GOLANGCI_") && name != "GOLANGCI_LINT_CACHE" ||
+		strings.HasPrefix(name, "HADOLINT_") || strings.HasPrefix(name, "ZIZMOR_")
+}
+
+// execute runs a command in dir with input and the environment added to the
+// kit's own, less what overrides a check, and returns what it wrote to
+// standard output and to standard error, also when it fails.
+func execute(ctx context.Context, dir, input string, env []string, name string, args ...string) (stdout, stderr string, err error) {
+	if err = installed(name); err != nil {
+		return "", "", err
 	}
 
 	// One buffer each: the two are written at the same time.
-	var stdout, stderr bytes.Buffer
+	var out, said bytes.Buffer
 
 	cmd := exec.CommandContext(ctx, name, args...)
 	cmd.Dir = dir
 	cmd.Stdin = strings.NewReader(input)
-	cmd.Stdout = &stdout
-	cmd.Stderr = &stderr
+	cmd.Stdout = &out
+	cmd.Stderr = &said
+	cmd.Env = append(slices.DeleteFunc(os.Environ(), overrides), env...)
 	// A generator or a test may leave a process running that holds the
 	// output open: the command has ended, and its verdict stands.
 	cmd.WaitDelay = leftRunning
 
-	err := cmd.Run()
-	if errors.Is(err, exec.ErrWaitDelay) {
-		err = nil
+	if err = cmd.Run(); err != nil && !errors.Is(err, exec.ErrWaitDelay) {
+		return out.String(), said.String(), fmt.Errorf("%s: %w", name, err)
 	}
 
-	return stdout.String(), stderr.String(), err
+	return out.String(), said.String(), nil
+}
+
+// failure is the error of a command that failed: everything it printed, or
+// how it ended when it printed nothing.
+func failure(stdout, stderr string, err error) error {
+	if said := strings.TrimSpace(strings.TrimSpace(stdout) + "\n" + strings.TrimSpace(stderr)); said != "" {
+		return errors.New(said)
+	}
+
+	return err
 }
 
 // tool runs a command in dir for its verdict alone.
@@ -557,6 +615,24 @@ func (c *checker) over(ctx context.Context, what string, match func(string) bool
 	return tool(ctx, c.repo, name, append(args, files...)...)
 }
 
+// noSettings is what a step names as a tool's settings file when the
+// repository has none: the step writes settings that set nothing on the
+// tool's standard input. A tool that finds no file of the project goes on to
+// one of the user's, outside the repository.
+const noSettings = "/dev/stdin"
+
+// topFile returns the first of the names that is a file at the top of the
+// repository, with ./ before it, or "".
+func (c *checker) topFile(names ...string) string {
+	for _, name := range names {
+		if slices.Contains(c.files, name) {
+			return "./" + name
+		}
+	}
+
+	return ""
+}
+
 func (c *checker) synced(context.Context) error {
 	return c.runSync(true)
 }
@@ -572,6 +648,42 @@ func (c *checker) runSync(checkOnly bool) error {
 	}
 
 	return errors.Join(sync(root, checkOnly, io.Discard), root.Close())
+}
+
+// modules finds the Go modules of the repository that no run of the checks
+// reads. The Go steps run ./... in the project's folder, and ./... leaves out
+// a folder with a go.mod of its own (`go help packages`). Such a module is a
+// project with its own agentic-kit.yaml and its own run, or test data in a
+// testdata folder, which ./... leaves out as well.
+func (c *checker) modules(context.Context) error {
+	within, err := filepath.Rel(c.repo, c.module)
+	if err != nil {
+		return fmt.Errorf("find the project in the repository: %w", err)
+	}
+
+	own := path.Join(filepath.ToSlash(within), "go.mod")
+
+	others := c.matched(func(file string) bool { return path.Base(file) == "go.mod" && file != own })
+	if len(others) == 0 {
+		return inapplicable("the repository has no other go.mod")
+	}
+
+	var unchecked []string
+
+	for _, file := range others {
+		folder := path.Dir(file)
+		if !slices.Contains(strings.Split(folder, "/"), "testdata") && !slices.Contains(c.files, path.Join(folder, kit.ProjectFile)) {
+			unchecked = append(unchecked, file)
+		}
+	}
+
+	if len(unchecked) == 0 {
+		return nil
+	}
+
+	return fmt.Errorf("no run of the checks reads these modules: the Go steps stop at a folder with a go.mod of its own. "+
+		"Write an %s next to each go.mod and run kit check in its folder, or move a module that is test data into a folder named testdata.\n%s",
+		kit.ProjectFile, strings.Join(unchecked, "\n"))
 }
 
 // checkLintVersion checks that the installed golangci-lint is the release the
@@ -621,16 +733,51 @@ func (c *checker) lintFix(ctx context.Context) error {
 // either it fails, as every other missing tool does.
 func (c *checker) vet(ctx context.Context) error {
 	// The project's go.mod pins its kit-vet; one on PATH may be another release.
-	if c.hasGoModTool("kit-vet") {
-		return tool(ctx, c.module, "go", "tool", "kit-vet", "./...")
+	command := []string{"go", "tool", "kit-vet", "./..."}
+
+	if !c.hasGoModTool("kit-vet") {
+		if _, err := exec.LookPath("kit-vet"); err != nil {
+			return errors.New("kit-vet is not installed, and the kit's own analyzers would go unrun: " +
+				"go get -tool github.com/WolfieLeader/agentic-kit/kits/go/analyzers/cmd/kit-vet (kits/go/analyzers/README.md)")
+		}
+
+		command = []string{"kit-vet", "./..."}
 	}
 
-	if _, err := exec.LookPath("kit-vet"); err == nil {
-		return tool(ctx, c.module, "kit-vet", "./...")
+	tags, err := c.buildTags()
+	if err != nil {
+		return err
 	}
 
-	return errors.New("kit-vet is not installed, and the kit's own analyzers would go unrun: " +
-		"go get -tool github.com/WolfieLeader/agentic-kit/kits/go/analyzers/cmd/kit-vet (kits/go/analyzers/README.md)")
+	// kit-vet takes -tags and does nothing with it (x/tools v0.53.0,
+	// go/analysis/internal/analysisflags/flags.go:86). The go command it
+	// loads the packages with takes the tags from GOFLAGS.
+	var env []string
+	if tags != "" {
+		env = []string{"GOFLAGS=-tags=" + tags}
+	}
+
+	stdout, stderr, err := execute(ctx, c.module, "", env, command[0], command[1:]...)
+	if err != nil {
+		return failure(stdout, stderr, err)
+	}
+
+	return nil
+}
+
+// buildTags returns the project's build tags, as -tags takes them.
+func (c *checker) buildTags() (string, error) {
+	root, err := os.OpenRoot(c.module)
+	if err != nil {
+		return "", fmt.Errorf("open the project folder: %w", err)
+	}
+
+	project, _, _, err := render(root)
+	if err = errors.Join(err, root.Close()); err != nil {
+		return "", err
+	}
+
+	return strings.Join(project.Tags, ","), nil
 }
 
 func (c *checker) hasGoModTool(name string) bool {
@@ -671,22 +818,70 @@ func (c *checker) hasGoModTool(name string) bool {
 }
 
 // secrets scans what is about to be committed in the fast run, and every
-// commit the repository holds in the full one.
+// commit HEAD holds in the full one.
 func (c *checker) secrets(ctx context.Context) error {
 	// A gitleaks:allow comment is not read: a false positive goes to .gitleaksignore.
 	args := []string{"git", "--no-banner", "--no-color", "--redact", "--verbose", "--ignore-gitleaks-allow"}
 	if c.fast {
 		args = append(args, "--pre-commit", "--staged")
+	} else {
+		// By name, HEAD could also be a file or another ref, and git would
+		// then read neither.
+		head, err := output(ctx, c.repo, "git", "rev-parse", "--verify", "--end-of-options", "HEAD^{commit}")
+		if err != nil {
+			return fmt.Errorf("find the commit HEAD names: %w", err)
+		}
+
+		// gitleaks v8.30.1 reads every ref by default (--all,
+		// sources/git.go:93), so the answer would depend on which branches
+		// the clone has: each branch's own run reads its commits. A merge
+		// shows what it adds to merging its parents, a conflict's resolution
+		// included, which git log leaves out by default.
+		args = append(args, "--log-opts=--full-history --diff-merges=remerge --diff-filter=tuxdb "+strings.TrimSpace(head)+" --")
 	}
 
-	return tool(ctx, c.repo, "gitleaks", args...)
+	// A .gitattributes line can mark a file binary or turn its diff off, and
+	// git then shows gitleaks none of its lines: attributes come from the
+	// empty tree, and git tells binary files by their bytes.
+	empty, err := output(ctx, c.repo, "git", "hash-object", "-t", "tree", os.DevNull)
+	if err != nil {
+		return fmt.Errorf("name the empty tree: %w", err)
+	}
+
+	found, said, err := execute(ctx, c.repo, "", []string{"GIT_ATTR_SOURCE=" + strings.TrimSpace(empty)}, "gitleaks", args...)
+	if err != nil {
+		return failure(found, said, err)
+	}
+
+	// gitleaks logs an error from git, stops reading and still exits 0
+	// (sources/git.go:262, cmd/git.go:93): a scan that logged one has not
+	// read the history.
+	for line := range strings.Lines(said) {
+		if strings.Contains(line, " ERR ") {
+			return errors.New("gitleaks stopped before the end: " + strings.TrimSpace(line))
+		}
+	}
+
+	return nil
 }
 
 // spelling hands typos the list of files: by itself it walks the folder and
 // leaves out every file and folder whose name begins with a dot. With
 // --force-exclude the project's typos.toml still takes files out.
+//
+// For each file, typos v1.53.0 reads the settings of the nearest folder above
+// it with a typos.toml, _typos.toml or .typos.toml, or a Cargo.toml or
+// pyproject.toml that has a typos section, even above the repository
+// (crates/typos-cli/src/config.rs, policy.rs): settings in a folder below
+// replace the repository's for its files. With --isolated it reads none of
+// them, and the step names the file at the top.
 func (c *checker) spelling(ctx context.Context) error {
-	_, err := outputFrom(ctx, c.repo, strings.Join(c.files, "\n"), "typos", "--format", "brief", "--force-exclude", "--file-list", "-")
+	args := []string{"--format", "brief", "--force-exclude", "--isolated", "--file-list", "-"}
+	if config := c.topFile("typos.toml", "_typos.toml", ".typos.toml", "Cargo.toml", "pyproject.toml"); config != "" {
+		args = append(args, "--config", config)
+	}
+
+	_, err := outputFrom(ctx, c.repo, strings.Join(c.files, "\n"), "typos", args...)
 
 	return err
 }
@@ -697,14 +892,14 @@ func workflow(file string) bool {
 	return path.Dir(file) == ".github/workflows" && (ext == ".yml" || ext == ".yaml")
 }
 
-func githubAction(file string) bool {
-	if workflow(file) {
-		return true
-	}
-
+func action(file string) bool {
 	base := path.Base(file)
 
 	return strings.HasPrefix(file, ".github/actions/") && (base == "action.yml" || base == "action.yaml")
+}
+
+func githubAction(file string) bool {
+	return workflow(file) || action(file)
 }
 
 // zizmorInput is a file zizmor audits: a workflow, a composite action, or the
@@ -714,104 +909,492 @@ func zizmorInput(file string) bool {
 }
 
 func (c *checker) workflows(ctx context.Context) error {
+	// actionlint v1.7.12 checks the scripts of the workflows with
+	// shellcheck, and leaves them unchecked when it is not on PATH
+	// (linter.go:574).
+	if len(c.matched(workflow)) > 0 {
+		if err := installed("shellcheck"); err != nil {
+			return fmt.Errorf("actionlint checks the scripts of the workflows with shellcheck: %w", err)
+		}
+	}
+
 	return c.over(ctx, "workflow", workflow, "actionlint", "-no-color")
 }
 
-// shfmtBatch bounds each shfmt -f invocation so large repositories do not hit
-// the operating system's command-line length limit.
-const shfmtBatch = 256
+// shellExtensions make a file a shell script: shfmt's (mvdan.cc/sh/v3 v3.15.0,
+// fileutil/file.go:20) and shellcheck's (v0.12.0, src/ShellCheck/Data.hs:187-191),
+// which reads direnv's .envrc, a name that is all extension, as bash.
+var shellExtensions = []string{".sh", ".bash", ".dash", ".ksh", ".mksh", ".bats", ".zsh", ".envrc"}
 
-// scripts returns a matcher for the shell scripts shfmt finds among git's
-// files: by extension, and by the first line of a file without one. The list
-// is cached for the run and never walks gitignored folders.
-func (c *checker) scripts(ctx context.Context) (func(string) bool, error) {
-	if !c.scriptsFound {
-		var scripts []string
+// shebang matches a first line that names a shell, at any path or through env:
+// the shells shfmt knows (fileutil/file.go:17-19) and the ones shellcheck knows
+// (src/ShellCheck/Data.hs:163-178).
+var shebang = regexp.MustCompile(`^#![ \t]*(?:\S*/)?(?:env(?:[ \t]+(?:-\S*|[A-Za-z_]\w*=\S*))*[ \t]+(?:\S*/)?)?` +
+	`(sh|bash|dash|ash|ksh|ksh88|ksh93|oksh|mksh|bats|zsh)(?:\s|$)`)
 
-		for chunk := range slices.Chunk(c.files, shfmtBatch) {
-			args := make([]string, 0, len(chunk)+1)
-			args = append(args, "-f")
+// shebangBytes is as much of a file as Linux reads for its #! line, and as much
+// as shfmt reads (cmd/shfmt/main.go:538-539).
+const shebangBytes = 256
 
-			for _, file := range chunk {
-				args = append(args, "./"+file)
-			}
-
-			found, err := output(ctx, c.repo, "shfmt", args...)
-			if err != nil {
-				return nil, err
-			}
-
-			for line := range strings.SplitSeq(filepath.ToSlash(found), "\n") {
-				if trimmed := strings.TrimPrefix(line, "./"); trimmed != "" {
-					scripts = append(scripts, trimmed)
-				}
-			}
-		}
-
-		slices.Sort(scripts)
-		c.shellScripts = slices.Compact(scripts)
-		c.scriptsFound = true
+// scripts finds the shell scripts among git's files, once for the run, and the
+// shell of each: the one the first line names, or else the extension's. A file
+// with a shell extension is a script, and so is one with no other extension
+// whose first line names a shell; a name that begins with a dot counts like any
+// other. shfmt -f is not asked: it leaves out every name that begins with a dot,
+// a first line that names a shell outside /bin and /usr/bin, and ksh
+// (fileutil/file.go:17-20 and 77).
+func (c *checker) scripts() (map[string]string, error) {
+	if c.shells != nil {
+		return c.shells, nil
 	}
 
-	return func(file string) bool { return slices.Contains(c.shellScripts, file) }, nil
+	root, err := os.OpenRoot(c.repo)
+	if err != nil {
+		return nil, fmt.Errorf("open the repository: %w", err)
+	}
+
+	shells := map[string]string{}
+
+	for _, file := range c.files {
+		base := path.Base(file)
+		ext := path.Ext(base)
+		known := slices.Contains(shellExtensions, ext)
+
+		// As for shfmt, another extension makes a file no script, whatever
+		// its first line says.
+		if !known && strings.Contains(strings.TrimPrefix(base, "."), ".") {
+			continue
+		}
+
+		head, err := start(root, file)
+		if err != nil {
+			return nil, errors.Join(err, root.Close())
+		}
+
+		switch named := shebang.FindSubmatch(head); {
+		case named != nil:
+			shells[file] = string(named[1])
+		case known:
+			shells[file] = strings.TrimPrefix(ext, ".")
+		}
+	}
+
+	c.shells = shells
+
+	return shells, root.Close()
 }
 
+// start reads the first bytes of a file, where its #! line is.
+func start(root *os.Root, file string) ([]byte, error) {
+	f, err := root.Open(file)
+	if err != nil {
+		return nil, fmt.Errorf("read %s: %w", file, err)
+	}
+
+	head := make([]byte, shebangBytes)
+
+	n, err := io.ReadFull(f, head)
+	if errors.Is(err, io.EOF) || errors.Is(err, io.ErrUnexpectedEOF) {
+		err = nil
+	}
+
+	if err != nil {
+		err = fmt.Errorf("read %s: %w", file, err)
+	}
+
+	return head[:n], errors.Join(err, f.Close())
+}
+
+// shell runs shellcheck over the scripts and over the run steps of composite
+// actions. --norc keeps out .shellcheckrc and the shellcheck.* keys of
+// .editorconfig, in the repository, in the folders above it and in the user's
+// folders (shellcheck.hs:113-114, 425-430 and 555-558;
+// src/ShellCheck/Parser.hs:3361-3364): disable=all in any of them passes every
+// script. A finding is accepted where it is, in a script or a run step, with
+// a # shellcheck disable= comment that names the codes and the reason.
 func (c *checker) shell(ctx context.Context) error {
-	script, err := c.scripts(ctx)
+	shells, err := c.scripts()
 	if err != nil {
 		return err
 	}
 
-	return c.overJudged(ctx, "shell script", script, shellcheckIgnore, "shellcheck", "--color=never")
+	steps, err := c.actionSteps()
+	if err != nil {
+		return err
+	}
+
+	if len(steps) > 0 {
+		if err = installed("shellcheck"); err != nil {
+			return err
+		}
+	}
+
+	// shellcheck stops at a zsh script with SC1071
+	// (src/ShellCheck/Parser.hs:3472 and 3505): shfmt alone reads those.
+	checked := func(file string) bool {
+		shell, is := shells[file]
+
+		return is && shell != "zsh"
+	}
+
+	err = c.overJudged(ctx, "shell script shellcheck reads", checked, shellcheckIgnore, "shellcheck", "--norc", "--color=never")
+	if len(steps) == 0 {
+		return err
+	}
+
+	var (
+		problems []error
+		nothing  inapplicable
+	)
+
+	if !errors.As(err, &nothing) {
+		problems = append(problems, err)
+	}
+
+	// A run step's disable directive turns checks off as a script's does.
+	problems = append(problems, c.judgeLines(c.matched(action), shellcheckIgnore))
+
+	for _, step := range steps {
+		problems = append(problems, step.check(ctx, c.repo))
+	}
+
+	return errors.Join(problems...)
 }
 
 func (c *checker) shellFormat(ctx context.Context) error {
-	script, err := c.scripts(ctx)
-	if err != nil {
-		return err
-	}
-
-	return c.over(ctx, "shell script", script, "shfmt", "-d")
+	return c.format(ctx, "-d")
 }
 
 func (c *checker) shellFix(ctx context.Context) error {
-	script, err := c.scripts(ctx)
+	return c.format(ctx, "-w")
+}
+
+// format runs shfmt over the scripts. Named on the command line, each is read
+// whatever its name, and in the language its extension or first line names,
+// else as bash (cmd/shfmt/main.go:310-345 and 393-425).
+func (c *checker) format(ctx context.Context, flag string) error {
+	shells, err := c.scripts()
 	if err != nil {
 		return err
 	}
 
-	return c.over(ctx, "shell script", script, "shfmt", "-w")
+	script := func(file string) bool {
+		_, is := shells[file]
+
+		return is
+	}
+
+	return c.over(ctx, "shell script", script, "shfmt", flag)
 }
 
-func (c *checker) dockerfiles(ctx context.Context) error {
-	dockerfile := func(file string) bool {
-		name := path.Base(file)
+// An actionStep is the script of a run step of a composite action.
+type actionStep struct {
+	file, shell, script string
+	// line is where the script begins in the file. The lines of a literal
+	// block (run: |) are the file's; any other script is reported at its
+	// first line.
+	line    int
+	literal bool
+}
 
-		return name == "Dockerfile" || strings.HasPrefix(name, "Dockerfile.") || strings.HasSuffix(name, ".Dockerfile")
+// actionSteps reads the run steps of the composite actions that shellcheck
+// reads. Nothing else checks them: actionlint reads workflows alone and
+// refuses an action.yml, zizmor runs no shellcheck, and shfmt finds no script
+// in YAML.
+func (c *checker) actionSteps() ([]actionStep, error) {
+	files := c.matched(action)
+	if len(files) == 0 {
+		return nil, nil
 	}
+
+	root, err := os.OpenRoot(c.repo)
+	if err != nil {
+		return nil, fmt.Errorf("open the repository: %w", err)
+	}
+
+	var steps []actionStep
+
+	for _, file := range files {
+		found, err := readActionSteps(root, file)
+		if err != nil {
+			return nil, errors.Join(err, root.Close())
+		}
+
+		steps = append(steps, found...)
+	}
+
+	return steps, root.Close()
+}
+
+func readActionSteps(root *os.Root, file string) ([]actionStep, error) {
+	data, err := root.ReadFile(file)
+	if err != nil {
+		return nil, fmt.Errorf("read %s: %w", file, err)
+	}
+
+	// Of the kinds of action, only a composite one has steps.
+	var meta struct {
+		Runs struct {
+			Steps []struct {
+				Run   yaml.Node `yaml:"run"`
+				Shell string    `yaml:"shell"`
+			} `yaml:"steps"`
+		} `yaml:"runs"`
+	}
+
+	if err = yaml.Unmarshal(data, &meta); err != nil {
+		return nil, fmt.Errorf("read %s: %w", file, err)
+	}
+
+	var steps []actionStep
+
+	for i := range meta.Runs.Steps {
+		run := &meta.Runs.Steps[i].Run
+		if run.Kind == yaml.AliasNode {
+			run = run.Alias
+		}
+
+		shell := actionShell(meta.Runs.Steps[i].Shell)
+		if run.IsZero() || shell == "" {
+			continue
+		}
+
+		var script string
+		if err = run.Decode(&script); err != nil {
+			return nil, fmt.Errorf("read the run script at %s:%d: %w", file, run.Line, err)
+		}
+
+		steps = append(steps, actionStep{file: file, shell: shell, script: script, line: run.Line, literal: run.Style&yaml.LiteralStyle != 0})
+	}
+
+	return steps, nil
+}
+
+// actionShell returns the shell shellcheck reads a step's script in, or "" for
+// a shell it cannot read, as actionlint v1.7.12 picks it for the step of a
+// workflow (rule_shellcheck.go:106-122 and 164-173). GitHub asks every run step
+// of a composite action to name its shell; one that names none is read as
+// bash, the shell of a step that names none in a workflow.
+func actionShell(shell string) string {
+	switch {
+	case shell == "", shell == "bash", strings.HasPrefix(shell, "bash "):
+		return "bash"
+	case shell == "sh", strings.HasPrefix(shell, "sh "):
+		return "sh"
+	default:
+		return ""
+	}
+}
+
+// expression matches a GitHub Actions expression.
+var expression = regexp.MustCompile(`(?s)\$\{\{.*?\}\}`)
+
+// check runs shellcheck on the script on its input, the way actionlint v1.7.12
+// runs it on the script of a workflow's step (rule_shellcheck.go:124-202): an
+// expression becomes as many underscores, a first line sets the options GitHub
+// runs the shell with, and the checks those make wrong are left out: SC2194,
+// SC2050, SC2157 and SC2043 for the underscores, SC2153 and SC2154 for the
+// variables of env:, and SC1091 for a file the runner has. An expression that
+// spans lines moves the lines after it up, as in actionlint.
+func (s actionStep) check(ctx context.Context, dir string) error {
+	options := "set -e"
+	if s.shell == "bash" {
+		options = "set -eo pipefail"
+	}
+
+	script := options + "\n" + expression.ReplaceAllStringFunc(s.script, func(e string) string {
+		return strings.Repeat("_", len(e))
+	}) + "\n"
+
+	out, said, err := execute(ctx, dir, script, nil, "shellcheck", "--norc", "--format=json", "--external-sources",
+		"--shell="+s.shell, "--exclude=SC1091,SC2194,SC2050,SC2153,SC2154,SC2157,SC2043", "-")
+
+	// shellcheck exits with 1 when it finds something (shellcheck.1.md, RETURN VALUES).
+	var exit *exec.ExitError
+	if err != nil && (!errors.As(err, &exit) || exit.ExitCode() != 1) {
+		if said = strings.TrimSpace(said); said != "" {
+			err = fmt.Errorf("%w\n%s", err, said)
+		}
+
+		return err
+	}
+
+	var found []struct {
+		Line    int    `json:"line"`
+		Level   string `json:"level"`
+		Code    int    `json:"code"`
+		Message string `json:"message"`
+	}
+
+	if jsonErr := json.Unmarshal([]byte(out), &found); jsonErr != nil {
+		return fmt.Errorf("read what shellcheck found in the script at %s:%d: %w", s.file, s.line, jsonErr)
+	}
+
+	if len(found) == 0 {
+		return err
+	}
+
+	problems := make([]string, 0, len(found))
+
+	for _, f := range found {
+		line := s.line
+		if s.literal {
+			// What shellcheck read begins with the options.
+			line += f.Line - 1
+		}
+
+		problems = append(problems, fmt.Sprintf("%s:%d: SC%d (%s): %s", s.file, line, f.Code, f.Level, f.Message))
+	}
+
+	return errors.New(strings.Join(problems, "\n"))
+}
+
+// dockerfile matches the names hadolint is given to lint: every name that
+// begins with Dockerfile (docs/INTEGRATION.md, v2.16.1) or Containerfile,
+// which its pre-commit hook lints too, up to a dot, a dash or an underscore,
+// and one that ends in .Dockerfile, the name Docker's documentation gives a
+// second Dockerfile, or .containerfile, in any letter case.
+// <name>.dockerignore is the ignore file of a Dockerfile.
+func dockerfile(file string) bool {
+	name := path.Base(file)
+	lower := strings.ToLower(name)
+
+	if strings.HasSuffix(lower, ".dockerignore") {
+		return false
+	}
+
+	for _, prefix := range []string{"Dockerfile", "Containerfile"} {
+		if rest, found := strings.CutPrefix(name, prefix); found && (rest == "" || strings.IndexByte(".-_", rest[0]) >= 0) {
+			return true
+		}
+	}
+
+	return strings.HasSuffix(lower, ".dockerfile") || strings.HasSuffix(lower, ".containerfile")
+}
+
+// dockerfiles runs hadolint with the settings file at the top of the
+// repository alone. Without -c it reads one in the folder it runs in, and
+// then the user's own (src/Hadolint/Config/Configfile.hs, v2.16.1).
+func (c *checker) dockerfiles(ctx context.Context) error {
+	files := c.matched(dockerfile)
+	if len(files) == 0 {
+		return inapplicable("the repository has no Dockerfile")
+	}
+
+	config := c.topFile(".hadolint.yaml", ".hadolint.yml")
+	if config != "" {
+		if err := c.hadolintSettings(config); err != nil {
+			return err
+		}
+	}
+
+	judged := c.judgeLines(files, hadolintComment)
 
 	// hadolint passes a file with findings of the levels info and style unless
 	// it is told not to. Its ignore comments are not read: an exception goes to
 	// .hadolint.yaml.
-	return c.overJudged(ctx, "Dockerfile", dockerfile, hadolintComment, "hadolint", "--no-color", "--failure-threshold", "style", "--disable-ignore-pragma")
-}
-
-func (c *checker) makefiles(ctx context.Context) error {
-	makefile := func(file string) bool {
-		name := path.Base(file)
-
-		return name == "Makefile" || name == "GNUmakefile" || path.Ext(name) == ".mk"
+	args := []string{"--no-color", "--failure-threshold", "style", "--disable-ignore-pragma", "--config", cmp.Or(config, noSettings)}
+	for _, file := range files {
+		args = append(args, "./"+file)
 	}
 
-	return c.over(ctx, "Makefile", makefile, "checkmake")
+	// An empty file is no YAML to hadolint: settings that set nothing are {}.
+	found, warned, err := execute(ctx, c.repo, "{}", nil, "hadolint", args...)
+	if err != nil {
+		return errors.Join(judged, failure(found, warned, err))
+	}
+
+	// hadolint prints a settings file it cannot parse, and lints without it (app/Main.hs).
+	if strings.Contains(warned, "Error parsing your config file") {
+		return errors.Join(judged, fmt.Errorf("hadolint cannot parse %s and ran without it: fix the file\n%s", config, strings.TrimSpace(warned)))
+	}
+
+	return judged
+}
+
+// hadolintSettings refuses the settings with which hadolint can pass a
+// Dockerfile that breaks a rule: no-fail, and a format, since the codeclimate
+// and codacy ones exit 0 (app/Main.hs, v2.16.1) and the formats of the file
+// add to the one on the command line (src/Hadolint/Config/Configuration.hs).
+func (c *checker) hadolintSettings(config string) error {
+	data, err := c.read(config)
+	if err != nil {
+		return err
+	}
+
+	var settings map[string]any
+	if err = yaml.Unmarshal(data, &settings); err != nil {
+		return fmt.Errorf("parse %s: %w", config, err)
+	}
+
+	var refused []string
+
+	for _, key := range []string{"no-fail", "format", "formats"} {
+		if _, is := settings[key]; is {
+			refused = append(refused, fmt.Sprintf("%s: %s can make hadolint pass a Dockerfile that breaks a rule: remove it", config, key))
+		}
+	}
+
+	if len(refused) > 0 {
+		return errors.New(strings.Join(refused, "\n"))
+	}
+
+	return nil
+}
+
+// read reads a file of the repository.
+func (c *checker) read(name string) ([]byte, error) {
+	root, err := os.OpenRoot(c.repo)
+	if err != nil {
+		return nil, fmt.Errorf("open the repository: %w", err)
+	}
+
+	data, err := root.ReadFile(name)
+	if err != nil {
+		return nil, errors.Join(fmt.Errorf("read %s: %w", name, err), root.Close())
+	}
+
+	return data, root.Close()
+}
+
+// makefile matches the names checkmake's documentation lints (README.md,
+// v0.3.2): the three GNU make reads by itself, and included .mk and .make files.
+func makefile(file string) bool {
+	name := path.Base(file)
+
+	return name == "Makefile" || name == "makefile" || name == "GNUmakefile" || path.Ext(name) == ".mk" || path.Ext(name) == ".make"
+}
+
+// makefiles runs checkmake with checkmake.ini at the top of the repository
+// alone: without one it reads $HOME/checkmake.ini (cmd/checkmake/main.go,
+// v0.3.2).
+func (c *checker) makefiles(ctx context.Context) error {
+	return c.over(ctx, "Makefile", makefile, "checkmake", "--config", cmp.Or(c.topFile("checkmake.ini"), noSettings))
 }
 
 func markdownFile(file string) bool {
 	return path.Ext(file) == ".md"
 }
 
+// links runs lychee with lychee.toml at the top of the repository alone:
+// without --config it reads the first of lychee.toml, Cargo.toml,
+// pyproject.toml and package.json that holds its settings
+// (lychee-bin/src/main.rs, config/loaders/mod.rs, v0.24.2). lychee reads a
+// path with a glob character as a pattern, and one that matches nothing is
+// only a warning (lychee-lib/src/types/input/source.rs), so each path is
+// escaped.
 func (c *checker) links(ctx context.Context) error {
-	return c.over(ctx, "Markdown file", markdownFile, "lychee", "--offline", "--no-progress", "--mode", "plain", "--include-fragments")
+	files := c.matched(markdownFile)
+	if len(files) == 0 {
+		return inapplicable("the repository has no Markdown file")
+	}
+
+	args := []string{"--config", cmp.Or(c.topFile("lychee.toml"), noSettings), "--offline", "--no-progress", "--mode", "plain", "--include-fragments"}
+	for _, file := range files {
+		args = append(args, "./"+globEscaper.Replace(file))
+	}
+
+	return tool(ctx, c.repo, "lychee", args...)
 }
 
 func (c *checker) hasRumdlConfig() bool {
@@ -827,7 +1410,9 @@ func (c *checker) markdown(ctx context.Context) error {
 		return inapplicable("the repository has no .rumdl.toml")
 	}
 
-	return c.overJudged(ctx, "Markdown file", markdownFile, markdownIgnore, "rumdl", "check", "--no-cache")
+	// rumdl drops a rule it does not know, such as an unknown name under
+	// enable, with a warning and passes (src/cli_types.rs, v0.4.1).
+	return c.overJudged(ctx, "Markdown file", markdownFile, markdownIgnore, "rumdl", "check", "--no-cache", "--deny-config-warnings")
 }
 
 func (c *checker) markdownFix(ctx context.Context) error {
@@ -888,16 +1473,18 @@ func (c *checker) squawkConfig() string {
 	return os.DevNull
 }
 
+// sqlcConfig matches the files sqlc reads its settings from
+// (internal/cmd/generate.go, v1.31.1).
 func sqlcConfig(file string) bool {
 	base := path.Base(file)
 
-	return base == "sqlc.yaml" || base == "sqlc.yml"
+	return base == "sqlc.yaml" || base == "sqlc.yml" || base == "sqlc.json"
 }
 
 func (c *checker) sqlQueries(ctx context.Context) error {
 	configs := c.matched(sqlcConfig)
 	if len(configs) == 0 {
-		return inapplicable("the repository has no sqlc.yaml")
+		return inapplicable("the repository has no sqlc.yaml, sqlc.yml or sqlc.json")
 	}
 
 	var problems []error
@@ -928,12 +1515,28 @@ func (c *checker) protos(ctx context.Context) error {
 
 	problems := []error{c.judgeLines(c.matched(protoFile), bufIgnore)}
 
+	// buf reads only the files of a module of its buf.yaml.
+	listed := map[string]bool{}
+
 	for _, file := range configs {
 		dir := filepath.Join(c.repo, filepath.FromSlash(path.Dir(file)))
 		problems = append(problems,
 			tool(ctx, dir, "buf", "lint"),
 			tool(ctx, dir, "buf", "format", "-d", "--exit-code"),
 		)
+
+		files, err := output(ctx, dir, "buf", "ls-files")
+		problems = append(problems, err)
+
+		for line := range strings.Lines(files) {
+			listed[path.Join(path.Dir(file), filepath.ToSlash(strings.TrimSpace(line)))] = true
+		}
+	}
+
+	for _, file := range c.matched(protoFile) {
+		if !listed[file] {
+			problems = append(problems, fmt.Errorf("%s: is in no module of a buf.yaml, so buf neither lints nor formats it: add its folder to a module", file))
+		}
 	}
 
 	return errors.Join(problems...)
@@ -1062,10 +1665,106 @@ func (c *checker) snapshot(ctx context.Context) (map[string]content, error) {
 // every machine and not only on one abroad.
 const testZone = "Pacific/Chatham"
 
+// tests runs the tests in testZone, and fails a package whose tests did not
+// run. When a TestMain returns without calling m.Run, the test binary exits
+// with the code only m.Run sets, still 0 (go1.27.5,
+// src/cmd/go/internal/load/test.go:884), and go test reports ok. The events
+// of -json show whether a test ran.
 func (c *checker) tests(ctx context.Context) error {
-	return tool(ctx, c.module, "go", "test", "-race", "-count=1", "-shuffle=on", "-exec", "env TZ="+testZone, "./...")
+	stdout, stderr, err := execute(ctx, c.module, "", nil, "go", "test", "-json", "-race", "-count=1", "-shuffle=on", "-exec", "env TZ="+testZone, "./...")
+	text, unrun := readTests(stdout)
+
+	var problems []error
+
+	if err != nil {
+		problems = append(problems, failure(text, stderr, err))
+	}
+
+	for _, pkg := range unrun {
+		problems = append(problems, fmt.Errorf("%s: its TestMain returned before m.Run, so its tests did not run: call m.Run on every path through TestMain", pkg))
+	}
+
+	return errors.Join(problems...)
+}
+
+// testEvent is a line of go test -json: a test event (`go doc test2json`), or
+// a build event, which names its package in ImportPath (`go help buildjson`).
+type testEvent struct {
+	Action  string `json:"Action"`
+	Package string `json:"Package"`
+	Test    string `json:"Test"`
+	Output  string `json:"Output"`
+}
+
+// noTestsToRun is the line m.Run prints when it finds no test to run
+// (go1.27.5, src/testing/testing.go:2607). go test looks for the same line
+// (src/cmd/go/internal/test/test.go:1395).
+const noTestsToRun = "testing: warning: no tests to run\n"
+
+// readTests reads the events of go test -json. It returns the text plain go
+// test prints: the output of a test that failed, everything a package that
+// failed printed, the last line of every other package, and the build's
+// output. It also returns the packages that passed without running m.Run: no
+// test ran, and m.Run did not say it found none.
+func readTests(stream string) (string, []string) {
+	type key struct{ pkg, test string }
+
+	var (
+		events []testEvent
+		failed = map[key]bool{}
+		ran    = map[string]bool{}
+		last   = map[string]int{}
+		passed []string
+	)
+
+	for line := range strings.Lines(stream) {
+		var e testEvent
+		if json.Unmarshal([]byte(line), &e) != nil {
+			e = testEvent{Action: "output", Output: line}
+		}
+
+		switch {
+		case e.Action == "run", e.Output == noTestsToRun:
+			ran[e.Package] = true
+		case e.Action == "fail":
+			failed[key{e.Package, e.Test}] = true
+		case e.Action == "pass" && e.Test == "":
+			passed = append(passed, e.Package)
+		}
+
+		if e.Test == "" && e.Output != "" {
+			last[e.Package] = len(events)
+		}
+
+		events = append(events, e)
+	}
+
+	var text strings.Builder
+
+	for i, e := range events {
+		if e.Package == "" || failed[key{e.Package, e.Test}] || e.Test == "" && last[e.Package] == i {
+			text.WriteString(e.Output)
+		}
+	}
+
+	var unrun []string
+
+	for _, pkg := range passed {
+		if !ran[pkg] {
+			unrun = append(unrun, pkg)
+		}
+	}
+
+	return text.String(), unrun
 }
 
 func (c *checker) dependencies(ctx context.Context) error {
-	return tool(ctx, c.module, "go", "run", govulncheck, "./...")
+	tags, err := c.buildTags()
+	if err != nil {
+		return err
+	}
+
+	// govulncheck v1.10.0 loads the packages with the tags of its -tags
+	// (internal/scan/flags.go:44, internal/vulncheck/packages.go:201).
+	return tool(ctx, c.module, "go", "run", govulncheck, "-tags="+tags, "./...")
 }

@@ -78,6 +78,9 @@ func TestCheckReadsNolint(t *testing.T) {
 		"revive disable spaced": {"a.go", "package a\n\n// revive:disable\nvar _ = 1\n", "a.go:3: revive:disable skips revive without a reason"},
 		"revive disable block":  {"a.go", "package a\n\n/*revive:disable:datarace*/\nvar _ = 1\n", "a.go:3: revive:disable skips revive without a reason"},
 		"go debug directive":    {"main.go", "//go:debug httplaxcontentlength=1\n\npackage main\n", "main.go:1: //go:debug changes the Go runtime defaults, which go.mod forbids"},
+		"line directive":        {"a.go", "package a\n\n//line a.tmpl:1\nvar _ = 1\n", "a.go:3: a line directive places the code below it in another file"},
+		"line directive block":  {"a.go", "package a\n\nvar _ = /*line a.tmpl:1*/ 1\n", "a.go:3: a line directive places the code below it in another file"},
+		"a line comment":        {"a.go", "package a\n\nvar _ = 1 //line up the values\n", ""},
 		"a file in testdata":    {"internal/testdata/a.go", "//nolint:all\npackage a\n", ""},
 		"another module":        {"tools/a.go", "//nolint:all\npackage a\n", ""},
 	} {
@@ -118,6 +121,7 @@ func TestCheckFindsWhatIsNotLinted(t *testing.T) {
 		project, file, source, want string
 	}{
 		"a generated file that is listed": {listed, "internal/pb/a.pb.go", marked, ""},
+		"a generated line directive":      {listed, "internal/pb/a.pb.go", marked + "\n//line a.proto:1\nvar _ = 1\n", ""},
 		"a generated file that is not": {
 			service, "internal/pb/a.pb.go", marked,
 			`internal/pb/a.pb.go: carries the "Code generated" line, and no pattern under generated names it`,
@@ -261,9 +265,9 @@ func TestCheckReportsEverythingAtOnce(t *testing.T) {
 }
 
 // TestDirectivesBypassGolangciLint checks, with the installed golangci-lint,
-// what kit sync -check refuses: //exhaustive:ignore, //revive:disable and an
-// imported _hidden package each hide findings from golangci-lint run ./...
-// without nolintlint reporting them.
+// what kit sync -check refuses: //exhaustive:ignore, //revive:disable, a
+// line directive and an imported _hidden package each hide findings from
+// golangci-lint run ./... without nolintlint reporting them.
 func TestDirectivesBypassGolangciLint(t *testing.T) {
 	t.Parallel()
 
@@ -271,7 +275,9 @@ func TestDirectivesBypassGolangciLint(t *testing.T) {
 		"go.mod":        module,
 		kit.ProjectFile: service,
 		"_hidden/h.go":  "package hidden\n\nimport \"os\"\n\n// Drop drops an error.\nfunc Drop() { os.Remove(\"x\") }\n",
-		"bypass.go":     "package app\n\nimport hidden \"example.com/app/_hidden\"\n\ntype color int\n\nconst (\n\tred color = iota\n\tblue\n)\n\n// Use triggers hidden code and bypass directives.\nfunc Use(c color) int {\n\thidden.Drop()\n\n\t//revive:disable:defer\n\tdefer func() int { return 1 }()\n\n\t//exhaustive:ignore\n\tswitch c {\n\tcase red:\n\t\treturn 1\n\t}\n\n\treturn 0\n}\n",
+		// A line directive takes what follows out of golangci-lint's reach.
+		"line.go":   "package app\n\nimport \"os\"\n\n//line line.tmpl:1\n\n// Clean drops an error.\nfunc Clean() {\n\tos.Remove(\"x\")\n}\n",
+		"bypass.go": "package app\n\nimport hidden \"example.com/app/_hidden\"\n\ntype color int\n\nconst (\n\tred color = iota\n\tblue\n)\n\n// Use triggers hidden code and bypass directives.\nfunc Use(c color) int {\n\thidden.Drop()\n\n\t//revive:disable:defer\n\tdefer func() int { return 1 }()\n\n\t//exhaustive:ignore\n\tswitch c {\n\tcase red:\n\t\treturn 1\n\t}\n\n\treturn 0\n}\n",
 	})
 
 	if _, err := kitSync(t, dir); err != nil {
@@ -290,6 +296,7 @@ func TestDirectivesBypassGolangciLint(t *testing.T) {
 		"bypass.go:3: imports example.com/app/_hidden",
 		"bypass.go:16: revive:disable skips revive",
 		"bypass.go:19: //exhaustive:ignore skips exhaustive",
+		"line.go:5: a line directive places the code below it in another file",
 	} {
 		wantError(t, err, want)
 	}

@@ -189,6 +189,18 @@ func newChecker(ctx context.Context, dir string, fast, quiet bool) (*checker, er
 		return nil, fmt.Errorf("the project is not in a git repository, and the checks read what git tracks: %w", err)
 	}
 
+	// The go command reads GOFLAGS from the file go env -w writes when the
+	// variable is empty (cmd/go/internal/cfg/cfg.go:437), so taking it out
+	// of the environment does not clear it.
+	flags, err := output(ctx, module, "go", "env", "GOFLAGS")
+	if err != nil {
+		return nil, fmt.Errorf("read the go command's GOFLAGS: %w", err)
+	}
+
+	if flags = strings.TrimSpace(flags); flags != "" {
+		return nil, fmt.Errorf("the go command's configuration sets GOFLAGS to %q, and every go command of the checks would take it: kit check sets the flags it needs itself. Remove it with go env -u GOFLAGS", flags)
+	}
+
 	c := &checker{module: module, repo: strings.TrimSpace(repo), fast: fast, quiet: quiet}
 
 	err = c.list(ctx)
@@ -491,12 +503,47 @@ func outputFrom(ctx context.Context, dir, input, name string, args ...string) (s
 	return stdout, nil
 }
 
+// installed fails when the command is not on PATH.
+func installed(name string) error {
+	if _, err := exec.LookPath(name); err != nil {
+		return fmt.Errorf("%s is not installed: tools/README.md in the kit's repository lists the tools and how to install them", name)
+	}
+
+	return nil
+}
+
+// overrides reports whether a variable of the environment changes what a
+// tool checks. The kit sets what it needs itself, and none of these reaches
+// a tool. Every variable of a tool's prefix goes, those a later release adds
+// too:
+//   - GOFLAGS: the go command takes flags from it (cmd/go/internal/base/goflags.go:41),
+//     and so do golangci-lint and kit-vet, which load packages with it.
+//     -run=^$ runs no test.
+//   - GOLANGCI_DIFF_PROCESSOR_PATCH: golangci-lint v2.16.0 reports only the
+//     findings in the lines this patch changes (pkg/result/processors/diff.go:43).
+//     GOLANGCI_LINT_CACHEPROG names a program that answers for the cache, so
+//     it could answer with no findings. GOLANGCI_LINT_CACHE, only where the
+//     cache is, stays (internal/go/cache/default_gcil.go).
+//   - HADOLINT_NOFAIL, HADOLINT_IGNORE and the others turn hadolint v2.16.1's
+//     rules and its exit code off (src/Hadolint/Config/Environment.hs:21).
+//   - ZIZMOR_CONFIG: zizmor v1.33.1 reads this file in place of the
+//     repository's zizmor.yml (crates/zizmor/src/cli.rs:252).
+//   - SHELLCHECK_OPTS: shellcheck v0.12.0 takes options from it, -e among
+//     them (shellcheck.hs:202), and actionlint runs shellcheck too.
+func overrides(variable string) bool {
+	name, _, _ := strings.Cut(variable, "=")
+
+	return name == "GOFLAGS" || name == "SHELLCHECK_OPTS" ||
+		strings.HasPrefix(name, "GOLANGCI_") && name != "GOLANGCI_LINT_CACHE" ||
+		strings.HasPrefix(name, "HADOLINT_") || strings.HasPrefix(name, "ZIZMOR_")
+}
+
 // execute runs a command in dir with input and the environment added to the
-// kit's own, and returns what it wrote to standard output and to standard
-// error, also when it fails.
+// kit's own, less what overrides a check, and returns what it wrote to
+// standard output and to standard error, also when it fails.
 func execute(ctx context.Context, dir, input string, env []string, name string, args ...string) (stdout, stderr string, err error) {
-	if _, err = exec.LookPath(name); err != nil {
-		return "", "", fmt.Errorf("%s is not installed: tools/README.md in the kit's repository lists the tools and how to install them", name)
+	if err = installed(name); err != nil {
+		return "", "", err
 	}
 
 	// One buffer each: the two are written at the same time.
@@ -507,10 +554,7 @@ func execute(ctx context.Context, dir, input string, env []string, name string, 
 	cmd.Stdin = strings.NewReader(input)
 	cmd.Stdout = &out
 	cmd.Stderr = &said
-
-	if env != nil {
-		cmd.Env = append(os.Environ(), env...)
-	}
+	cmd.Env = append(slices.DeleteFunc(os.Environ(), overrides), env...)
 	// A generator or a test may leave a process running that holds the
 	// output open: the command has ended, and its verdict stands.
 	cmd.WaitDelay = leftRunning
@@ -631,16 +675,51 @@ func (c *checker) lintFix(ctx context.Context) error {
 // either it fails, as every other missing tool does.
 func (c *checker) vet(ctx context.Context) error {
 	// The project's go.mod pins its kit-vet; one on PATH may be another release.
-	if c.hasGoModTool("kit-vet") {
-		return tool(ctx, c.module, "go", "tool", "kit-vet", "./...")
+	command := []string{"go", "tool", "kit-vet", "./..."}
+
+	if !c.hasGoModTool("kit-vet") {
+		if _, err := exec.LookPath("kit-vet"); err != nil {
+			return errors.New("kit-vet is not installed, and the kit's own analyzers would go unrun: " +
+				"go get -tool github.com/WolfieLeader/agentic-kit/kits/go/analyzers/cmd/kit-vet (kits/go/analyzers/README.md)")
+		}
+
+		command = []string{"kit-vet", "./..."}
 	}
 
-	if _, err := exec.LookPath("kit-vet"); err == nil {
-		return tool(ctx, c.module, "kit-vet", "./...")
+	tags, err := c.buildTags()
+	if err != nil {
+		return err
 	}
 
-	return errors.New("kit-vet is not installed, and the kit's own analyzers would go unrun: " +
-		"go get -tool github.com/WolfieLeader/agentic-kit/kits/go/analyzers/cmd/kit-vet (kits/go/analyzers/README.md)")
+	// kit-vet takes -tags and does nothing with it (x/tools v0.53.0,
+	// go/analysis/internal/analysisflags/flags.go:86). The go command it
+	// loads the packages with takes the tags from GOFLAGS.
+	var env []string
+	if tags != "" {
+		env = []string{"GOFLAGS=-tags=" + tags}
+	}
+
+	stdout, stderr, err := execute(ctx, c.module, "", env, command[0], command[1:]...)
+	if err != nil {
+		return failure(stdout, stderr, err)
+	}
+
+	return nil
+}
+
+// buildTags returns the project's build tags, as -tags takes them.
+func (c *checker) buildTags() (string, error) {
+	root, err := os.OpenRoot(c.module)
+	if err != nil {
+		return "", fmt.Errorf("open the project folder: %w", err)
+	}
+
+	project, _, _, err := render(root)
+	if err = errors.Join(err, root.Close()); err != nil {
+		return "", err
+	}
+
+	return strings.Join(project.Tags, ","), nil
 }
 
 func (c *checker) hasGoModTool(name string) bool {
@@ -760,6 +839,15 @@ func zizmorInput(file string) bool {
 }
 
 func (c *checker) workflows(ctx context.Context) error {
+	// actionlint v1.7.12 checks the scripts of the workflows with
+	// shellcheck, and leaves them unchecked when it is not on PATH
+	// (linter.go:574).
+	if len(c.matched(workflow)) > 0 {
+		if err := installed("shellcheck"); err != nil {
+			return fmt.Errorf("actionlint checks the scripts of the workflows with shellcheck: %w", err)
+		}
+	}
+
 	return c.over(ctx, "workflow", workflow, "actionlint", "-no-color")
 }
 
@@ -1113,5 +1201,12 @@ func (c *checker) tests(ctx context.Context) error {
 }
 
 func (c *checker) dependencies(ctx context.Context) error {
-	return tool(ctx, c.module, "go", "run", govulncheck, "./...")
+	tags, err := c.buildTags()
+	if err != nil {
+		return err
+	}
+
+	// govulncheck v1.10.0 loads the packages with the tags of its -tags
+	// (internal/scan/flags.go:44, internal/vulncheck/packages.go:201).
+	return tool(ctx, c.module, "go", "run", govulncheck, "-tags="+tags, "./...")
 }

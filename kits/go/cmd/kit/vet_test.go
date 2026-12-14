@@ -47,7 +47,8 @@ func TestVetRunsTheProjectsKitVet(t *testing.T) {
 	fakeTools(t, map[string]string{"kit-vet": "exit 1", "go": `[ "$1 $2" = "tool kit-vet" ]`})
 
 	c := &checker{module: folder(t, map[string]string{
-		"go.mod": "module example.com/app\n\ngo 1.27\n\ntool github.com/WolfieLeader/agentic-kit/kits/go/analyzers/cmd/kit-vet\n",
+		"go.mod":           "module example.com/app\n\ngo 1.27\n\ntool github.com/WolfieLeader/agentic-kit/kits/go/analyzers/cmd/kit-vet\n",
+		"agentic-kit.yaml": "go:\n  role: service\n",
 	})}
 
 	if err := c.vet(t.Context()); err != nil {

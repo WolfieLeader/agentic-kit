@@ -5,6 +5,7 @@ import (
 	"cmp"
 	"crypto/sha256"
 	"encoding/hex"
+	"errors"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -526,8 +527,9 @@ func TestCheckScansDependencies(t *testing.T) {
 		t.Fatalf("a project with no dependency: %v\n%s", err, out.String())
 	}
 
-	write(t, dir, "accept.go", "package app\n\nimport \"golang.org/x/text/language\"\n\n"+
-		"// Accept reads an Accept-Language header.\nfunc Accept(header string) int {\n\ttags, _, _ := language.ParseAcceptLanguage(header)\n\n\treturn len(tags)\n}\n")
+	accept := "package app\n\nimport \"golang.org/x/text/language\"\n\n" +
+		"// Accept reads an Accept-Language header.\nfunc Accept(header string) int {\n\ttags, _, _ := language.ParseAcceptLanguage(header)\n\n\treturn len(tags)\n}\n"
+	write(t, dir, "accept.go", accept)
 	write(t, dir, "go.mod", "module example.com/app\n\ngo 1.27.0\n\nrequire golang.org/x/text v0.3.7\n")
 
 	if _, err = output(t.Context(), dir, "go", "mod", "tidy"); err != nil {
@@ -539,6 +541,16 @@ func TestCheckScansDependencies(t *testing.T) {
 	err = c.run(t.Context(), only("govulncheck"), &out)
 	if err == nil || !strings.Contains(out.String(), "GO-2022-1059") {
 		t.Errorf("want the vulnerability reported: %v\n%s", err, out.String())
+	}
+
+	// The call behind one of the project's build tags is reached too.
+	write(t, dir, "agentic-kit.yaml", "go:\n  role: library\n  build-tags: [integration]\n")
+	write(t, dir, "accept.go", "//go:build integration\n\n"+accept)
+	out.Reset()
+
+	err = c.run(t.Context(), only("govulncheck"), &out)
+	if err == nil || !strings.Contains(out.String(), "GO-2022-1059") {
+		t.Errorf("want the vulnerability behind the build tag reported: %v\n%s", err, out.String())
 	}
 }
 
@@ -960,4 +972,148 @@ func head(t *testing.T, dir string) string {
 	}
 
 	return strings.TrimSpace(sha)
+}
+
+// TestCheckVetsTheTaggedFiles checks that kit-vet reads the files behind the
+// project's build tags, as golangci-lint does.
+func TestCheckVetsTheTaggedFiles(t *testing.T) {
+	files := passing()
+	files["agentic-kit.yaml"] = "go:\n  role: library\n  build-tags: [integration]\n"
+	files["timecmp.go"] = "//go:build integration\n\npackage app\n\nimport \"time\"\n\n" +
+		"// Different compares two instants.\nfunc Different(a, b time.Time) bool { return a != b }\n"
+
+	dir := repository(t, ".", files)
+
+	c, err := newChecker(t.Context(), dir, true, false)
+	if err != nil {
+		t.Fatalf("read the repository: %v", err)
+	}
+
+	var out bytes.Buffer
+
+	err = c.run(t.Context(), only("kit-vet"), &out)
+	if got := failures(out.String()); err == nil || !slices.Equal(got, []string{"kit-vet"}) || !strings.Contains(out.String(), "timecmp.go") {
+		t.Errorf("failed steps: %v (%v), want kit-vet on timecmp.go\n%s", got, err, out.String())
+	}
+}
+
+// TestCheckIgnoresTheEnvironment sets, one at a time, a variable that turns
+// a tool's check off. The step still fails on its defect.
+func TestCheckIgnoresTheEnvironment(t *testing.T) {
+	alone(t)
+
+	files := passing()
+	files["lost.go"] = "package app\n\nimport \"os\"\n\n// Lost drops an error.\nfunc Lost() { os.Remove(\"x\") }\n"
+	files["fail_test.go"] = "package app_test\n\nimport \"testing\"\n\nfunc TestFail(t *testing.T) {\n\tt.Parallel()\n\tt.Fatal(\"the tests ran\")\n}\n"
+	files["Dockerfile"] = "FROM ubuntu:latest\nCOPY app /app\nENTRYPOINT [\"/app\"]\n"
+	files["build.sh"] = "#!/bin/sh\nset -eu\n\ngo build $1\n"
+	files[".github/workflows/ci.yml"] = strings.Replace(files[".github/workflows/ci.yml"], "        with:\n          persist-credentials: false\n", "", 1)
+
+	dir := repository(t, ".", files)
+
+	// zizmor v1.33.1 reads a file named in ZIZMOR_CONFIG in place of the repository's.
+	elsewhere := t.TempDir()
+	write(t, elsewhere, "zizmor.yml", "rules:\n  artipacked:\n    disable: true\n")
+
+	c, err := newChecker(t.Context(), dir, false, false)
+	if err != nil {
+		t.Fatalf("read the repository: %v", err)
+	}
+
+	tests := []struct {
+		step, variable, value string
+	}{
+		{"golangci-lint", "GOLANGCI_DIFF_PROCESSOR_PATCH", "x"},
+		{"go test", "GOFLAGS", "-run=^$"},
+		{"hadolint", "HADOLINT_NOFAIL", "1"},
+		{"zizmor", "ZIZMOR_CONFIG", filepath.Join(elsewhere, "zizmor.yml")},
+		{"shellcheck", "SHELLCHECK_OPTS", "-e SC2086"},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.variable, func(t *testing.T) {
+			t.Setenv(tt.variable, tt.value)
+
+			var out bytes.Buffer
+
+			err := c.run(t.Context(), only(tt.step), &out)
+			if got := failures(out.String()); err == nil || !slices.Equal(got, []string{tt.step}) {
+				t.Errorf("failed steps: %v (%v), want %s\n%s", got, err, tt.step, out.String())
+			}
+		})
+	}
+}
+
+// TestOverrides: the variables that change what a tool checks go, and the
+// one that only says where golangci-lint keeps its cache stays.
+func TestOverrides(t *testing.T) {
+	t.Parallel()
+
+	for variable, want := range map[string]bool{
+		"GOFLAGS=-run=^$":                  true,
+		"GOLANGCI_DIFF_PROCESSOR_PATCH=x":  true,
+		"GOLANGCI_LINT_CACHEPROG=./answer": true,
+		"GOLANGCI_LINT_CACHE=/tmp/cache":   false,
+		"HADOLINT_NOFAIL=1":                true,
+		"PATH=/usr/bin":                    false,
+	} {
+		if got := overrides(variable); got != want {
+			t.Errorf("overrides(%q) = %v, want %v", variable, got, want)
+		}
+	}
+}
+
+// TestCheckRefusesTheGoFlagsOfGoEnv checks the flags go env -w writes: the go
+// command reads them when GOFLAGS is empty, so the environment cannot clear
+// them, and the run does not start.
+func TestCheckRefusesTheGoFlagsOfGoEnv(t *testing.T) {
+	dir := repository(t, ".", passing())
+
+	t.Setenv("GOENV", filepath.Join(t.TempDir(), "env"))
+
+	if _, err := output(t.Context(), dir, "go", "env", "-w", "GOFLAGS=-run=^$"); err != nil {
+		t.Fatalf("go env -w: %v", err)
+	}
+
+	_, err := newChecker(t.Context(), dir, false, false)
+	wantError(t, err, "Remove it with go env -u GOFLAGS")
+}
+
+// TestCheckNeedsShellcheckForWorkflows runs actionlint with no shellcheck on
+// PATH, which leaves the scripts of the workflows unchecked.
+func TestCheckNeedsShellcheckForWorkflows(t *testing.T) {
+	files := passing()
+	files[".github/workflows/ci.yml"] = strings.Replace(files[".github/workflows/ci.yml"], "go test ./...", "go test $1", 1)
+
+	dir := repository(t, ".", files)
+
+	c, err := newChecker(t.Context(), dir, true, false)
+	if err != nil {
+		t.Fatalf("read the repository: %v", err)
+	}
+
+	actionlint, err := exec.LookPath("actionlint")
+	if err != nil {
+		t.Fatalf("find actionlint: %v", err)
+	}
+
+	bin := t.TempDir()
+
+	root, err := os.OpenRoot(bin)
+	if err != nil {
+		t.Fatalf("open %s: %v", bin, err)
+	}
+
+	if err = errors.Join(root.Symlink(actionlint, "actionlint"), root.Close()); err != nil {
+		t.Fatalf("link actionlint: %v", err)
+	}
+
+	t.Setenv("PATH", bin)
+
+	var out bytes.Buffer
+
+	err = c.run(t.Context(), only("actionlint"), &out)
+	if got := failures(out.String()); err == nil || !slices.Equal(got, []string{"actionlint"}) || !strings.Contains(out.String(), "shellcheck is not installed") {
+		t.Errorf("failed steps: %v (%v), want actionlint to need shellcheck\n%s", got, err, out.String())
+	}
 }

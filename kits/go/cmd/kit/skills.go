@@ -6,6 +6,7 @@ import (
 	"maps"
 	"os"
 	"path"
+	"path/filepath"
 	"regexp"
 	"slices"
 	"strings"
@@ -45,18 +46,32 @@ var shellTools = []string{"Bash", "PowerShell"}
 // commandRunners run whatever command or code they are given, so a grant
 // that starts with one grants every command.
 var commandRunners = []string{
-	"bash", "sh", "zsh", "dash", "ksh", "fish", "pwsh", "powershell", "cmd",
-	"env", "eval", "exec", "command", "builtin", "xargs", "sudo", "doas", "nohup", "nice", "time", "timeout", "watch",
-	"node", "deno", "bun", "python", "python3", "perl", "ruby", "php", "osascript",
-	"npx", "pnpx", "bunx", "uvx", "invoke-expression", "iex", "start-process",
+	"bash", "sh", "zsh", "dash", "ksh", "fish", "pwsh", "powershell", "cmd", "wsl", "busybox",
+	"env", "eval", "exec", "command", "builtin", "xargs", "sudo", "doas", "su", "nohup", "nice", "time", "timeout", "watch", "parallel",
+	"find", "awk", "gawk", "mawk", "nawk", "expect", "osascript",
+	"npx", "pnpx", "bunx", "uvx",
+	"&", ".", "invoke-expression", "iex", "invoke-command", "icm", "start-process", "saps", "start", "start-job",
 }
 
-// injectedCommand is a command Claude Code runs while it loads a skill: !`
-// at the start of a line or after white space
-// (code.claude.com/docs/en/skills#inject-dynamic-context).
-var injectedCommand = regexp.MustCompile("(?:^|\\s)!`([^`]*)")
+// interpreter is an interpreter that runs the code it is given, with or
+// without its version in the name, as python3.12 or node22.
+var interpreter = regexp.MustCompile(`^(?:python|node|nodejs|deno|bun|perl|ruby|php|lua|luajit|tclsh|rscript|julia)[0-9.]*$`)
 
-const runsOnLoad = "runs a shell command when the skill loads, with no prompt, and PreToolUse hooks do not see it: " +
+// runnerPair is a command and subcommand that run any package or command:
+// npm exec, pnpm dlx, yarn dlx, npm x, uv run, as Claude Code's own list of
+// them, and go run.
+var runnerPair = regexp.MustCompile(`^(?:\S+ (?:exec|x|dlx)|(?:bun|uv|pipx|go|deno) run|deno eval)$`)
+
+// assignment is a variable set for the command that follows it: FOO=1 sh.
+var assignment = regexp.MustCompile(`^[A-Za-z_][A-Za-z0-9_]*=`)
+
+// injectedCommand is a command Claude Code runs while it loads a skill or a
+// command: !` at the start of a line or after white space
+// (code.claude.com/docs/en/skills#inject-dynamic-context). Claude Code's
+// white space is JavaScript's \s: Unicode spaces, separators and U+FEFF too.
+var injectedCommand = regexp.MustCompile("(?:^|[\\s\\v\\p{Z}\\x{FEFF}])!`([^`]*)")
+
+const runsOnLoad = "runs a shell command as it loads, with no prompt, and PreToolUse hooks do not see it: " +
 	"tell the agent to run the command instead"
 
 // skillChoices are the values a field with a fixed set of them takes.
@@ -64,6 +79,31 @@ var skillChoices = map[string][]string{
 	"effort":  {"low", "medium", "high", "xhigh", "max"},
 	"context": {"fork"},
 	"shell":   {"bash", "powershell"},
+}
+
+// claudeKind says what Claude Code loads a Markdown file as: a "command" in a
+// .claude/commands folder or a plugin's commands folder, or an "agent" in a
+// .claude/agents folder. A plugin's subagents get no hooks, MCP servers or
+// permission mode (code.claude.com/docs/en/sub-agents), so they are left out.
+func claudeKind(repo, file string) string {
+	if path.Ext(file) != ".md" || skillFile(file) {
+		return ""
+	}
+
+	dirs := strings.Split(path.Dir(file), "/")
+	for i, dir := range dirs {
+		switch {
+		case dir != "commands" && dir != "agents":
+		case i > 0 && dirs[i-1] == ".claude":
+			return dir[:len(dir)-1]
+		case dir == "commands":
+			if _, err := os.Lstat(filepath.Join(repo, filepath.FromSlash(strings.Join(dirs[:i], "/")), ".claude-plugin")); err == nil {
+				return "command"
+			}
+		}
+	}
+
+	return ""
 }
 
 func skillFile(file string) bool {
@@ -91,6 +131,17 @@ func checkSkills(repo string, files []string) error {
 		data, readErr := root.ReadFile(file)
 		if readErr != nil {
 			return errors.Join(fmt.Errorf("read %s: %w", file, readErr), root.Close())
+		}
+
+		switch claudeKind(repo, file) {
+		case "command":
+			problems = append(problems, validateCommand(file, string(data))...)
+
+			continue
+		case "agent":
+			problems = append(problems, validateAgent(file, string(data))...)
+
+			continue
 		}
 
 		name, fileProblems := validateSkill(file, string(data), claudeLoads(root, file))
@@ -179,6 +230,69 @@ func validateSkill(file, content string, claude bool) (string, []string) {
 	return name, problems
 }
 
+// validateCommand checks a Claude Code command, which takes a skill's fields
+// but its name (code.claude.com/docs/en/skills#where-skills-live), for what
+// runs out of sight: commands it runs as it loads, hooks, and grants of any
+// command. Its frontmatter is optional.
+func validateCommand(file, content string) []string {
+	front, body, bodyLine := "", content, 1
+	if strings.HasPrefix(content, "---") {
+		var err error
+		if front, body, bodyLine, err = splitFrontmatter(content); err != nil {
+			return []string{fmt.Sprintf("%s: %v", file, err)}
+		}
+	}
+
+	var fields map[string]any
+	if err := yaml.Unmarshal([]byte(front), &fields); err != nil {
+		return []string{fmt.Sprintf("%s: invalid YAML frontmatter: %v", file, err)}
+	}
+
+	var problems []string
+	if value, ok := fields["allowed-tools"]; ok {
+		problems = append(problems, broadGrants(file, value)...)
+	}
+
+	if _, ok := fields["hooks"]; ok {
+		problems = append(problems, validateSkillField(file, "hooks", nil, true)...)
+	}
+
+	return append(problems, injectedCommands(file, body, bodyLine)...)
+}
+
+// validateAgent checks a Claude Code subagent for what runs out of sight of
+// whoever reads it (code.claude.com/docs/en/sub-agents#supported-frontmatter-fields).
+func validateAgent(file, content string) []string {
+	front, _, _, err := splitFrontmatter(content)
+	if err != nil {
+		return []string{fmt.Sprintf("%s: %v", file, err)}
+	}
+
+	var fields map[string]any
+	if err = yaml.Unmarshal([]byte(front), &fields); err != nil {
+		return []string{fmt.Sprintf("%s: invalid YAML frontmatter: %v", file, err)}
+	}
+
+	var problems []string
+	if _, ok := fields["hooks"]; ok {
+		problems = append(problems, file+": hooks run commands on the subagent's tool calls while it runs, "+
+			"out of sight of whoever reads the subagent: put them in .claude/settings.json, where every session runs them")
+	}
+
+	if fields["permissionMode"] == "bypassPermissions" {
+		problems = append(problems, file+": permissionMode bypassPermissions runs every tool call of the subagent without a prompt: "+
+			"allow the commands it needs in .claude/settings.json")
+	}
+
+	servers, _ := fields["mcpServers"].([]any)
+	if slices.ContainsFunc(servers, func(server any) bool { _, inline := server.(map[string]any); return inline }) {
+		problems = append(problems, file+": mcpServers defines a server here, which starts its command when the subagent starts, "+
+			"with no approval of its own: put the server in .mcp.json, where each server is approved, and name it here")
+	}
+
+	return problems
+}
+
 // validateSkillField checks the type of one field's value.
 func validateSkillField(file, key string, value any, claude bool) []string {
 	wrong := func(want string) []string { return []string{fmt.Sprintf("%s: %s must be %s", file, key, want)} }
@@ -215,7 +329,7 @@ func validateSkillField(file, key string, value any, claude bool) []string {
 			return wrong("one of " + strings.Join(skillChoices[key], ", "))
 		}
 	case "hooks":
-		return []string{file + ": hooks run commands on the agent's tool calls while the skill is active, " +
+		return []string{file + ": hooks run commands on the agent's tool calls from the moment the skill loads until the session ends or is cleared, " +
 			"out of sight of whoever reads the skill: put them in .claude/settings.json, where every session runs them"}
 	}
 
@@ -313,13 +427,14 @@ func splitFrontmatter(content string) (string, string, int, error) {
 	return "", "", 0, errors.New("missing closing `---` YAML frontmatter delimiter")
 }
 
-// injectedCommands reports the commands Claude Code runs as it loads the
-// skill: !`command` inline, and a fenced block opened with ```!.
+// injectedCommands reports the commands Claude Code runs as it loads a skill
+// or a command: !`command` inline, and a fenced block opened with ```!,
+// which Claude Code finds anywhere in a line.
 func injectedCommands(file, body string, firstLine int) []string {
 	var problems []string
 
 	for i, line := range strings.Split(body, "\n") {
-		if strings.HasPrefix(strings.TrimSpace(line), "```!") {
+		if strings.Contains(line, "```!") {
 			problems = append(problems, fmt.Sprintf("%s:%d: ```! %s", file, firstLine+i, runsOnLoad))
 
 			continue
@@ -387,7 +502,9 @@ func toolGrants(value any) []string {
 }
 
 // broadGrant says whether a grant runs any shell command: a shell tool with no
-// command named, only wildcards, or a command that runs other commands.
+// command named, a wildcard or variable first, or a command that runs other
+// commands. Quotes and backslashes are dropped as the shell drops them, and a
+// path or .exe ending names the command it ends in.
 func broadGrant(grant string) bool {
 	tool, args, scoped := strings.Cut(grant, "(")
 	if !slices.Contains(shellTools, tool) {
@@ -399,8 +516,33 @@ func broadGrant(grant string) bool {
 		return true
 	}
 
-	first, _, _ := strings.Cut(args, " ")
-	first = path.Base(strings.Trim(strings.TrimSuffix(first, ":*"), `"'`))
+	words := strings.Fields(strings.NewReplacer(`"`, "", "'", "", "`", "").Replace(args))
+	for len(words) > 1 && assignment.MatchString(words[0]) {
+		words = words[1:]
+	}
 
-	return slices.Contains(commandRunners, strings.ToLower(first))
+	// A variable that is the command, not a folder in its path: $SHELL.
+	variable := strings.HasPrefix(words[0], "$") && !strings.ContainsAny(words[0], `/\`)
+	if strings.HasPrefix(words[0], "*") || variable || assignment.MatchString(words[0]) {
+		return true
+	}
+
+	name := func(word string) []string {
+		word = strings.ToLower(strings.TrimSuffix(word, ":*"))
+		base := word[strings.LastIndexAny(word, `/\`)+1:]
+
+		return []string{strings.TrimSuffix(base, ".exe"), strings.TrimSuffix(strings.ReplaceAll(word, `\`, ""), ".exe")}
+	}
+
+	for _, first := range name(words[0]) {
+		if slices.Contains(commandRunners, first) || interpreter.MatchString(first) {
+			return true
+		}
+
+		if len(words) > 1 && runnerPair.MatchString(first+" "+name(words[1])[0]) {
+			return true
+		}
+	}
+
+	return false
 }

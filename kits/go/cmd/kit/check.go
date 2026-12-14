@@ -86,8 +86,10 @@ type checker struct {
 	// that are not about Go read all of it.
 	repo string
 	// files are the files of the repository that git does not ignore, with
-	// forward slashes, relative to repo.
-	files []string
+	// forward slashes, relative to repo. symlinks are its symbolic links, which
+	// files leaves out.
+	files    []string
+	symlinks []string
 	// shellScripts caches the repository's shell scripts once discovered.
 	shellScripts []string
 	scriptsFound bool
@@ -198,16 +200,24 @@ func (c *checker) list(ctx context.Context) error {
 		return fmt.Errorf("open the repository: %w", err)
 	}
 
-	c.files = c.files[:0]
+	c.files, c.symlinks = c.files[:0], c.symlinks[:0]
 
 	for name := range strings.SplitSeq(strings.TrimRight(listed, "\x00"), "\x00") {
-		if info, err := root.Lstat(name); err == nil && info.Mode().IsRegular() {
+		info, err := root.Lstat(name)
+
+		switch {
+		case err != nil:
+		case info.Mode().IsRegular():
 			c.files = append(c.files, name)
+		case info.Mode()&fs.ModeSymlink != 0:
+			c.symlinks = append(c.symlinks, name)
 		}
 	}
 
 	slices.Sort(c.files)
 	c.files = slices.Compact(c.files)
+	slices.Sort(c.symlinks)
+	c.symlinks = slices.Compact(c.symlinks)
 
 	return root.Close()
 }
@@ -606,9 +616,9 @@ func (c *checker) markdownFix(ctx context.Context) error {
 }
 
 func (c *checker) skills(context.Context) error {
-	files := c.matched(skillFile)
+	files := c.matched(func(file string) bool { return skillFile(file) || claudeKind(c.repo, file) != "" })
 	if len(files) == 0 {
-		return inapplicable("the repository has no SKILL.md")
+		return inapplicable("the repository has no SKILL.md, command or subagent")
 	}
 
 	return checkSkills(c.repo, files)

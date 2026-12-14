@@ -1,6 +1,8 @@
 package main
 
 import (
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 )
@@ -17,6 +19,19 @@ func TestHiddenCharacters(t *testing.T) {
 		{"a variation selector past the emoji ones", "ok\U000E0100\n", "AGENTS.md:1:3: 1 invisible character, the first U+E0100"},
 		{"a control character", "bell\a\n", "AGENTS.md:1:5: 1 invisible character, the first U+0007"},
 		{"a byte order mark past the start", "a\ufeffb\n", "AGENTS.md:1:2: 1 invisible character, the first U+FEFF"},
+		{"tag characters before bytes that are not UTF-8", "tags\U000E0049\U000E0047\xff\n", "AGENTS.md:1:5: 3 invisible characters, the first U+E0049"},
+		{"bytes that are not UTF-8", "ok \xff\xfe\n", "AGENTS.md:1:4: 2 invisible characters, the first byte 0xFF, which is not UTF-8"},
+		{"a NUL byte", "ok\x00\u200b\n", "AGENTS.md:1:3: 2 invisible characters, the first U+0000"},
+		{"a Hangul filler", "a\u3164b\n", "AGENTS.md:1:2: 1 invisible character, the first U+3164"},
+		{"a combining grapheme joiner", "a\u034fb\n", "AGENTS.md:1:2: 1 invisible character, the first U+034F"},
+		{"a line separator", "a\u2028b\n", "AGENTS.md:1:2: 1 invisible character, the first U+2028"},
+		{"a variation selector of text", "a\ufe00b\n", "AGENTS.md:1:2: 1 invisible character, the first U+FE00"},
+		{"two emoji selectors in a row", "\u2764\ufe0f\ufe0f\n", "AGENTS.md:1:3: 1 invisible character, the first U+FE0F"},
+		{"an emoji selector after a space", "a \ufe0f\n", "AGENTS.md:1:3: 1 invisible character, the first U+FE0F"},
+		{"a joiner between Latin letters", "ab\u200dcd\n", "AGENTS.md:1:3: 1 invisible character, the first U+200D"},
+		{"tag characters after a flag", "\U0001F3F4\U000E0067\U000E0062\U000E0065\U000E006E\U000E0067\U000E007F\U000E0041\n", "AGENTS.md:1:2: 1 invisible character, the first U+E0041"},
+		{"tag characters that are not a flag", "\U0001F3F4\U000E0075\U000E0073\U000E0074\U000E0078\U000E007F\n", "AGENTS.md:1:2: 5 invisible characters, the first U+E0075"},
+		{"a carriage return inside a line", "safe\rrm -rf\n", "AGENTS.md:1:5: 1 invisible character, the first U+000D"},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
 			t.Parallel()
@@ -31,7 +46,13 @@ func TestHiddenCharacters(t *testing.T) {
 		{"tabs, line ends and a byte order mark at the start", "\ufeff# Rules\r\n\n\tIndented.\n"},
 		{"emoji with their selectors", "Done \u2705 \u2764\ufe0f\n"},
 		{"accented and non-Latin text", "Z\u00fcrich \u65e5\u672c\u8a9e \u05e2\u05d1\u05e8\u05d9\u05ea\n"},
-		{"a binary file", "\x89PNG\r\n\x1a\n\x00\x00\u200b"},
+		{"a joiner in Persian", "\u0645\u06cc\u200c\u062e\u0648\u0627\u0647\u0645\n"},
+		{"a joiner in Devanagari", "\u0915\u094d\u200d\u0937\n"},
+		{"emoji joined into one", "\U0001F469\U0001F3FD\u200d\U0001F4BB \U0001F3F3\ufe0f\u200d\U0001F308\n"},
+		{"the flags of England, Scotland and Wales", "\U0001F3F4\U000E0067\U000E0062\U000E0065\U000E006E\U000E0067\U000E007F" +
+			"\U0001F3F4\U000E0067\U000E0062\U000E0073\U000E0063\U000E0074\U000E007F" +
+			"\U0001F3F4\U000E0067\U000E0062\U000E0077\U000E006C\U000E0073\U000E007F\n"},
+		{"a keycap and a text selector", "1\ufe0f\u20e3 \u2196\ufe0e\n"},
 	} {
 		t.Run("accepts "+tt.name, func(t *testing.T) {
 			t.Parallel()
@@ -40,6 +61,45 @@ func TestHiddenCharacters(t *testing.T) {
 				t.Errorf("hiddenCharacters = %q, want nothing", got)
 			}
 		})
+	}
+}
+
+func TestHiddenCharactersSkipsPictures(t *testing.T) {
+	t.Parallel()
+
+	if got := hiddenCharacters("skills/demo/assets/logo.PNG", []byte("\x89PNG\r\n\x1a\n\x00\x00\u200b")); got != "" {
+		t.Errorf("hiddenCharacters on a picture = %q, want nothing", got)
+	}
+
+	// A file named as text is text, whatever bytes it holds.
+	if got := hiddenCharacters("skills/demo/SKILL.md", []byte("\x89PNG\r\n\x1a\n\x00\x00\u200b")); got == "" {
+		t.Error("hiddenCharacters on a SKILL.md with binary bytes = nothing, want a report")
+	}
+}
+
+func TestHiddenTextReadsLinks(t *testing.T) {
+	t.Parallel()
+
+	dir := folder(t, map[string]string{"docs/rules.md": "Be kind.\U000E0049\n", "AGENTS.md": "# Rules\n"})
+	for link, target := range map[string]string{"CLAUDE.md": "docs/rules.md", "GEMINI.md": "AGENTS.md", ".cursorrules": "../outside.md"} {
+		if err := os.Symlink(target, filepath.Join(dir, link)); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	git(t, dir, "init", "-q", "-b", "main")
+	git(t, dir, "add", "-A")
+
+	c, err := newChecker(t.Context(), dir, true, true)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	err = c.hiddenText(t.Context())
+	want := ".cursorrules: links to no file in the repository, and no check reads what agents read there: put the file in the repository\n" +
+		"CLAUDE.md:1:9: 1 invisible character, the first U+E0049\n"
+	if err == nil || !strings.HasPrefix(err.Error(), want) {
+		t.Errorf("hiddenText = %v, want it to start with %q", err, want)
 	}
 }
 

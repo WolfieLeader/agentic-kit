@@ -6,10 +6,10 @@ import (
 )
 
 // ghBlocked are the gh subcommands that change a shared repository, its
-// settings, releases, or secrets (cli.github.com/manual/gh).
+// settings, releases, or secrets (cli.github.com/manual/gh). Every gh repo
+// edit flag changes a setting; gh ruleset only reads.
 var ghBlocked = map[string][]string{
-	"pr":       {"merge"},
-	"repo":     {"delete", "archive", "rename"},
+	"repo":     {"delete", "archive", "rename", "edit"},
 	"workflow": {"run", "enable", "disable"},
 	"release":  {"create", "edit", "delete", "upload"},
 	"secret":   {"set", "delete", "remove"},
@@ -23,13 +23,26 @@ var ghAPIValues = []string{
 	"--template", "--cache", "-p", "--preview", "--hostname",
 }
 
-// gh checks the GitHub CLI.
+// ghMutations are the GraphQL mutations that merge, move or delete a
+// branch, or change a repository or its rules
+// (docs.github.com/en/graphql/reference/mutations).
+var ghMutations = []string{
+	"mergePullRequest", "enablePullRequestAutoMerge", "updateRefs", "updateRef", "deleteRef", "BranchProtectionRule", "Ruleset",
+	"deleteRepository", "updateRepository", "archiveRepository",
+}
+
+// gh checks the GitHub CLI. Its help is --help: -h is --hostname in gh
+// auth (gh auth token --help).
 func (c *checker) gh(k *call) error {
 	a := k.args()
-	ops := operands(a, "-R --repo")
+	ops := operands(a, toolValues["gh"])
 
-	if len(ops) == 0 || !ops[0].known {
+	if len(ops) == 0 || !ops[0].known || hasWord(a, "--help") {
 		return nil
+	}
+
+	if err := c.table(k); err != nil {
+		return err
 	}
 
 	group, sub := ops[0].s, ""
@@ -40,24 +53,20 @@ func (c *checker) gh(k *call) error {
 	switch {
 	case group == "api":
 		return ghAPI(a)
-	case group == "auth" && sub == "token":
-		return deny(famSecrets, "gh auth token prints your GitHub token; let gh and git use it without printing it")
 	case group == "pr" && sub == "merge":
 		return deny(famGitHub, "gh pr merge merges into a shared branch; ask the user to review and merge it")
-	case slices.Contains(ghBlocked[group], sub),
-		group == "repo" && sub == "edit" && slices.ContainsFunc(a, func(w word) bool { return strings.HasPrefix(w.s, "--visibility") }),
-		group == "ruleset" && sub != "" && !slices.Contains([]string{"list", "ls", "view", "check"}, sub):
+	case slices.Contains(ghBlocked[group], sub):
 		return deny(famGitHub, "gh %s %s changes the repository for everyone; ask the user to do it", group, sub)
 	}
 
 	return nil
 }
 
-// ghAPI blocks gh api calls that delete, merge, dispatch workflows, or
-// change branch protection, rulesets, or the repository itself. Reads,
-// comments, and labels pass.
+// ghAPI blocks gh api calls that delete, merge, dispatch workflows, move
+// a branch, or change branch protection, rulesets, or the repository
+// itself. Reads, comments, and labels pass.
 func ghAPI(a []word) error {
-	method, path := ghAPIArgs(a)
+	method, path, fields := ghAPIArgs(a)
 
 	switch method {
 	case "", "GET", "HEAD":
@@ -74,17 +83,24 @@ func ghAPI(a []word) error {
 	p = strings.Trim(p, "/")
 	segs := strings.Split(p, "/")
 
+	if p == "graphql" && strings.Contains(fields, "mutation") {
+		if i := slices.IndexFunc(ghMutations, func(m string) bool { return strings.Contains(fields, m) }); i >= 0 {
+			p = "graphql " + ghMutations[i]
+		}
+	}
+
 	if strings.HasSuffix(p, "/merge") || strings.HasSuffix(p, "/merges") || strings.Contains(p, "/protection") ||
-		strings.Contains(p, "/rulesets") || strings.HasSuffix(p, "/dispatches") ||
-		len(segs) == 3 && segs[0] == "repos" && method == "PATCH" {
-		return deny(famGitHub, "gh api %s %s merges, dispatches, or changes the repository's rules; ask the user to do it", method, p)
+		strings.Contains(p, "/rulesets") || strings.HasSuffix(p, "/dispatches") || strings.Contains(p, "/git/refs") ||
+		len(segs) == 3 && segs[0] == "repos" && method == "PATCH" || strings.HasPrefix(p, "graphql ") {
+		return deny(famGitHub, "gh api %s %s merges, dispatches, moves a branch, or changes the repository's rules; ask the user to do it", method, p)
 	}
 
 	return nil
 }
 
-// ghAPIArgs returns the HTTP method of a gh api call and its endpoint.
-func ghAPIArgs(a []word) (method string, path *word) {
+// ghAPIArgs returns the HTTP method of a gh api call, its endpoint, and
+// the values of its fields.
+func ghAPIArgs(a []word) (method string, path *word, fields string) {
 	body := false
 
 	for i := 0; i < len(a); i++ {
@@ -112,7 +128,7 @@ func ghAPIArgs(a []word) (method string, path *word) {
 		case "-X", "--method":
 			method = strings.ToUpper(val)
 		case "-f", "--raw-field", "-F", "--field", "--input":
-			body = true
+			body, fields = true, fields+val+"\n"
 		}
 	}
 
@@ -121,5 +137,5 @@ func ghAPIArgs(a []word) (method string, path *word) {
 		method = "POST"
 	}
 
-	return method, path
+	return method, path, fields
 }

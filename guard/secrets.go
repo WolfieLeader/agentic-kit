@@ -4,6 +4,7 @@ import (
 	"os"
 	"path"
 	"path/filepath"
+	"regexp"
 	"slices"
 	"strings"
 )
@@ -14,7 +15,7 @@ const readInstead = "; read a template such as .env.example, or ask the user"
 // them in step.
 var (
 	// safeSuffixes mark templates such as .env.example, which hold no secrets.
-	safeSuffixes = []string{".example", ".sample", ".template", ".dist"}
+	safeSuffixes = []string{".example", ".sample", ".template", ".dist", ".tpl"}
 	// secretStems hold secrets alone or with a suffix, such as .env.local.
 	secretStems = []string{".env", ".dev.vars"}
 	secretExts  = []string{".pem", ".key", ".p12", ".pfx", ".p8", ".jks", ".keystore", ".tfvars", ".tfstate", ".tfstate.backup", ".ppk"}
@@ -121,28 +122,31 @@ func picksSecrets(pattern string, dots bool) bool {
 	return !slices.ContainsFunc(plainSamples, match) && slices.ContainsFunc(secretSamples, match)
 }
 
-// noRead are programs that take file names without printing the files.
-var noRead = []string{
-	"ls", "stat", "test", "[", "rm", "touch", "chmod", "source", ".", "echo", "printf", "mkdir", "file", "wc", "ssh",
-	"ssh-add", "ssh-keygen", "dotenv", "dotenv-cli", "dotenvx", "direnv",
-}
+// printers are the programs that print the files they name. readsSecret
+// also judges curl, openssl, git, cp, mv, ln, and install.
+var printers = strings.Fields("cat bat batcat less more head tail tac nl rev sed awk gawk mawk grep egrep fgrep rg ugrep ag " +
+	"ack jq yq gojq base64 xxd od hexdump strings diff colordiff sdiff sort uniq cut paste column fold fmt pr expand iconv")
 
-// readsSecret blocks a command whose operand, or the value attached to a
-// short option, names a secret file, as cat .env, curl -d@.env, and git
-// show HEAD:.env do.
+// readsSecret blocks a command that prints a secret file it names, or
+// sends one: cat .env, curl -d@.env, git show HEAD:.env. An operand, or
+// the value attached to a short option, counts.
 func (c *checker) readsSecret(k *call) error {
 	name, a := k.name(), k.args()
 
 	switch {
-	case slices.Contains(noRead, name):
-		return nil
 	case name == "cp" || name == "mv" || name == "ln" || name == "install":
 		return c.copiesSecret(k)
 	case name == "git":
 		a = gitReads(a)
+	case name == "curl":
+		a = curlFiles(a)
+	case name == "openssl":
+		a = opensslFiles(a)
+	case name == "sed" && sedInPlace(a), !slices.Contains(printers, name):
+		return nil
 	}
 
-	values := strings.Fields(map[string]string{"grep": grepValues, "egrep": grepValues, "fgrep": grepValues, "rg": rgValues}[name])
+	values := strings.Fields(map[string]string{"grep": grepValues, "egrep": grepValues, "fgrep": grepValues, "ugrep": grepValues, "rg": rgValues}[name])
 	if len(values) > 0 && flag(a, "clLq", "efmABCdDgtTMjEr", "--count", "--files-with-matches", "--files-without-match", "--quiet") {
 		return nil // prints counts or names, not lines
 	}
@@ -161,8 +165,7 @@ func (c *checker) readsSecret(k *call) error {
 			opts = false
 
 			continue
-		case opts && (slices.Contains(values, s) || s == "--env-file"):
-			// --env-file loads the file into the environment, as source does.
+		case opts && slices.Contains(values, s):
 			i++
 
 			continue
@@ -190,6 +193,35 @@ func (c *checker) readsSecret(k *call) error {
 	return nil
 }
 
+// curlFiles returns the words of a curl command that send a file: @file
+// in any word, as in -d @.env and -F f=@.env, and -T's value (curl(1)).
+func curlFiles(a []word) []word {
+	out := slices.DeleteFunc(slices.Clone(a), func(w word) bool { return !strings.Contains(w.s, "@") && !strings.HasPrefix(w.s, "-T") })
+	for _, opt := range []string{"-T", "--upload-file"} {
+		if v, ok := optValue(a, opt); ok {
+			out = append(out, v)
+		}
+	}
+
+	return out
+}
+
+// opensslFiles returns the key file that openssl rsa, pkey, ec, dsa,
+// pkcs8, or pkcs12 prints: -in's value, unless -noout (openssl(1)).
+func opensslFiles(a []word) []word {
+	ops := operands(a, "")
+	if in, ok := optValue(a, "-in"); ok && len(ops) > 0 && !hasWord(a, "-noout") &&
+		slices.Contains([]string{"rsa", "pkey", "ec", "dsa", "pkcs8", "pkcs12"}, ops[0].s) {
+		return []word{in}
+	}
+
+	return nil
+}
+
+func sedInPlace(a []word) bool {
+	return flag(a, "i", "efl", "--in-place") || hasPrefixWord(a, "--in-place=")
+}
+
 // gitReads returns the words of a git command that prints the content of
 // the files it names: show, diff, blame, grep, cat-file, and log -p.
 func gitReads(a []word) []word {
@@ -209,55 +241,84 @@ func gitReads(a []word) []word {
 // copiesSecret blocks cp, mv, ln, and install of a secret file to a name
 // that does not mark it as one.
 func (c *checker) copiesSecret(k *call) error {
-	ops := operands(k.args(), "-S --suffix -m --mode -o --owner -g --group -t --target-directory")
-	if len(ops) < 2 {
+	srcs, dsts := copies(k)
+	for i, src := range srcs {
+		if src.known && c.isSecret(k.dir, src.s) && (!dsts[i].known || !secretPath(c.home, dsts[i].s)) {
+			return deny(famSecrets, "%s %s to %s gives a secret file a name that no longer marks it; keep the copy secret-named, such as .env.backup, or ask the user", k.name(), src.s, dsts[i].s)
+		}
+	}
+
+	return nil
+}
+
+// copies returns the sources of cp, mv, ln, or install, and for each the
+// file it writes: the destination, or the file of that name in it when
+// it is a folder.
+func copies(k *call) (srcs, dsts []word) {
+	srcs = operands(k.args(), "-S --suffix -m --mode -o --owner -g --group -t --target-directory")
+
+	dst, ok := optValue(k.args(), "-t")
+	if !ok {
+		if len(srcs) < 2 {
+			return nil, nil
+		}
+
+		dst, srcs = srcs[len(srcs)-1], srcs[:len(srcs)-1]
+	}
+
+	into := dst.known && isDir(abs(k.dir, dst.s))
+	for _, src := range srcs {
+		if into {
+			dsts = append(dsts, word{s: filepath.Join(dst.s, filepath.Base(src.s)), known: src.known})
+		} else {
+			dsts = append(dsts, dst)
+		}
+	}
+
+	return srcs, dsts
+}
+
+// everyVar ends the denial of a command that prints every variable.
+const everyVar = "prints every variable, tokens included; print a variable that holds no secret by name, as in printenv HOME"
+
+var (
+	// secretVar matches the names of variables that hold secrets.
+	secretVar = regexp.MustCompile(`(?i)(TOKEN|SECRET|PASSWORD|PASSWD|API_?KEY|PRIVATE_KEY|CREDENTIAL|DATABASE_URL)`)
+	// paramRef finds $NAME and ${NAME…} in a word's source. ${NAME:+x}
+	// and ${NAME+x} print x, and ${#NAME} a length.
+	paramRef = regexp.MustCompile(`\$(?:(\w+)|\{(\w+)(:?\+)?)`)
+)
+
+// printVars blocks printenv with no name and a bare set, which print every
+// variable, and printenv, echo, or printf of a secret variable, unless
+// the output goes to a pipe or a file or the command set the variable.
+func (c *checker) printVars(k *call) error {
+	name, a := k.name(), k.args()
+
+	switch {
+	case name == "printenv" && len(operands(a, "")) == 0, name == "set" && len(a) == 0:
+		return deny(famSecrets, "%s "+everyVar, name)
+	case k.quiet, name == "set", name == "printf" && hasWord(a, "-v"):
 		return nil
 	}
 
-	dst := ops[len(ops)-1]
-	if t, ok := optValue(k.args(), "-t"); ok {
-		dst, ops = t, append(ops, t)
-	}
-
-	for _, src := range ops[:len(ops)-1] {
-		if !src.known || !c.isSecret(k.dir, src.s) {
-			continue
+	var names []string // printenv takes names
+	for _, w := range a {
+		for _, m := range paramRef.FindAllStringSubmatch(w.s, -1) {
+			if !w.known && m[3] == "" {
+				names = append(names, m[1]+m[2])
+			}
 		}
 
-		to := dst.s
-		if isDir(abs(k.dir, to)) {
-			to = filepath.Join(to, filepath.Base(src.s))
-		}
-
-		if !dst.known || !secretPath(c.home, to) {
-			return deny(famSecrets, "%s %s to %s gives a secret file a name that no longer marks it; keep the copy secret-named, such as .env.backup, or ask the user", k.name(), src.s, dst.s)
+		if name == "printenv" {
+			names = append(names, w.s)
 		}
 	}
 
-	return nil
-}
-
-// printVars blocks printenv with no name and a bare set, which print every
-// variable, tokens included.
-func (c *checker) printVars(k *call) error {
-	if k.name() == "printenv" && len(operands(k.args(), "")) == 0 || k.name() == "set" && len(k.args()) == 0 {
-		return deny(famSecrets, "%s prints every variable, tokens included; print one variable by name", k.name())
-	}
-
-	return nil
-}
-
-// credential blocks the 1Password, Vault, and macOS keychain commands that
-// print a secret: op read, vault kv get and read, and security
-// find-*-password with -w or -g (security(1)).
-func (c *checker) credential(k *call) error {
-	ops := strings.Fields(strings.ToLower(knownWords(operands(k.args(), ""))))
-	name := k.name()
-
-	if name == "op" && seq(ops, "read") || name == "vault" && seq(ops, "kv get|read") ||
-		name == "security" && len(ops) > 0 && strings.HasPrefix(ops[0], "find-") && strings.HasSuffix(ops[0], "-password") &&
-			flag(k.args(), "wg", "acCDjlrstdPpG") {
-		return deny(famSecrets, "%s %s prints a secret; use it without printing it, or ask the user", name, strings.Join(ops, " "))
+	for _, v := range names {
+		if _, set := k.vars[v]; !set && secretVar.MatchString(v) {
+			return deny(famSecrets, "%s prints $%s, a secret; use it without printing it, or print its length with ${#%s}", name, v, v)
+		}
 	}
 
 	return nil
@@ -273,7 +334,8 @@ const (
 		"--pre-glob --sort --sortr --type-add --type-clear --ignore-file --max-filesize --engine --color --colors " +
 		"--path-separator --context-separator --field-match-separator --field-context-separator --dfa-size-limit " +
 		"--regex-size-limit --hyperlink-format --generate --hostname-bin"
-	maxWalk = 20000
+	maxWalk  = 20000
+	maxRepos = 16
 )
 
 // search blocks a recursive grep, or an rg, that reads a secret file.
@@ -294,8 +356,12 @@ func (c *checker) search(k *call) error {
 	}
 
 	hidden := !rg || us >= 2 || flag(a, ".", "efgtTmABCMjdEr", "--hidden")
-	ignore := rg && us == 0 && !hasWord(a, "--no-ignore", "--no-ignore-vcs") // rg --help
+	ignore := rg && us == 0 && !hasWord(a, "--no-ignore", "--no-ignore-vcs") || !rg && c.grepSkips // rg --help
 	skip := searchFilter(a, rg)
+
+	keep := func(rel, base string, dir bool) bool {
+		return (hidden || !strings.HasPrefix(base, ".")) && !skip(rel, base, dir)
+	}
 
 	for _, root := range roots {
 		p := abs(k.dir, root.s)
@@ -303,18 +369,14 @@ func (c *checker) search(k *call) error {
 			continue
 		}
 
-		found, over := c.reach(p, hidden, skip)
-		if over {
-			return deny(famSecrets, "%s searches more than %d files under %s; narrow it to the folders you mean", k.name(), maxWalk, root.s)
-		}
+		found, over := c.reach(p, ignore, keep)
 
-		if ignore && len(found) > 0 {
-			found = c.notIgnored(p, found)
-		}
-
-		if len(found) > 0 {
-			return deny(famSecrets, "%s reads %s, a secret file; exclude it with %s, or search the folders you mean",
-				k.name(), filepath.Join(root.s, found[0]), exclude(rg, filepath.Base(found[0])))
+		switch {
+		case over:
+			return deny(famSecrets, "%s searches too much under %s to check it for secret files; narrow it to the folders you mean", k.name(), root.s)
+		case len(found) > 0:
+			return deny(famSecrets, "%s reads %s, a secret file git does not track; %s", k.name(), filepath.Join(root.s, found[0]),
+				exclude(rg, ignore, filepath.Base(found[0])))
 		}
 	}
 
@@ -350,18 +412,22 @@ func searchRoots(k *call, rg bool) []word {
 	return ops
 }
 
-func exclude(rg bool, name string) string {
-	if rg {
-		return "-g '!" + name + "'"
+// exclude says how to search without reading the secret file name.
+func exclude(rg, ignore bool, name string) string {
+	switch {
+	case rg:
+		return "exclude it with -g '!" + name + "', or search the folders you mean"
+	case ignore:
+		return "exclude it with --exclude=" + name + ", or search the folders you mean"
 	}
 
-	return "--exclude=" + name
+	return "search with rg, which skips what .gitignore lists, or exclude it with --exclude=" + name
 }
 
 // searchFilter returns whether a search skips a file or folder by the
 // globs of grep's --include, --exclude, and --exclude-dir, or rg's -g. In
 // rg the last matching glob decides, and a ! glob excludes.
-func searchFilter(a []word, rg bool) func(rel, base string, dir bool) bool {
+func searchFilter(a []word, rg bool) keepFunc {
 	var globs, excludes, dirs, includes []string
 
 	for i, w := range a {
@@ -427,66 +493,109 @@ func globMatch(g, rel, base string) bool {
 	return err == nil && ok
 }
 
-// reach walks root and returns the secret files a search reads, relative
-// to root, and true when there are more than maxWalk entries to read. It
-// skips .git and node_modules, and hidden entries unless hidden is set,
-// and does not follow links to folders.
-func (c *checker) reach(root string, hidden bool, skip func(rel, base string, dir bool) bool) ([]string, bool) {
-	if !isDir(root) {
-		if _, err := os.Stat(root); err == nil && secretPath(c.home, root) {
-			return []string{"."}, false
-		}
+// keepFunc says whether a search enters a folder or reads a file, by its
+// path relative to the search's root and its base name.
+type keepFunc = func(rel, base string, dir bool) bool
 
-		return nil, false
+// reach returns the secret files git does not track that a search of
+// root reads, relative to root, and true when there is too much to tell.
+// A tracked file is already shared with everyone who has the repository;
+// a committed secret is for a secret scanner such as gitleaks.
+func (c *checker) reach(root string, ignore bool, keep keepFunc) ([]string, bool) {
+	found, over := c.walkTree(root, ignore, keep)
+	if over || ignore || len(found) == 0 {
+		return found, over
 	}
 
-	var found []string
-
-	queue, n := []string{"."}, 0
-	for len(queue) > 0 {
-		dir := queue[0]
-		queue = queue[1:]
-
-		entries, err := os.ReadDir(filepath.Join(root, dir))
-		if err != nil {
-			continue
-		}
-
-		for _, e := range entries {
-			if n++; n > maxWalk {
-				return found, true
-			}
-
-			name, rel := e.Name(), path.Join(dir, e.Name())
-
-			switch {
-			case !hidden && strings.HasPrefix(name, "."), skip(rel, name, e.IsDir()):
-			case e.IsDir() && name != ".git" && name != "node_modules":
-				queue = append(queue, rel)
-			case !e.IsDir() && secretPath(c.home, filepath.Join(root, rel)):
-				found = append(found, rel)
-			}
-		}
+	if tracked, ok := c.ls(root, true); ok {
+		found = slices.DeleteFunc(found, func(f string) bool { return slices.Contains(tracked, f) })
 	}
 
 	return found, false
 }
 
-// notIgnored returns the files of found, relative to root, that .gitignore
-// does not list, as git check-ignore reads it. Outside a repository
-// nothing is ignored.
-func (c *checker) notIgnored(root string, found []string) []string {
-	if !isDir(root) {
-		if len(c.notIgnored(filepath.Dir(root), []string{filepath.Base(root)})) == 0 {
-			return nil
+// walkTree returns the secret files under root that keep lets a search
+// read, and true past maxWalk entries or maxRepos repositories. It skips
+// .git and node_modules and does not follow links to folders. With ignore
+// set, as for rg, it asks git for a repository's untracked files that
+// .gitignore does not list instead of walking it.
+func (c *checker) walkTree(root string, ignore bool, keep keepFunc) ([]string, bool) {
+	_, inRepo := findRepo(root)
+	queue, n, repos := []string{"."}, 0, 0
+
+	var found []string
+
+	for len(queue) > 0 {
+		dir := queue[0]
+		queue = queue[1:]
+
+		entries, err := os.ReadDir(filepath.Join(root, dir))
+		if n += len(entries); n > maxWalk {
+			return found, true
 		}
 
-		return found
+		if err != nil {
+			continue // a file, or a folder it cannot read
+		}
+
+		dirs, files := split(dir, entries, keep)
+		if ignore && (dir == "." && inRepo || slices.ContainsFunc(entries, func(e os.DirEntry) bool { return e.Name() == ".git" })) {
+			if repos++; repos > maxRepos {
+				return found, true
+			}
+
+			if listed, ok := c.ls(filepath.Join(root, dir), false); ok {
+				dirs, files = nil, listed
+			}
+		}
+
+		queue = append(queue, dirs...)
+		found = append(found, c.secretFiles(root, dir, files, keep)...)
 	}
 
-	ignored := strings.Split(string(c.git(root, strings.Join(found, "\x00"), true)), "\x00")
+	return found, false
+}
 
-	return slices.DeleteFunc(found, func(f string) bool { return slices.Contains(ignored, f) })
+// secretFiles returns the files of dir, relative to it, that are secret
+// files a search of root reads, relative to root.
+func (c *checker) secretFiles(root, dir string, files []string, keep keepFunc) []string {
+	var found []string
+
+	for _, f := range files {
+		if rel := path.Join(dir, f); f != "" && secretPath(c.home, filepath.Join(root, rel)) && reads(rel, keep) {
+			found = append(found, rel)
+		}
+	}
+
+	return found
+}
+
+// split returns the folders among the entries of dir that a search
+// enters, relative to the root, and the files, relative to dir.
+func split(dir string, entries []os.DirEntry, keep keepFunc) (dirs, files []string) {
+	for _, e := range entries {
+		switch rel := path.Join(dir, e.Name()); {
+		case !e.IsDir():
+			files = append(files, e.Name())
+		case e.Name() != ".git" && e.Name() != "node_modules" && keep(rel, e.Name(), true):
+			dirs = append(dirs, rel)
+		}
+	}
+
+	return dirs, files
+}
+
+// reads reports whether a search enters each folder of rel, a path from
+// its root, and reads the file.
+func reads(rel string, keep keepFunc) bool {
+	segs := strings.Split(rel, "/")
+	for i, s := range segs {
+		if !keep(strings.Join(segs[:i+1], "/"), s, i < len(segs)-1) {
+			return false
+		}
+	}
+
+	return true
 }
 
 // fileTool checks a Claude Code file tool.
@@ -495,15 +604,12 @@ func (c *checker) fileTool(tool, p, glob string) error {
 		p = filepath.Join(c.home, p[2:])
 	}
 
-	switch strings.ToLower(tool) {
-	case "read", "notebookread", "grep":
-		if c.isSecret(c.start, p) {
-			return deny(famSecrets, "%s of %s, a secret file, puts its values in the conversation%s", tool, p, readInstead)
-		}
+	if c.isSecret(c.start, p) {
+		return deny(famSecrets, "%s of %s, a secret file, puts its values in the conversation%s", tool, p, readInstead)
 	}
 
-	if strings.EqualFold(tool, "grep") && glob != "" && picksSecrets(glob, true) {
-		return deny(famSecrets, "Grep with glob %s picks secret files; search other files, or ask the user", glob)
+	if glob != "" && picksSecrets(glob, true) {
+		return deny(famSecrets, "%s with glob %s picks secret files; search other files, or ask the user", tool, glob)
 	}
 
 	return nil
@@ -513,16 +619,4 @@ func hasPrefixWord(a []word, prefixes ...string) bool {
 	return slices.ContainsFunc(a, func(w word) bool {
 		return slices.ContainsFunc(prefixes, func(p string) bool { return strings.HasPrefix(w.s, p) && w.s != p })
 	})
-}
-
-func knownWords(a []word) string {
-	var b strings.Builder
-
-	for _, w := range a {
-		if w.known {
-			b.WriteString(w.s + " ")
-		}
-	}
-
-	return b.String()
 }

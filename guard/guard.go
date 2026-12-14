@@ -22,6 +22,8 @@ import (
 	"strings"
 	"time"
 	"unicode"
+
+	"mvdan.cc/sh/v3/syntax"
 )
 
 // Verdict is the decision on one command or file.
@@ -42,6 +44,11 @@ type Options struct {
 	// Home is the user's home directory, for ~ and $HOME. Empty means
 	// os.UserHomeDir.
 	Home string
+	// GrepSkipsIgnored says grep -r skips what .gitignore lists and reads
+	// hidden files, as the ugrep that Claude Code's shell runs as grep on
+	// macOS, Linux, and WSL does (code.claude.com/docs/en/tools-reference,
+	// Glob tool behavior). Otherwise grep -r is GNU grep, which reads both.
+	GrepSkipsIgnored bool
 	// Guard is the path of the guard binary, which commands may not
 	// overwrite or delete. Empty means os.Executable.
 	Guard string
@@ -81,10 +88,10 @@ func Check(ctx context.Context, command string, opts Options) Verdict {
 	})
 }
 
-// CheckFile decides whether a Claude Code file tool may open path. Read
-// and NotebookRead may not open a secret file, and Grep may not search one
-// or pick secret files with its glob. Other tools are allowed: Edit and
-// Write need a Read of the file first.
+// CheckFile decides whether Claude Code's Read, NotebookRead, or Grep may
+// open path: none may open a secret file, and Grep may not pick secret
+// files with its glob. Other tools need no check: Edit and Write need a
+// Read of the file first.
 func CheckFile(ctx context.Context, tool, path, glob string, opts Options) Verdict {
 	return verdict(func() error { return newChecker(ctx, opts).fileTool(tool, path, glob) })
 }
@@ -121,24 +128,31 @@ func oneLine(s string) string {
 
 // checker holds what one Check call knows.
 type checker struct {
-	// git lists the untracked files git add would stage in dir, or with
-	// checkIgnore the paths on stdin that .gitignore lists. It returns nil
-	// when git fails: git add then fails the same way, and a search
-	// counts nothing as ignored.
-	git   func(dir, stdin string, checkIgnore bool) []byte
+	// ls lists, relative to dir, the files git does not track and
+	// .gitignore does not list, or with tracked the files git tracks. It
+	// reports false when git fails, as outside a repository.
+	ls    func(dir string, tracked bool) ([]string, bool)
 	home  string
 	start string
-	guard []string
-	st    state
-	depth int
-	err   error
-	// piped marks the statements whose standard input is a pipe.
-	piped map[any]bool
+	// grepSkips is Options.GrepSkipsIgnored.
+	grepSkips bool
+	guard     []string
+	st        state
+	depth     int
+	unrolled  int
+	err       error
+	// piped holds the statements whose standard input is a pipe, with the
+	// text an echo writes to it; feeds holds those that write to a pipe.
+	piped map[*syntax.Stmt]string
+	feeds map[*syntax.Stmt]bool
 }
 
 func newChecker(ctx context.Context, opts Options) *checker {
-	c := &checker{home: opts.Home, start: opts.Cwd, piped: map[any]bool{}}
-	c.git = func(dir, stdin string, checkIgnore bool) []byte {
+	c := &checker{
+		home: opts.Home, start: opts.Cwd, grepSkips: opts.GrepSkipsIgnored, piped: map[*syntax.Stmt]string{},
+		feeds: map[*syntax.Stmt]bool{},
+	}
+	c.ls = func(dir string, tracked bool) ([]string, bool) {
 		gctx, cancel := context.WithTimeout(ctx, gitTimeout)
 		defer cancel()
 
@@ -146,17 +160,18 @@ func newChecker(ctx context.Context, opts Options) *checker {
 		// reads the index (git-config(1) core.fsmonitor); the guard's own
 		// lookups run nothing.
 		cmd := exec.CommandContext(gctx, "git", "-c", "core.fsmonitor=false", "ls-files", "-z", "--others", "--exclude-standard")
-		if checkIgnore {
-			cmd = exec.CommandContext(gctx, "git", "check-ignore", "-z", "--stdin")
+		if tracked {
+			cmd = exec.CommandContext(gctx, "git", "-c", "core.fsmonitor=false", "ls-files", "-z")
 		}
 
-		cmd.Dir, cmd.Stdin = dir, strings.NewReader(stdin)
+		cmd.Dir = dir
 
-		if out, err := cmd.Output(); err == nil {
-			return out
+		out, err := cmd.Output()
+		if err != nil {
+			return nil, false
 		}
 
-		return nil
+		return strings.Split(strings.TrimSuffix(string(out), "\x00"), "\x00"), true
 	}
 
 	if c.start == "" {
@@ -184,7 +199,7 @@ func newChecker(ctx context.Context, opts Options) *checker {
 		c.guard = []string{filepath.Clean(bin), realPath(bin)}
 	}
 
-	c.st = state{dir: c.start, vars: map[string]string{}}
+	c.st = state{dir: c.start, vars: map[string]string{}, branches: map[string]string{}}
 
 	return c
 }

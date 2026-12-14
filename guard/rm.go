@@ -43,13 +43,13 @@ func (c *checker) find(k *call) error {
 		roots, expr = roots[:j], roots[j:]
 	}
 
-	narrowed, err := c.findExpr(k, expr)
-	if err != nil || !hasWord(expr, "-delete") {
-		return err
-	}
-
 	if len(roots) == 0 {
 		roots = []word{{s: ".", known: true}}
+	}
+
+	narrowed, err := c.findExpr(k, roots, expr)
+	if err != nil || !hasWord(expr, "-delete") {
+		return err
 	}
 
 	for _, r := range roots {
@@ -63,7 +63,7 @@ func (c *checker) find(k *call) error {
 
 // findExpr checks the commands of find's -exec, -execdir, -ok, and -okdir,
 // and reports whether a test narrows which files the expression picks.
-func (c *checker) findExpr(k *call, expr []word) (narrowed bool, err error) {
+func (c *checker) findExpr(k *call, roots, expr []word) (narrowed bool, err error) {
 	for j := 0; j < len(expr); j++ {
 		s := expr[j].s
 		narrowed = narrowed || slices.Contains(findNarrows, s) && (j+1 >= len(expr) || expr[j+1].s != "*")
@@ -77,7 +77,7 @@ func (c *checker) findExpr(k *call, expr []word) (narrowed bool, err error) {
 			end++
 		}
 
-		if err := c.command(k.with(expr[j+1 : end])); err != nil {
+		if err := c.findExec(k, expr[j+1:end], roots, narrowed); err != nil {
 			return false, err
 		}
 
@@ -85,6 +85,30 @@ func (c *checker) findExpr(k *call, expr []word) (narrowed bool, err error) {
 	}
 
 	return narrowed, nil
+}
+
+// findExec checks the command of an -exec action. With no test before it,
+// find runs it on each root too, so it is checked with each root in place
+// of {}.
+func (c *checker) findExec(k *call, run, roots []word, narrowed bool) error {
+	if c.unrolled += len(roots); narrowed || !hasWord(run, "{}") || c.unrolled > maxUnrolled {
+		roots = []word{{s: "{}", known: true}}
+	}
+
+	for _, r := range roots {
+		argv := slices.Clone(run)
+		for i := range argv {
+			if argv[i].s == "{}" {
+				argv[i] = r
+			}
+		}
+
+		if err := c.command(k.with(argv)); err != nil {
+			return err
+		}
+	}
+
+	return nil
 }
 
 // rmTree blocks a recursive delete of w. narrowed lets it delete some
@@ -126,8 +150,11 @@ func (c *checker) tree(dir, p string) (why string, local bool) {
 		p = t
 	}
 
-	if filepath.Base(p) == ".git" {
+	switch filepath.Base(p) {
+	case ".git":
 		return "the repository's history", false
+	case ".claude", ".codex":
+		return "the agent's settings", false
 	}
 
 	full := abs(dir, p)
@@ -149,7 +176,9 @@ func (c *checker) tree(dir, p string) (why string, local bool) {
 			return "the home folder", false
 		case filepath.Dir(x) == c.home:
 			return "a folder directly in the home folder", false
-		case dir != "" && within(dir, x), c.start != "" && within(c.start, x):
+		case c.start != "" && within(c.start, x):
+			// The folder the command started in; one it moved into with cd
+			// is a folder like any other.
 			return "the working directory or a parent of it", true
 		}
 	}
@@ -158,22 +187,31 @@ func (c *checker) tree(dir, p string) (why string, local bool) {
 }
 
 // writes checks the files a program writes or deletes: rm, mv, cp, ln,
-// tee, sed -i, perl -i, chmod, truncate, install, and dd of=.
+// tee, sponge, sed -i, perl -i, yq -i, chmod, truncate, install, dd of=,
+// and git rm and mv.
 func (c *checker) writes(k *call) error {
 	a := k.args()
 
 	var targets []word
 
 	switch k.name() {
-	case "rm", "rimraf", "mv", "tee", "chmod", "unlink":
+	case "rm", "rimraf", "mv", "tee", "sponge", "chmod", "unlink":
 		targets = operands(a, "")
 	case "truncate":
 		targets = operands(a, "-s --size -r --reference")
 	case "cp", "ln", "install":
-		targets = destinations(k)
+		_, targets = copies(k)
 	case "sed":
-		if flag(a, "i", "efl", "--in-place") || hasPrefixWord(a, "--in-place=") {
+		if sedInPlace(a) {
 			targets = operands(a, "-e -f -l --expression --file")
+		}
+	case "yq":
+		if flag(a, "i", "opI", "--inplace") {
+			targets = operands(a, "-o -p -I")
+		}
+	case "git":
+		if ops := operands(a, strings.Join(gitGlobals, " ")); len(ops) > 0 && (ops[0].s == "rm" || ops[0].s == "mv") && !hasWord(a, "--cached") {
+			targets = ops[1:]
 		}
 	case "perl":
 		if flag(a, "i", "eEIMm") {
@@ -188,31 +226,6 @@ func (c *checker) writes(k *call) error {
 	}
 
 	return c.wrote(k.name(), k.dir, targets)
-}
-
-// destinations returns the files cp, ln, or install write: the last
-// operand, or the files they put in it when it is a folder.
-func destinations(k *call) []word {
-	ops := operands(k.args(), "-S --suffix -m --mode -o --owner -g --group -t --target-directory")
-	dst, ok := optValue(k.args(), "-t")
-
-	if !ok {
-		if len(ops) < 2 {
-			return nil
-		}
-
-		dst, ops = ops[len(ops)-1], ops[:len(ops)-1]
-	}
-
-	out := []word{dst}
-
-	if dst.known && isDir(abs(k.dir, dst.s)) {
-		for _, src := range ops {
-			out = append(out, word{s: filepath.Join(dst.s, filepath.Base(src.s)), known: src.known})
-		}
-	}
-
-	return out
 }
 
 // wrote blocks writes to the guard's binary, the settings that run it,

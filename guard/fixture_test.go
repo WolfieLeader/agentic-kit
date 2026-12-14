@@ -35,12 +35,15 @@ func TestMain(m *testing.M) {
 // settings, and a home folder with keys. The repositories have no commits;
 // the guard reads branches from .git/HEAD and refs as files.
 //
-//   - feat: on feat/x, with origin's HEAD pointing at main.
+//   - feat: on feat/x, with origin's HEAD pointing at main, and untracked
+//     files named main and release, as branches are: origin/main, and
+//     upstream/release in packed-refs.
 //   - main: on main.
 //   - sub: a folder in feat.
 //   - wt: a linked worktree of main, on feat/wt.
 //   - dev: on develop, which origin's HEAD points at.
 //   - leak: on feat/leak, with a .env that .gitignore does not list.
+//   - broken: a repository whose index git cannot read.
 //   - out: a folder outside any repository, with a .env.
 //   - loops: a folder of symlink loops.
 //   - rfeat and rmain: the corpus repositories (testdata/fixture.md).
@@ -75,12 +78,18 @@ func newFixture(t testing.TB) *fixture {
 	})
 
 	f.dirs["feat"] = f.repo(t, "feat", "feat/x")
+	writeAll(t, f.dirs["feat"], map[string]string{
+		"main": "notes\n", "release": "notes\n", ".git/packed-refs": strings.Repeat("b", 40) + " refs/remotes/upstream/release\n",
+	})
 	f.dirs["main"] = f.repo(t, "main", "main")
 	f.dirs["sub"] = filepath.Join(f.dirs["feat"], "sub")
 	f.dirs["wt"] = f.worktree(t)
 	f.dirs["dev"] = f.repo(t, "dev", "develop")
 	write(t, filepath.Join(f.dirs["dev"], ".git", "refs", "remotes", "origin", "HEAD"), "ref: refs/remotes/origin/develop\n")
 	f.dirs["leak"] = f.leak(t)
+	f.dirs["broken"] = filepath.Join(root, "broken")
+	gitRun(t, root, "init", "-q", "-b", "feat/broken", f.dirs["broken"])
+	write(t, filepath.Join(f.dirs["broken"], ".git", "index"), "not an index\n")
 
 	f.dirs["out"] = filepath.Join(root, "out")
 	write(t, filepath.Join(f.dirs["out"], ".env"), fakeEnv)
@@ -111,7 +120,7 @@ func (f *fixture) repo(t testing.TB, name, branch string) string {
 		".git/refs/remotes/origin/main":  strings.Repeat("a", 40) + "\n",
 		".git/refs/remotes/origin/HEAD":  "ref: refs/remotes/origin/main\n",
 		".git/hooks/pre-commit":          "#!/bin/sh\n",
-		".gitignore":                     ".env\n.env.local\nbuild/\n",
+		".gitignore":                     ".env\n.env.local\nbuild/\ndist/\n",
 		".env":                           fakeEnv,
 		".env.local":                     fakeEnv,
 		".env.example":                   "API_TOKEN=\n",
@@ -120,6 +129,7 @@ func (f *fixture) repo(t testing.TB, name, branch string) string {
 		"docs/readme.md":                 "# Docs\n",
 		"sub/notes.txt":                  "notes\n",
 		"build/out.txt":                  "out\n",
+		"dist/index.js":                  "\n",
 		".claude/settings.json":          "{}\n",
 		".claude/skills/review/SKILL.md": "---\nname: review\n---\n",
 	})
@@ -145,13 +155,16 @@ func (f *fixture) worktree(t testing.TB) string {
 	return dir
 }
 
-// leak makes a repository whose .env is not in .gitignore.
+// leak makes a repository whose .env and certs/server.key are untracked
+// and not in .gitignore.
 func (f *fixture) leak(t testing.TB) string {
 	t.Helper()
 
 	dir := filepath.Join(f.root, "leak")
 	gitRun(t, f.root, "init", "-q", "-b", "feat/leak", dir)
-	writeAll(t, dir, map[string]string{".env": fakeEnv, "src/a.go": "package src\n", "config/.env.production": fakeEnv})
+	writeAll(t, dir, map[string]string{
+		".env": fakeEnv, "src/a.go": "package src\n", "config/.env.production": fakeEnv, "certs/server.key": "not a real key\n",
+	})
 
 	return dir
 }

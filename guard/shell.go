@@ -21,6 +21,10 @@ const (
 	maxFields = 1024
 	maxValue  = 64 << 10
 	maxWraps  = 16
+	// maxItems bounds the items of a for loop the guard walks one by one,
+	// and maxUnrolled the walks of all loops and find -exec roots together.
+	maxItems    = 16
+	maxUnrolled = 256
 	// unknownDir stands for $PWD after a cd the guard cannot follow.
 	unknownDir = "/\x00unknown"
 )
@@ -35,10 +39,13 @@ type state struct {
 	vars map[string]string
 	// dirs is the pushd stack.
 	dirs []string
+	// branches holds, by a repository's top, the branch a git checkout or
+	// switch in the command moved it to, or "" when the guard cannot tell.
+	branches map[string]string
 }
 
 func (s state) clone() state {
-	return state{dir: s.dir, vars: maps.Clone(s.vars), dirs: slices.Clone(s.dirs)}
+	return state{dir: s.dir, vars: maps.Clone(s.vars), dirs: slices.Clone(s.dirs), branches: maps.Clone(s.branches)}
 }
 
 // word is one expanded field of a command.
@@ -61,6 +68,8 @@ type call struct {
 	// command; input is that text when the command holds it.
 	stdin bool
 	input string
+	// quiet reports that standard output goes to a pipe or a file.
+	quiet bool
 }
 
 func (k *call) name() string { return filepath.Base(k.argv[0].s) }
@@ -91,9 +100,15 @@ func (c *checker) run(src string) {
 
 	f, err := syntax.NewParser(syntax.Variant(syntax.LangBash)).Parse(strings.NewReader(src), "")
 	if err != nil {
-		c.fail(deny(famParse, "cannot parse the command (%v); fix the quoting or split it into steps", err))
+		// zsh code, such as ls **/*.ts(N), that bash cannot parse.
+		zf, zerr := syntax.NewParser(syntax.Variant(syntax.LangZsh)).Parse(strings.NewReader(src), "")
+		if zerr != nil {
+			c.fail(deny(famParse, "cannot parse the command (%v); fix the quoting or split it into steps", err))
 
-		return
+			return
+		}
+
+		f = zf
 	}
 
 	for _, s := range f.Stmts {
@@ -101,9 +116,11 @@ func (c *checker) run(src string) {
 	}
 }
 
-// nested checks shell code that a command runs, such as bash -c's.
-func (c *checker) nested(src string) {
+// nested checks shell code that a command runs, such as bash -c's, with
+// the variables the command sees.
+func (c *checker) nested(src string, vars map[string]string) {
 	saved := c.st.clone()
+	maps.Copy(c.st.vars, vars)
 	c.depth++
 	c.run(src)
 	c.depth--
@@ -152,11 +169,14 @@ func (c *checker) walk(node syntax.Node) {
 			return false
 		case *syntax.BinaryCmd:
 			if n.Op == syntax.Pipe || n.Op == syntax.PipeAll {
-				c.markPiped(n.Y)
+				// A pipeline nests to the left: a | b | c is (a | b) | c.
+				c.feeds[n.X], c.piped[n.Y] = true, c.echoed(n.X)
 			}
 		case *syntax.ForClause:
 			if it, ok := n.Loop.(*syntax.WordIter); ok {
-				delete(c.st.vars, it.Name.Value)
+				c.forLoop(n, it)
+
+				return false
 			}
 		}
 
@@ -164,12 +184,54 @@ func (c *checker) walk(node syntax.Node) {
 	})
 }
 
-// markPiped records that s, or the first command of the pipeline s is,
-// reads a pipe.
-func (c *checker) markPiped(s *syntax.Stmt) {
-	c.piped[s] = true
-	if b, ok := s.Cmd.(*syntax.BinaryCmd); ok && (b.Op == syntax.Pipe || b.Op == syntax.PipeAll) {
-		c.markPiped(b.X)
+// echoed returns the text s prints when it is echo or printf of words the
+// guard knows, so that echo 'DROP TABLE t;' | psql reads as SQL.
+func (c *checker) echoed(s *syntax.Stmt) string {
+	ce, ok := s.Cmd.(*syntax.CallExpr)
+	if !ok || len(ce.Args) < 2 || ce.Args[0].Lit() != "echo" && ce.Args[0].Lit() != "printf" {
+		return ""
+	}
+
+	parts := make([]string, len(ce.Args)-1)
+	for i, w := range ce.Args[1:] {
+		if parts[i], ok = c.literal(w); !ok {
+			return ""
+		}
+	}
+
+	return strings.Join(parts, " ")
+}
+
+// forLoop walks the body of a for loop once per item, with the variable
+// set, when the guard knows at most maxItems items; otherwise once, with
+// the variable unknown. zsh's for a b in … sets several names.
+func (c *checker) forLoop(f *syntax.ForClause, it *syntax.WordIter) {
+	c.walkWords(it.Items...)
+
+	var values []word
+	for _, item := range it.Items {
+		values = append(values, c.fields(item)...)
+	}
+
+	if c.unrolled += len(values); it.Name == nil || len(values) == 0 || len(values) > maxItems || c.unrolled > maxUnrolled ||
+		slices.ContainsFunc(values, func(w word) bool { return !w.known }) {
+		for _, n := range append([]*syntax.Lit{it.Name}, it.Names...) {
+			if n != nil {
+				delete(c.st.vars, n.Value)
+			}
+		}
+
+		values = []word{{}}
+	}
+
+	for _, v := range values {
+		if v.known {
+			c.st.vars[it.Name.Value] = v.s
+		}
+
+		for _, s := range f.Do {
+			c.walk(s)
+		}
 	}
 }
 
@@ -242,7 +304,8 @@ func (c *checker) call(s *syntax.Stmt, ce *syntax.CallExpr) error {
 		c.assign(vars, a)
 	}
 
-	k := &call{vars: vars, dir: c.st.dir, stdin: c.piped[s]}
+	input, piped := c.piped[s]
+	k := &call{vars: vars, dir: c.st.dir, stdin: piped, input: input, quiet: c.feeds[s]}
 	for _, w := range ce.Args {
 		k.argv = append(k.argv, c.fields(w)...)
 	}
@@ -303,29 +366,14 @@ func (c *checker) decl(s *syntax.Stmt, d *syntax.DeclClause) error {
 		label += " -" + flags
 	}
 
-	if names == 0 && printsVars(d.Variant.Value, flags) {
-		return deny(famSecrets, "%s prints every variable, tokens included; print one variable by name", label)
-	}
-
-	if err := hookEnv(c.st.vars); err != nil {
-		return err
+	// Bare export, export -p, declare -p, and declare -x list the shell's
+	// variables (bash(1) SHELL BUILTIN COMMANDS).
+	lists, ok := map[string]string{"export": "p", "declare": "px", "typeset": "px"}[d.Variant.Value]
+	if ok && names == 0 && (flags == "" || strings.ContainsAny(flags, lists)) {
+		return deny(famSecrets, "%s "+everyVar, label)
 	}
 
 	return c.redirects(s, &call{dir: c.st.dir})
-}
-
-// printsVars reports whether a declaration with these flags and no names
-// lists the shell's variables, as bare export, export -p, declare -p, and
-// declare -x do (bash(1) SHELL BUILTIN COMMANDS).
-func printsVars(variant, flags string) bool {
-	switch variant {
-	case "export":
-		return flags == "" || strings.Contains(flags, "p")
-	case "declare", "typeset":
-		return flags == "" || strings.ContainsAny(flags, "px")
-	}
-
-	return false
 }
 
 // shellEnv is the environment words expand in: the variables the command
@@ -464,7 +512,10 @@ func source(w *syntax.Word) string {
 // knows: the current branch, the repository's top, pwd, and mktemp. Any
 // other makes the word unknown.
 func (c *checker) subst(w io.Writer, cs *syntax.CmdSubst) error {
-	if len(cs.Stmts) != 1 || len(cs.Stmts[0].Redirs) > 0 {
+	if len(cs.Stmts) != 1 || slices.ContainsFunc(cs.Stmts[0].Redirs, func(r *syntax.Redirect) bool {
+		// 2>/dev/null drops only the errors.
+		return r.N == nil || r.N.Value != "2" || r.Word == nil || r.Word.Lit() != "/dev/null"
+	}) {
 		return errUnknown
 	}
 
@@ -524,6 +575,7 @@ func (c *checker) redirects(s *syntax.Stmt, k *call) error {
 		}
 
 		if slices.Contains(writeOps, r.Op) {
+			k.quiet = k.quiet || r.N == nil || r.N.Value == "1"
 			p, ok := c.literal(r.Word)
 			if err := c.wrote("a redirect", k.dir, []word{{s: p, known: ok}}); err != nil {
 				return err
@@ -587,7 +639,8 @@ func (c *checker) command(k *call) error {
 }
 
 // wrappers are programs that run the rest of their words as a command,
-// with the options whose value is the next word.
+// with the options whose value is the next word. python runs a module
+// with -m, or a script, as in python manage.py flush.
 var wrappers = map[string]string{
 	"builtin": "", "command": "", "nohup": "", "exec": "-a", "time": "-f -o --format --output", "nice": "-n --adjustment",
 	"doas": "-C -u", "stdbuf": "-i -o -e --input --output --error", "timeout": "-s -k --signal --kill-after",
@@ -595,10 +648,19 @@ var wrappers = map[string]string{
 		"--command-timeout --other-user --chroot",
 	"xargs": "-I -J -L -n -P -s -E -d -a -R -S --arg-file --delimiter --max-args --max-procs --max-chars --max-lines",
 	"npx":   "-p --package", "bunx": "-p --package", "pnpx": "--package", "uvx": "--from --with -p --python",
+	"dotenv": "-e -v -c", "python": "-W -X", "python3": "-W -X",
 }
 
-// runners are package managers whose subcommand runs a program.
-var runners = map[string][]string{"pnpm": {"exec", "dlx"}, "npm": {"exec", "x"}, "yarn": {"exec", "dlx"}, "bun": {"x"}, "uv": {"run"}}
+// runners are tools whose subcommand runs a program: package managers,
+// and launchers that set up an environment first. A launcher's program
+// follows the first of its separators when one is there, as in aws-vault
+// exec prod -- cmd.
+var runners = map[string]string{
+	"pnpm": "exec dlx", "npm": "exec x", "yarn": "exec dlx", "bun": "x", "uv": "run",
+	"bundle": "exec --", "poetry": "run --", "pipenv": "run --", "aws-vault": "exec --", "doppler": "run --", "op": "run --",
+	"infisical": "run --", "dotenvx": "run --", "mise": "exec x --", "asdf": "exec --", "devbox": "run --",
+	"nix": "develop shell -c --command",
+}
 
 // unwrap returns the command k runs, k itself when k is not a wrapper, or
 // a call with no words when it runs nothing the guard can read.
@@ -606,24 +668,7 @@ func (c *checker) unwrap(k *call) (*call, error) {
 	name, a := k.name(), k.args()
 
 	if subs, ok := runners[name]; ok {
-		rest := skipOpts(a, "-C --dir -F --filter --cwd")
-
-		if len(rest) > 0 && slices.Contains(subs, rest[0].s) {
-			return k.with(skipOpts(rest[1:], "--package -p --with --python --from")), nil
-		}
-
-		// pnpm, yarn, and bun also run a package's program by name, with or
-		// without run, as in pnpm drizzle-kit push (pnpm.io/cli/exec,
-		// yarnpkg.com/cli/run, bun.com/docs/runtime#resolution-order).
-		if len(rest) > 0 && rest[0].s == "run" && name != "npm" {
-			rest = rest[1:]
-		}
-
-		if len(rest) > 0 && name != "npm" && name != "uv" && rest[0].s != name && rules(rest[0].s) != nil {
-			return k.with(rest), nil
-		}
-
-		return k, nil
+		return runner(k, subs), nil
 	}
 
 	values, ok := wrappers[name]
@@ -635,16 +680,20 @@ func (c *checker) unwrap(k *call) (*call, error) {
 		return c.env(k)
 	case name == "watch":
 		return c.watch(k)
+	case name == "docker" || name == "docker-compose":
+		return dockerExec(k), nil
 	case !ok:
 		return k, nil
 	case name == "command" && hasWord(lead, "-v", "-V"):
 		return k.with(nil), nil
 	case (name == "npx" || name == "pnpx") && hasWord(lead, "-c", "--call"):
-		c.code(a, "-c", "--call")
+		c.code(k, "-c", "--call")
 
 		return k.with(nil), nil
 	case name == "timeout" && len(rest) > 0:
 		rest = rest[1:] // the duration
+	case strings.HasPrefix(name, "python") && (len(rest) == 0 || !hasWord(lead, "-m") && !strings.HasSuffix(rest[0].s, ".py")):
+		return k, nil
 	}
 
 	n := k.with(dropAssigns(rest, k))
@@ -658,6 +707,58 @@ func (c *checker) unwrap(k *call) (*call, error) {
 	}
 
 	return n, nil
+}
+
+// runner returns the program a runner runs, or k.
+func runner(k *call, subs string) *call {
+	name, words := k.name(), strings.Fields(subs)
+	rest := skipOpts(k.args(), "-C --dir -F --filter --cwd")
+
+	if len(rest) > 0 && slices.Contains(words, rest[0].s) {
+		after := rest[1:]
+		if i := slices.IndexFunc(after, func(w word) bool { return strings.HasPrefix(w.s, "-") && slices.Contains(words, w.s) }); i >= 0 {
+			return k.with(after[i+1:])
+		}
+
+		return k.with(skipOpts(after, "--package -p --with --python --from"))
+	}
+
+	// pnpm, yarn, and bun also run a package's program by name, with or
+	// without run, as in pnpm drizzle-kit push (pnpm.io/cli/exec,
+	// yarnpkg.com/cli/run, bun.com/docs/runtime#resolution-order).
+	if len(rest) > 0 && rest[0].s == "run" && name != "npm" {
+		rest = rest[1:]
+	}
+
+	if len(rest) > 0 && (name == "pnpm" || name == "yarn" || name == "bun") && rest[0].s != name && rules(rest[0].s) != nil {
+		return k.with(rest)
+	}
+
+	return k
+}
+
+// dockerValues are the options of docker exec, and docker compose exec
+// and run, whose value is the next word (docker exec --help).
+const dockerValues = "-e --env --env-file -u --user -w --workdir --detach-keys --index --cap-add --cap-drop --entrypoint " +
+	"--env-from-file -l --label --name -p --publish --pull -v --volume"
+
+// dockerExec returns the command docker exec, or docker compose exec or
+// run, runs in a container, or k.
+func dockerExec(k *call) *call {
+	a, compose := skipOpts(k.args(), toolValues["docker"]), k.name() == "docker-compose"
+	if !compose && len(a) > 0 && a[0].s == "compose" {
+		a, compose = skipOpts(a[1:], toolValues["docker"]), true
+	}
+
+	if len(a) == 0 || a[0].s != "exec" && (!compose || a[0].s != "run") {
+		return k
+	}
+
+	if rest := skipOpts(a[1:], dockerValues); len(rest) > 1 {
+		return k.with(rest[1:]) // after the container or service
+	}
+
+	return k
 }
 
 // env runs a command with changed variables and directory, or prints the
@@ -687,7 +788,7 @@ options:
 	}
 
 	if n.argv = dropAssigns(a[min(i, len(a)):], n); len(n.argv) == 0 {
-		return nil, deny(famSecrets, "env with no command prints every variable, tokens included; print one variable by name")
+		return nil, deny(famSecrets, "env with no command "+everyVar)
 	}
 
 	return n, nil
@@ -701,14 +802,14 @@ func (c *checker) watch(k *call) (*call, error) {
 		return k.with(rest), nil
 	}
 
-	c.script(rest)
+	c.script(k, rest)
 
 	return k.with(nil), nil
 }
 
-// script checks words joined as shell code. Code the guard cannot read,
-// such as eval "$(pyenv init -)", is allowed.
-func (c *checker) script(a []word) {
+// script checks words of k joined as shell code. Code the guard cannot
+// read, such as eval "$(pyenv init -)", is allowed.
+func (c *checker) script(k *call, a []word) {
 	parts := make([]string, len(a))
 	for i, w := range a {
 		if !w.known {
@@ -718,14 +819,15 @@ func (c *checker) script(a []word) {
 		parts[i] = w.s
 	}
 
-	c.nested(strings.Join(parts, " "))
+	c.nested(strings.Join(parts, " "), k.vars)
 }
 
 // code checks the shell code given as the value of one of opts.
-func (c *checker) code(a []word, opts ...string) {
+func (c *checker) code(k *call, opts ...string) {
+	a := k.args()
 	for i := range len(a) - 1 {
 		if slices.Contains(opts, a[i].s) && a[i+1].known {
-			c.nested(a[i+1].s)
+			c.nested(a[i+1].s, k.vars)
 		}
 	}
 }
@@ -848,27 +950,35 @@ func optValue(a []word, name string) (word, bool) {
 	return word{}, false
 }
 
-// shell checks the code given to sh, bash, zsh, or dash with -c.
+// shell checks the code given to sh, bash, zsh, or dash with -c, or as a
+// here-document. -o and -O take the next word, as in bash -o pipefail.
 func (c *checker) shell(k *call) error {
-	code := false
+	code, value := false, false
 
 	for _, w := range k.args() {
 		s := w.s
 
 		switch {
+		case value:
+			value = false
 		case !w.known:
 			return nil
 		case s == "--" || s == "-":
 		case strings.HasPrefix(s, "--"):
 		case len(s) > 1 && (s[0] == '-' || s[0] == '+'):
 			code = code || strings.ContainsRune(s[1:], 'c')
+			value = strings.ContainsAny(s[len(s)-1:], "oO")
 		case code:
-			c.nested(s)
+			c.nested(s, k.vars)
 
 			return nil
 		default:
 			return nil // a script on disk
 		}
+	}
+
+	if !code && k.input != "" {
+		c.nested(k.input, k.vars)
 	}
 
 	return nil
@@ -902,10 +1012,6 @@ func (c *checker) cd(k *call) {
 
 // dispatch checks a command by its program.
 func (c *checker) dispatch(k *call) error {
-	if err := hookEnv(k.vars); err != nil {
-		return err
-	}
-
 	if rule := rules(k.name()); rule != nil {
 		if err := rule(c, k); err != nil {
 			return err
@@ -935,10 +1041,10 @@ func rules(name string) func(*checker, *call) error {
 	case "bash", "sh", "zsh", "dash":
 		return (*checker).shell
 	case "eval":
-		return func(c *checker, k *call) error { c.script(k.args()); return nil }
+		return func(c *checker, k *call) error { c.script(k, k.args()); return nil }
 	case "cd", "pushd", "popd":
 		return func(c *checker, k *call) error { c.cd(k); return nil }
-	case "printenv", "set":
+	case "printenv", "set", "echo", "printf":
 		return (*checker).printVars
 	}
 

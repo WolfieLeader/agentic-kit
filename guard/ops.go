@@ -1,17 +1,20 @@
 package guard
 
 import (
+	"path"
 	"regexp"
 	"slices"
 	"strings"
 )
 
-// opRule is a subcommand of an infrastructure, deploy, publish, or
-// database tool that the guard blocks.
+// opRule is a subcommand of a tool that the guard blocks: one that
+// changes infrastructure, deploys, publishes, deletes data, or prints a
+// credential.
 type opRule struct {
 	// tools are the programs, space-separated.
 	tools string
 	// subs are the subcommands, as "a|b c" for a, or b then c; "" is any.
+	// A word may be a glob, as find-*-password.
 	subs string
 	// need lists options one of which must be given, as "--prod".
 	need string
@@ -23,29 +26,59 @@ type opRule struct {
 const (
 	whyInfra   = "changes shared infrastructure; show the user the plan and let them apply it"
 	whyDeploy  = "deploys to a live environment; ask the user to deploy"
+	whyLive    = "changes or removes a live deployment; ask the user"
 	whyPublish = "publishes a release that others download; ask the user to publish"
+	whyRelease = "changes a release that others download; ask the user"
 	whyData    = "deletes or overwrites data; write a migration, or ask the user"
+	whyBucket  = "changes a bucket; show the user the command and let them run it"
+	whyCred    = "prints a secret; use it without printing it, or ask the user"
 )
+
+// credRules print a token or a secret's value.
+var credRules = []opRule{
+	{"gh", "auth token", "", "", whyCred},
+	{"gh", "auth status", "-t|--show-token", "", whyCred},
+	{"op", "read", "", "", whyCred},
+	{"op", "item get", "--reveal", "", whyCred},
+	{"vault", "kv get|read", "", "", whyCred},
+	{"security", "find-*-password", "-w|-g", "", whyCred},
+	{"aws", "configure export-credentials|configure get *secret*|configure get *token*|secretsmanager get-secret-value", "", "", whyCred},
+	{"aws", "ssm get-parameter*", "--with-decryption", "", whyCred},
+	{"gcloud", "auth print-*-token|auth application-default print-*-token|secrets versions access", "", "", whyCred},
+	{"az", "keyvault secret show|account get-access-token", "", "", whyCred},
+	{"heroku", "config|config:get", "", "", whyCred},
+	{"sops", "", "-d|--decrypt", "-i|--in-place", whyCred},
+	{"docker", "compose config", "", composeNames, whyCred},
+	{"docker-compose", "config", "", composeNames, whyCred},
+}
+
+// composeNames are the docker compose config options that print names
+// instead of the resolved file (docker compose config --help).
+const composeNames = "--services|--volumes|--images|--profiles|--networks|--models|-q|--quiet"
 
 var opRules = []opRule{
 	{"terraform tofu terragrunt", "apply|destroy|import|taint|force-unlock|state rm|state mv|state push|workspace delete|" +
-		"run-all apply|run-all destroy", "", "", whyInfra},
+		"run-all apply|run-all destroy|apply-all|destroy-all", "", "", whyInfra},
 	{
 		"kubectl", "apply|create|delete|edit|patch|replace|scale|set|drain|cordon|exec|cp|run|debug|rollout restart|rollout undo",
 		"", "--dry-run", whyInfra,
 	},
 	{"helm", "install|upgrade|uninstall|rollback|delete|del|un", "", "--dry-run", whyInfra},
+	{"helmfile", "apply|sync|destroy", "", "", whyInfra},
 	{"argocd", "app sync|app delete|app rollback|app set", "", "", whyInfra},
 	{"cdk", "deploy|destroy", "", "", whyDeploy},
 	{"pulumi", "up|update|destroy", "", "", whyDeploy},
 	{"sam", "deploy", "", "", whyDeploy},
 	{"serverless sls", "deploy", "", "", whyDeploy},
 	{"fly flyctl", "deploy", "", "", whyDeploy},
+	{"fly flyctl", "apps destroy|secrets set|secrets unset", "", "", whyLive},
 	{"firebase", "deploy", "", "", whyDeploy},
 	{"vercel", "", "--prod", "", whyDeploy},
+	{"vercel", "promote|rm|remove|env rm", "", "", whyLive},
 	{"netlify", "deploy", "--prod", "", whyDeploy},
 	{"railway", "up", "", "", whyDeploy},
 	{"wrangler", "deploy|publish|secret put|pages deploy|versions deploy", "", "--dry-run", whyDeploy},
+	{"wrangler", "delete|rollback|kv namespace delete", "", "", whyLive},
 	{"wrangler", "d1 execute", "--remote", "", whyData},
 	// The Cloudflare CLI names wrangler's deploy cf deploy and its secret
 	// put cf workers secrets update, and runs cf d1 query, and cf d1 raw
@@ -53,21 +86,37 @@ var opRules = []opRule{
 	// (developers.cloudflare.com/cf/wrangler/reference and /cf/projects).
 	{"cf", "deploy|workers secrets update", "", "--dry-run", whyDeploy},
 	{"cf", "d1 query|d1 raw", "", "--local", whyData},
+	{"heroku", "apps:destroy", "", "", whyLive},
+	{"heroku", "pg:reset", "", "", whyData},
 	{"npm pnpm bun", "publish", "", "--dry-run", whyPublish},
+	{"npm", "unpublish|deprecate|dist-tag add|dist-tag rm", "", "--dry-run", whyRelease},
 	{"yarn", "publish|npm publish", "", "--dry-run", whyPublish},
 	{"cargo poetry", "publish", "", "--dry-run", whyPublish},
+	{"cargo gem", "yank", "", "", whyRelease},
+	{"changeset lerna", "publish", "", "", whyPublish},
+	{"mvn mvnw", "deploy", "", "", whyPublish},
+	{"gradle gradlew", "publish", "", "-m|--dry-run", whyPublish},
+	{"dotnet", "nuget push", "", "", whyPublish},
+	{"helm", "push", "", "", whyPublish},
 	{"twine", "upload", "", "", whyPublish},
 	{"uv", "publish", "", "", whyPublish},
 	{"gem", "push", "", "", whyPublish},
-	{"docker", "push|image push", "", "", whyPublish},
+	{"docker", "push|image push|compose push", "", "", whyPublish},
+	{"docker-compose", "push", "", "", whyPublish},
 	{"docker", "build|buildx build|image build", "--push", "", whyPublish},
 	{"goreleaser", "release", "", "--snapshot", whyPublish},
+	{"gsutil", "rm|rb|mv", "", "", whyBucket},
 	{"prisma", "migrate reset", "", "", whyData},
 	{"prisma", "db push", "--force-reset|--accept-data-loss", "", whyData},
 	{"drizzle-kit", "push", "", "", "pushes the schema straight to the database and can drop data; generate a migration with drizzle-kit generate"},
 	{"supabase", "db reset", "--linked", "", whyData},
 	{"supabase", "db push", "", "", "applies migrations to the linked remote database; ask the user to apply them"},
-	{"rails rake", "db:drop|db:reset|db:schema:load", "", "", whyData},
+	{"rails rake", "db:drop|db:reset|db:schema:load|db:purge|db:migrate:reset|db:rollback", "", "", whyData},
+	{"manage.py", "flush|migrate * zero", "", "", whyData},
+	{"sequelize sequelize-cli", "db:drop", "", "", whyData},
+	{"typeorm typeorm-ts-node-commonjs typeorm-ts-node-esm", "schema:drop", "", "", whyData},
+	{"flyway", "clean", "", "", whyData},
+	{"liquibase", "dropall|drop-all", "", "", whyData},
 	{"alembic", "downgrade", "", "", whyData},
 	{"goose", "down|down-to|reset", "", "", whyData},
 	{"migrate", "down|drop", "", "", whyData},
@@ -75,8 +124,22 @@ var opRules = []opRule{
 	{"dropdb", "", "", "", whyData},
 	{"redis-cli", "flushall|flushdb", "", "", whyData},
 	{"docker docker-compose", "compose down|down", "-v|--volumes", "", "deletes the project's volumes and their data; run it without -v"},
-	{"docker", "volume rm|volume prune|system prune", "", "", "deletes Docker volumes and their data; ask the user"},
+	{"docker", "volume rm|volume prune", "", "", "deletes Docker volumes and their data; ask the user"},
+	{"docker", "system prune", "", "", "deletes stopped containers, unused images, and the build cache; ask the user"},
 }
+
+// opTables are the rule tables, each with the family its blocks name.
+var opTables = []struct {
+	family string
+	rules  []opRule
+}{{famSecrets, credRules}, {famOps, opRules}}
+
+const (
+	cloudValues = "--profile --region --output --endpoint-url --query --project --format --subscription -g --resource-group " +
+		"--account --zone"
+	mvnValues    = "-P -pl -f -s -gs -T -rf -D -l"
+	gradleValues = "-p --project-dir -x --exclude-task -I --init-script -g --gradle-user-home -F -M --console --include-build"
+)
 
 // toolValues are the global options of a tool whose value is the next word.
 var toolValues = map[string]string{
@@ -87,6 +150,10 @@ var toolValues = map[string]string{
 	"npm":            "-w --workspace --prefix", "pnpm": "-C --dir -F --filter", "yarn": "--cwd",
 	"supabase": "--workdir --profile -o --output", "goose": "-dir -table", "migrate": "-path -database -source",
 	"cdk": "-a --app -c --context --profile", "pulumi": "-s --stack -C --cwd", "firebase": "-P --project",
+	"aws": cloudValues, "gcloud": cloudValues, "az": cloudValues, "gh": "-R --repo -h --hostname",
+	"redis-cli": "-h -p -s -a -u -n --user --pass", "dropdb": "-h --host -p --port -U --username", "gsutil": "-h -i -o -u",
+	"alembic": "-c --config -n --name -x", "helmfile": "-e --environment -f --file -l --selector", "wrangler": "-c --config -e --env",
+	"mvn": mvnValues, "mvnw": mvnValues, "gradle": gradleValues, "gradlew": gradleValues,
 }
 
 // opsRule returns the rule for an infrastructure, deploy, publish,
@@ -97,61 +164,99 @@ func opsRule(name string) func(*checker, *call) error {
 		return (*checker).cloud
 	case "kubectl":
 		return (*checker).kubectl
-	case "psql", "mysql":
+	case "psql", "mysql", "mariadb", "mongosh", "mongo":
 		return (*checker).sql
 	case "ssh":
 		return (*checker).ssh
-	case "op", "vault", "security":
-		return (*checker).credential
 	}
 
-	if slices.ContainsFunc(opRules, func(r opRule) bool { return slices.Contains(strings.Fields(r.tools), name) }) {
-		return (*checker).table
+	for _, t := range opTables {
+		if slices.ContainsFunc(t.rules, func(r opRule) bool { return slices.Contains(strings.Fields(r.tools), name) }) {
+			return (*checker).table
+		}
 	}
 
 	return nil
 }
 
-// table checks a tool against opRules.
+// table checks a tool against the rule tables. A subcommand counts at
+// the first operand, or goose's third, or any of mvn's and gradle's.
 func (c *checker) table(k *call) error {
 	name, a := k.name(), k.args()
-
-	ops := strings.Fields(strings.ToLower(knownWords(operands(a, toolValues[name]))))
-	if name == "goreleaser" && len(ops) == 0 {
-		ops = []string{"release"} // goreleaser alone runs release
+	if isHelp(k) {
+		return nil
 	}
 
-	for _, r := range opRules {
-		sub := match(ops, r.subs, 5)
+	ops, n := toolOps(k), 1
 
-		switch {
-		case !slices.Contains(strings.Fields(r.tools), name), r.subs != "" && sub == "",
-			r.need != "" && !hasOpt(a, r.need), r.unless != "" && hasOpt(a, r.unless):
-			continue
+	switch name {
+	case "goreleaser":
+		if len(ops) == 0 {
+			ops = []string{"release"} // goreleaser alone runs release
 		}
-
-		return deny(famOps, "%s %s", strings.TrimSpace(name+" "+sub), r.why)
+	case "goose":
+		n = 3 // goose DRIVER DBSTRING down
+	case "mvn", "mvnw", "gradle", "gradlew":
+		n = len(ops) // mvn clean deploy runs each phase
 	}
 
-	return nil
-}
+	for _, t := range opTables {
+		for _, r := range t.rules {
+			if !slices.Contains(strings.Fields(r.tools), name) || r.need != "" && !hasOpt(a, r.need) || r.unless != "" && hasOpt(a, r.unless) {
+				continue
+			}
 
-// match returns the alternative of subs, "a|b c", whose words come in
-// order in ops at the earliest place within the first n words, or "".
-func match(ops []string, subs string, n int) string {
-	for j := range min(n, len(ops)) {
-		for alt := range strings.SplitSeq(subs, "|") {
-			if want := strings.Fields(alt); len(want) > 0 && j+len(want) <= len(ops) && slices.Equal(ops[j:j+len(want)], want) {
-				return alt
+			if sub, ok := match(ops, r.subs, n); ok {
+				return deny(t.family, "%s %s", strings.TrimSpace(name+" "+sub), r.why)
 			}
 		}
 	}
 
-	return ""
+	return nil
 }
 
-// seq reports whether ops starts with one of subs.
-func seq(ops []string, subs string) bool { return match(ops, subs, 1) != "" }
+// isHelp reports whether a tool's command asks for help, which -h does
+// unless the tool takes -h with a value, as redis-cli -h host does.
+func isHelp(k *call) bool {
+	return hasWord(k.args(), "--help", "-help") || hasWord(k.args(), "-h") && !slices.Contains(strings.Fields(toolValues[k.name()]), "-h")
+}
+
+// toolOps returns the known operands of a tool's command, lowercased,
+// without gcloud's alpha and beta.
+func toolOps(k *call) []string {
+	var ops []string
+	for _, w := range operands(k.args(), toolValues[k.name()]) {
+		if w.known {
+			ops = append(ops, strings.Fields(strings.ToLower(w.s))...)
+		}
+	}
+
+	for len(ops) > 0 && k.name() == "gcloud" && (ops[0] == "alpha" || ops[0] == "beta") {
+		ops = ops[1:]
+	}
+
+	return ops
+}
+
+// match finds the alternative of subs, "a|b c", whose words, as globs,
+// match ops at one of the first n places, and returns the words matched.
+func match(ops []string, subs string, n int) (string, bool) {
+	if subs == "" {
+		return "", true
+	}
+
+	glob := func(p, s string) bool { ok, err := path.Match(p, s); return err == nil && ok }
+
+	for j := range min(n, len(ops)) {
+		for alt := range strings.SplitSeq(subs, "|") {
+			if want := strings.Fields(alt); j+len(want) <= len(ops) && slices.EqualFunc(want, ops[j:j+len(want)], glob) {
+				return strings.Join(ops[j:j+len(want)], " "), true
+			}
+		}
+	}
+
+	return "", false
+}
 
 // hasOpt reports whether a holds one of opts, "-v|--volumes", alone or
 // with an attached =value.
@@ -164,8 +269,7 @@ func hasOpt(a []word, opts string) bool {
 // kubectl blocks kubectl get secret with an output that prints the
 // values, and the commands in opRules.
 func (c *checker) kubectl(k *call) error {
-	a := k.args()
-	ops := strings.Fields(strings.ToLower(knownWords(operands(a, toolValues["kubectl"]))))
+	a, ops := k.args(), toolOps(k)
 
 	secret := slices.ContainsFunc(ops, func(s string) bool {
 		return slices.ContainsFunc(strings.Split(s, ","), func(r string) bool {
@@ -209,7 +313,7 @@ var (
 	mutating = strings.Fields("create delete put update modify terminate run start stop reboot deploy set add remove " +
 		"attach detach invoke publish register deregister associate disassociate enable disable import restore reset " +
 		"revoke authorize tag untag send execute cancel copy upload rotate change apply release allocate purge promote " +
-		"reject accept replace rollback submit resize patch move rename destroy write upgrade up")
+		"reject accept replace rollback submit resize patch move rename destroy write upgrade up rm")
 	reading = strings.Fields("list describe get show read print tail logs ls search query scan lookup head filter " +
 		"preview validate estimate check test download export wait")
 	// localGroups only change the tool's own settings.
@@ -218,21 +322,14 @@ var (
 	}
 )
 
-// cloud checks aws, gcloud, and az: commands that print credentials, and
-// commands whose verb changes cloud resources.
+// cloud checks aws, gcloud, and az: the rule tables, and commands whose
+// verb changes cloud resources.
 func (c *checker) cloud(k *call) error {
-	name := k.name()
-	values := "--profile --region --output --endpoint-url --query --project --format --subscription -g --resource-group --account --zone"
-	ops := strings.Fields(strings.ToLower(knownWords(operands(k.args(), values))))
-
-	for len(ops) > 0 && (ops[0] == "alpha" || ops[0] == "beta") {
-		ops = ops[1:]
+	if err := c.table(k); err != nil || isHelp(k) {
+		return err
 	}
 
-	if printsCredential(name, ops) {
-		return deny(famSecrets, "%s %s prints a credential; use it without printing it, or ask the user", name, strings.Join(ops[:min(3, len(ops))], " "))
-	}
-
+	name, ops := k.name(), toolOps(k)
 	if len(ops) < 2 || slices.Contains(localGroups[name], ops[0]) {
 		return nil
 	}
@@ -241,8 +338,8 @@ func (c *checker) cloud(k *call) error {
 
 	switch {
 	case name == "aws" && ops[0] == "s3":
-		if hasAny(ops[1:2], "rm", "mv", "rb", "mb") || hasAny(ops[1:2], "cp", "sync") && strings.HasPrefix(ops[len(ops)-1], "s3://") {
-			return deny(famOps, "aws s3 %s changes a bucket; show the user the command and let them run it", ops[1])
+		if slices.Contains([]string{"rm", "mv", "rb", "mb"}, ops[1]) || (ops[1] == "cp" || ops[1] == "sync") && strings.HasPrefix(ops[len(ops)-1], "s3://") {
+			return deny(famOps, "aws s3 %s %s", ops[1], whyBucket)
 		}
 
 		return nil
@@ -251,8 +348,9 @@ func (c *checker) cloud(k *call) error {
 	}
 
 	for i, w := range ops[1:end] {
+		// An operation that runs a query reads, as athena start-query-execution does.
 		verb, _, _ := strings.Cut(w, "-")
-		if slices.Contains(reading, verb) {
+		if slices.Contains(reading, verb) || strings.Contains(w, "query") {
 			return nil
 		}
 
@@ -264,48 +362,47 @@ func (c *checker) cloud(k *call) error {
 	return nil
 }
 
-// printsCredential reports whether a cloud CLI command prints a token or
-// a secret's value.
-func printsCredential(name string, ops []string) bool {
-	switch name {
-	case "aws":
-		return seq(ops, "configure export-credentials|secretsmanager get-secret-value")
-	case "gcloud":
-		return seq(ops, "secrets versions access") || hasAny(ops, "print-access-token", "print-identity-token")
+var (
+	// dropSQL finds the statements that delete a database, schema, or
+	// table, or empty a table. TRUNCATE( is MySQL's number function.
+	dropSQL = regexp.MustCompile("(?i)\\b(drop\\s+(?:database|schema|table)|truncate)\\s+(?:table\\s+)?[\\w\"`]")
+	// wipeSQL finds a DELETE or an UPDATE, which changes every row of the
+	// table when its statement has no WHERE.
+	wipeSQL  = regexp.MustCompile("(?i)\\b(delete)\\s+from\\s+[\\w.\"`]|\\b(update)\\s+[\\w.\"`]+\\s+set\\b")
+	whereSQL = regexp.MustCompile(`(?i)\bwhere\b`)
+	// mongoDrop finds mongosh's db.dropDatabase() and db.<collection>.drop().
+	mongoDrop = regexp.MustCompile(`dropDatabase\(\)|\.drop\(\)`)
+)
+
+// sql checks the SQL that psql, mysql, and mariadb run from their words,
+// as -c's, a here-document, or an echo, and the code mongosh runs from
+// --eval. Each word is a statement of its own.
+func (c *checker) sql(k *call) error {
+	parts := []string{k.input}
+	for _, w := range k.args() {
+		parts = append(parts, w.s)
 	}
 
-	return seq(ops, "keyvault secret show|account get-access-token")
-}
-
-func hasAny(ops []string, names ...string) bool {
-	return slices.ContainsFunc(ops, func(s string) bool { return slices.Contains(names, s) })
-}
-
-// dropSQL finds the statements that delete a database, schema, or table,
-// or empty a table. TRUNCATE( is MySQL's number function.
-var dropSQL = regexp.MustCompile("(?i)\\b(drop\\s+(?:database|schema|table)|truncate)\\s+(?:table\\s+)?[\\w\"`]")
-
-// sql checks the SQL psql and mysql run from -c, -e, and a here-document.
-func (c *checker) sql(k *call) error {
-	text, a := k.input, k.args()
-
-	for i, w := range a {
-		switch {
-		case hasAny([]string{w.s}, "-c", "--command", "-e", "--execute") && i+1 < len(a):
-			text += "\n" + a[i+1].s
-		case strings.HasPrefix(w.s, "--command=") || strings.HasPrefix(w.s, "--execute="):
-			_, v, _ := strings.Cut(w.s, "=")
-			text += "\n" + v
-		case strings.HasPrefix(w.s, "-c") || strings.HasPrefix(w.s, "-e"):
-			text += "\n" + w.s[2:]
+	for stmt := range strings.SplitSeq(strings.Join(parts, ";"), ";") {
+		if what := sqlHarm(stmt); what != "" {
+			return deny(famOps, "%s runs %s, which %s", k.name(), what, whyData)
 		}
 	}
 
-	if m := dropSQL.FindStringSubmatch(text); m != nil {
-		return deny(famOps, "%s runs %s, which %s", k.name(), strings.ToUpper(strings.Join(strings.Fields(m[1]), " ")), whyData)
+	return nil
+}
+
+// sqlHarm names what one statement does that deletes data, or returns "".
+func sqlHarm(stmt string) string {
+	if m := dropSQL.FindStringSubmatch(stmt); m != nil {
+		return strings.ToUpper(strings.Join(strings.Fields(m[1]), " "))
 	}
 
-	return nil
+	if m := wipeSQL.FindStringSubmatch(stmt); m != nil && !whereSQL.MatchString(stmt) {
+		return strings.ToUpper(m[1]+m[2]) + " without WHERE"
+	}
+
+	return mongoDrop.FindString(stmt)
 }
 
 // ssh blocks a remote command, which the guard cannot see the effect of.

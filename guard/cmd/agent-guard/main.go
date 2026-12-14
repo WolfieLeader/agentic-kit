@@ -66,26 +66,22 @@ func main() {
 	os.Exit(run(context.Background(), os.Args[1:], os.Stdin, os.Stderr))
 }
 
-func run(ctx context.Context, args []string, stdin io.Reader, stderr io.Writer) (code int) {
-	defer func() {
-		if r := recover(); r != nil {
-			code = report(stderr, guard.Verdict{Family: "guard", Reason: fmt.Sprintf("internal error: %v", r)})
-		}
-	}()
-
+func run(ctx context.Context, args []string, stdin io.Reader, stderr io.Writer) int {
 	flags := flag.NewFlagSet("agent-guard", flag.ContinueOnError)
 	flags.SetOutput(io.Discard)
 	command := flags.String("command", "", "check this shell command instead of reading a hook payload on stdin")
+	skips := flags.Bool("grep-skips-ignored", false, "judge grep -r as Claude Code's shell runs it, skipping ignored files")
 
 	if err := flags.Parse(args); err != nil || flags.NArg() > 0 {
-		return report(stderr, guard.Verdict{Family: "usage", Reason: "agent-guard [--command CMD] < hook-payload.json"})
+		return report(stderr, guard.Verdict{Family: "usage", Reason: "agent-guard [--grep-skips-ignored] [--command CMD] < hook-payload.json"})
 	}
 
 	direct := false
 	flags.Visit(func(f *flag.Flag) { direct = direct || f.Name == "command" })
 
+	opts := guard.Options{GrepSkipsIgnored: *skips}
 	if direct {
-		return decide(ctx, stderr, *command, "")
+		return decide(ctx, stderr, *command, opts)
 	}
 
 	p, err := readPayload(stdin)
@@ -115,15 +111,17 @@ func run(ctx context.Context, args []string, stdin io.Reader, stderr io.Writer) 
 		return report(stderr, guard.Verdict{Family: "input", Reason: err.Error()})
 	}
 
-	return decide(ctx, stderr, cmd, p.Cwd)
+	opts.Cwd = p.Cwd
+
+	return decide(ctx, stderr, cmd, opts)
 }
 
-func decide(ctx context.Context, stderr io.Writer, command, cwd string) int {
+func decide(ctx context.Context, stderr io.Writer, command string, opts guard.Options) int {
 	if strings.TrimSpace(command) == "" {
 		return report(stderr, guard.Verdict{Family: "input", Reason: "the command is empty"})
 	}
 
-	return report(stderr, guard.Check(ctx, command, guard.Options{Cwd: cwd}))
+	return report(stderr, guard.Check(ctx, command, opts))
 }
 
 func decideFile(ctx context.Context, stderr io.Writer, p payload) int {

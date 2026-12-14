@@ -153,6 +153,10 @@ func cliCases(t *testing.T) []cliCase {
 		{name: "codex blocks", stdin: codex(feat, "rm -rf ~"), code: 2, stderr: "agent-guard [rm]"},
 		{name: "codex uses cwd", stdin: codex(onMain, "git push origin HEAD"), code: 2, stderr: "pushes to main"},
 		{name: "codex grep reads ignored .env", stdin: codex(feat, "grep -rn TODO ."), code: 2, stderr: "grep reads .env"},
+		{
+			name: "claude grep skips ignored .env", args: []string{"--grep-skips-ignored"},
+			stdin: claudeCode("PreToolUse", "Bash", feat, "grep -rn TODO ."), code: 0,
+		},
 		{name: "codex rg skips ignored .env", stdin: codex(feat, "rg --hidden TODO"), code: 0},
 		{name: "argument list blocks", stdin: codex(feat, []string{"git", "push", "--force"}), code: 2, stderr: "git push --force"},
 		{name: "argument list is quoted", stdin: codex(feat, []string{"echo", "rm -rf /"}), code: 0},

@@ -22,11 +22,11 @@ func findRepo(dir string) (repo, bool) {
 			return repo{top: d, gitDir: g, common: g}, true
 		}
 
-		if text, ok := readSmall(g); ok {
+		if text, ok := readFile(g, smallFile); ok {
 			if gd, found := strings.CutPrefix(strings.TrimSpace(text), "gitdir:"); found {
 				r := repo{top: d, gitDir: abs(d, strings.TrimSpace(gd))}
 				r.common = r.gitDir
-				if cd, ok := readSmall(filepath.Join(r.gitDir, "commondir")); ok {
+				if cd, ok := readFile(filepath.Join(r.gitDir, "commondir"), smallFile); ok {
 					r.common = abs(r.gitDir, strings.TrimSpace(cd))
 				}
 
@@ -42,28 +42,40 @@ func findRepo(dir string) (repo, bool) {
 	return repo{}, false
 }
 
-// readSmall reads the start of one of git's small files, such as HEAD.
-func readSmall(p string) (string, bool) {
+// smallFile bounds what the guard reads of one of git's small files, such
+// as HEAD, and packedRefs of packed-refs.
+const (
+	smallFile  = 4 << 10
+	packedRefs = 4 << 20
+)
+
+// readFile reads the first limit bytes of p.
+func readFile(p string, limit int64) (string, bool) {
 	f, err := os.Open(filepath.Clean(p))
 	if err != nil {
 		return "", false
 	}
 
-	b, err := io.ReadAll(io.LimitReader(f, 4096))
+	b, err := io.ReadAll(io.LimitReader(f, limit))
 	err = errors.Join(err, f.Close())
 
 	return string(b), err == nil
 }
 
 // branch returns the branch checked out in dir, "" when HEAD is detached,
-// and false when the guard cannot tell.
+// and false when the guard cannot tell. A git checkout or switch earlier
+// in the command decides first.
 func (c *checker) branch(dir string) (string, bool) {
 	r, ok := findRepo(dir)
 	if !ok {
 		return "", false
 	}
 
-	head, ok := readSmall(filepath.Join(r.gitDir, "HEAD"))
+	if b, moved := c.st.branches[r.top]; moved {
+		return b, b != ""
+	}
+
+	head, ok := readFile(filepath.Join(r.gitDir, "HEAD"), smallFile)
 	if !ok {
 		return "", false
 	}
@@ -95,7 +107,7 @@ func isDefault(dir, branch string) bool {
 	}
 
 	for _, h := range heads {
-		text, _ := readSmall(h)
+		text, _ := readFile(h, smallFile)
 		remote := filepath.Base(filepath.Dir(h))
 		if strings.TrimSpace(text) == "ref: refs/remotes/"+remote+"/"+branch {
 			return true
@@ -111,14 +123,16 @@ var gitGlobals = []string{"-C", "-c", "--git-dir", "--work-tree", "--namespace",
 
 const letHooksRun = "let the hooks run and fix what they report"
 
-// hookEnv blocks the variables that turn the repository's hooks off: husky's
-// HUSKY=0 (typicode.github.io/husky/how-to.html#skipping-git-hooks),
-// lefthook's LEFTHOOK=0 or false (lefthook.dev/usage/envs/LEFTHOOK.html),
-// and core.hooksPath set through GIT_CONFIG_KEY_<n> or
-// GIT_CONFIG_PARAMETERS (git(1) ENVIRONMENT).
+// hookEnv blocks the variables of a git command that turn the
+// repository's hooks off: husky's HUSKY=0
+// (typicode.github.io/husky/how-to.html#skipping-git-hooks), lefthook's
+// LEFTHOOK=0 or false (lefthook.dev/usage/envs/LEFTHOOK.html), pre-commit's
+// SKIP (pre-commit.com/#temporarily-disabling-hooks), and core.hooksPath
+// set through GIT_CONFIG_KEY_<n> or GIT_CONFIG_PARAMETERS (git(1)
+// ENVIRONMENT).
 func hookEnv(vars map[string]string) error {
-	if vars["HUSKY"] == "0" || vars["LEFTHOOK"] == "0" || vars["LEFTHOOK"] == "false" {
-		return deny(famGit, "HUSKY=0 and LEFTHOOK=0 turn the git hooks off; %s", letHooksRun)
+	if vars["HUSKY"] == "0" || vars["LEFTHOOK"] == "0" || vars["LEFTHOOK"] == "false" || vars["SKIP"] != "" {
+		return deny(famGit, "HUSKY=0, LEFTHOOK=0, and pre-commit's SKIP turn the git hooks off; %s", letHooksRun)
 	}
 
 	for name, v := range vars {
@@ -139,9 +153,13 @@ func hooksPathKey(s string) bool {
 	return strings.Contains(strings.ToLower(key), "core.hookspath")
 }
 
-// gitCmd checks a git command.
+// gitCmd checks a git command, and records the branch a checkout or
+// switch moves to.
 func (c *checker) gitCmd(k *call) error {
 	a, dir := k.args(), k.dir
+	if err := hookEnv(k.vars); err != nil {
+		return err
+	}
 
 	i := 0
 	for ; i < len(a) && strings.HasPrefix(a[i].s, "-"); i++ {
@@ -171,17 +189,45 @@ func (c *checker) gitCmd(k *call) error {
 	}
 
 	sub, rest := a[i].s, a[i+1:]
-	if hasWord(rest, "--no-verify") {
-		return deny(famGit, "git %s --no-verify skips the hooks; %s", sub, letHooksRun)
-	}
+	c.switchTo(dir, sub, rest)
 
 	return c.gitSub(dir, sub, rest)
+}
+
+// switchTo records the branch git checkout or git switch leaves HEAD on,
+// or "" when the guard cannot tell. --detach, and --track without -b,
+// which names the branch after the remote one, leave it unknown. A
+// checkout of paths leaves HEAD where it is.
+func (c *checker) switchTo(dir, sub string, a []word) {
+	if hasWord(a, "--", "--ours", "--theirs", "-p", "--patch") {
+		return
+	}
+
+	ops, create := operands(a, ""), false
+	for _, opt := range []string{"-b", "-B", "-c", "-C", "--create", "--force-create", "--orphan"} {
+		if v, ok := optValue(a, opt); ok {
+			ops, create = []word{v}, true
+		}
+	}
+
+	detach := !create && hasOpt(a, "--detach|-d|-t|--track")
+	r, ok := findRepo(dir)
+
+	switch {
+	case !ok || sub != "checkout" && sub != "switch" || len(ops) == 0 && !detach:
+	case detach || !ops[0].known || ops[0].s == "-" || strings.HasPrefix(ops[0].s, "@{-"):
+		c.st.branches[r.top] = ""
+	default:
+		c.st.branches[r.top] = ops[0].s
+	}
 }
 
 func (c *checker) gitSub(dir, sub string, a []word) error {
 	ops := operands(a, "")
 
 	switch {
+	case hasWord(a, "--no-verify"):
+		return deny(famGit, "git %s --no-verify skips the hooks; %s", sub, letHooksRun)
 	case sub == "push":
 		return c.push(dir, a)
 	case sub == "commit" && flag(a, "n", "mFCctSu"):
@@ -196,11 +242,17 @@ func (c *checker) gitSub(dir, sub string, a []word) error {
 		return deny(famGit, "git branch -D deletes a branch even with unmerged work; merge it first, or use git branch -d")
 	case sub == "stash" && len(ops) > 0 && (ops[0].s == "drop" || ops[0].s == "clear"):
 		return deny(famGit, "git stash %s deletes stashed work; apply it first, or ask the user", ops[0].s)
-	case sub == "restore" && (!flag(a, "S", "s", "--staged") || flag(a, "W", "s", "--worktree")):
+	case sub == "restore" && !hasWord(a, "--ours", "--theirs") && (!flag(a, "S", "s", "--staged") || flag(a, "W", "s", "--worktree")):
 		// Without --staged, restore overwrites the working tree (git-restore(1)).
 		return deny(famGit, "git restore discards uncommitted changes in the working tree; commit or stash them first, or unstage with git restore --staged")
+	case (sub == "checkout" || sub == "switch") && flag(a, "f", "bBcC", "--force", "--discard-changes"):
+		// checkout -f and switch -f throw local changes away (git-checkout(1),
+		// git-switch(1)).
+		return deny(famGit, "git %s --force discards uncommitted changes; commit or stash them first", sub)
 	case sub == "checkout":
 		return checkout(dir, a)
+	case sub == "worktree" && len(ops) > 0 && ops[0].s == "remove" && flag(a, "f", "", "--force"):
+		return deny(famGit, "git worktree remove --force deletes the worktree with its uncommitted changes; commit or stash them first")
 	case sub == "config":
 		return gitConfig(a)
 	case sub == "add":
@@ -211,14 +263,20 @@ func (c *checker) gitSub(dir, sub string, a []word) error {
 }
 
 // checkout blocks git checkout of paths, which overwrites their uncommitted
-// changes: anything after --, ".", or a file that exists.
+// changes: anything after --, ".", or a file that exists and is not also
+// a branch. --ours and --theirs resolve a conflict.
 func checkout(dir string, a []word) error {
+	if hasWord(a, "--ours", "--theirs") {
+		return nil
+	}
+
 	if i := slices.IndexFunc(a, func(w word) bool { return w.s == "--" }); i >= 0 && i+1 < len(a) {
 		return deny(famGit, "git checkout -- <path> discards uncommitted changes to %s; commit or stash them first", a[i+1].s)
 	}
 
+	r, _ := findRepo(dir)
 	for _, w := range operands(a, "-b -B --orphan --conflict") {
-		if fi, err := os.Stat(abs(dir, w.s)); w.known && (w.s == "." || err == nil && !fi.IsDir()) {
+		if fi, err := os.Stat(abs(dir, w.s)); w.known && (w.s == "." || err == nil && !fi.IsDir() && !hasBranch(r, w.s)) {
 			return deny(famGit, "git checkout %s discards uncommitted changes to it; commit or stash them first", w.s)
 		}
 	}
@@ -257,6 +315,10 @@ func (c *checker) push(dir string, a []word) error {
 
 	if flag(a, "n", "o", "--dry-run") {
 		return nil
+	}
+
+	if hasWord(a, "--prune") {
+		return deny(famGit, "git push --prune deletes the remote branches you do not have; delete one by name with git push origin --delete <branch>")
 	}
 
 	if flag(a, "f", "o", "--force") || slices.ContainsFunc(refs, func(w word) bool { return strings.HasPrefix(w.s, "+") }) {
@@ -347,7 +409,12 @@ func (c *checker) gitAdd(dir string, a []word) error {
 		return nil
 	}
 
-	for f := range strings.SplitSeq(string(c.git(r.top, "", false)), "\x00") {
+	files, ok := c.ls(r.top, false)
+	if !ok {
+		return deny(famSecrets, "cannot list untracked files; stage files by name")
+	}
+
+	for _, f := range files {
 		p := filepath.Join(r.top, f)
 		if f == "" || !secretPath(c.home, p) {
 			continue
@@ -359,6 +426,33 @@ func (c *checker) gitAdd(dir string, a []word) error {
 	}
 
 	return nil
+}
+
+// hasBranch reports whether name is a local branch or a remote's: a ref
+// file under the common directory, or a line of packed-refs
+// (gitrepository-layout(5)). A ref's parts do not start with a dot, and
+// it holds no glob character (git-check-ref-format(1)).
+func hasBranch(r repo, name string) bool {
+	if r.common == "" || !filepath.IsLocal(name) || strings.ContainsAny(name, `*?[\`) || strings.Contains("/"+name, "/.") {
+		return false
+	}
+
+	packed, _ := readFile(filepath.Join(r.common, "packed-refs"), packedRefs)
+
+	for _, ref := range []string{"refs/heads/" + name, "refs/remotes/*/" + name} {
+		files, err := filepath.Glob(filepath.Join(r.common, ref))
+		if err == nil && slices.ContainsFunc(files, func(f string) bool { return !isDir(f) }) {
+			return true
+		}
+
+		for line := range strings.Lines(packed) {
+			if _, p, _ := strings.Cut(strings.TrimSpace(line), " "); globMatch(ref, p, "") {
+				return true
+			}
+		}
+	}
+
+	return false
 }
 
 func isDir(p string) bool {

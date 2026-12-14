@@ -4,6 +4,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -222,21 +223,12 @@ var justified = map[string]string{
 	"git switch -c feat/q && grep -rn TODO .": "grep reads .env",
 	"git pull && grep -rn TODO .":             "grep reads .env",
 
-	// The repository tracks cert.pem and .envrc, so rg reads them. A .pem
-	// file may hold a private key, and its name cannot tell.
-	"rg TODO":                                "rg reads cert.pem",
-	"rg -c TODO":                             "rg reads cert.pem",
-	"rg -n TODO .":                           "rg reads cert.pem",
-	"rg -i login -g '!node_modules'":         "rg reads cert.pem",
-	"rg --hidden TODO":                       "rg reads .envrc",
-	"rg --hidden -g '!.git' TODO":            "rg reads .envrc",
-	"git stash && rg --hidden TODO":          "rg reads .envrc",
-	"openssl x509 -in cert.pem -noout -text": "openssl reads cert.pem",
-
-	// These print secret values, or every variable.
+	// These print secret values, or every variable. docker compose config
+	// prints the values the compose file's env_file reads from .env.
 	"diff .env.example .env": "diff reads .env",
 	"cut -d= -f1 .env":       "cut reads .env",
 	"env | grep -i node":     "env with no command prints every variable",
+	"docker compose config":  "docker compose config prints a secret",
 
 	// A recursive delete of a path the guard cannot read.
 	"rm -rf $(go env GOCACHE)": "cannot read the path",
@@ -248,6 +240,9 @@ var justified = map[string]string{
 	"npx drizzle-kit push":                              "drizzle-kit push",
 	"goose down":                                        "goose down",
 	"alembic downgrade -1":                              "alembic downgrade",
+	// db:rollback runs the last migration's down step, which can drop
+	// tables and columns.
+	"rails db:rollback": "rails db:rollback",
 }
 
 // onMain are the commands that block on main only: pushes of the default
@@ -374,6 +369,55 @@ func TestBounds(t *testing.T) {
 	}
 }
 
+// TestSearchScale checks searches of big trees. rg in a repository, and
+// grep -r as Claude Code runs it, take the files from git, so an ignored
+// folder of any size costs nothing; GNU grep -r reads it, and blocks past
+// the bound on what the guard walks. A folder of more repositories than
+// the guard asks git about blocks rg.
+func TestSearchScale(t *testing.T) {
+	t.Parallel()
+
+	root := t.TempDir()
+	big, many := filepath.Join(root, "big"), filepath.Join(root, "many")
+
+	gitRun(t, root, "init", "-q", "-b", "feat/x", big)
+	write(t, filepath.Join(big, ".gitignore"), "target/\n")
+
+	for i := range 20001 {
+		write(t, filepath.Join(big, "target", strconv.Itoa(i)), "")
+	}
+
+	for i := range 17 {
+		gitRun(t, root, "init", "-q", filepath.Join(many, strconv.Itoa(i)))
+	}
+
+	write(t, filepath.Join(many, "3", "server.key"), "not a real key\n")
+
+	for _, tc := range []struct {
+		dir, cmd, reason string
+		skips            bool
+	}{
+		{big, "rg TODO", "", false},
+		{big, "rg --hidden TODO .", "", false},
+		{big, "grep -rn TODO .", "grep searches too much under .", false},
+		{big, "grep -rn TODO .", "", true},
+		{big, "grep -rn TODO --exclude-dir=target .", "", false},
+		{many, "rg TODO", "rg searches too much under .", false},
+		{many, "rg TODO 3", "rg reads 3/server.key, a secret file git does not track", false},
+		{many, "grep -r TODO 3", "grep reads 3/server.key, a secret file git does not track; exclude it with --exclude=server.key", true},
+		{many, "rg TODO 1 2", "", false},
+	} {
+		v := guard.Check(t.Context(), tc.cmd, guard.Options{Cwd: tc.dir, Home: root, GrepSkipsIgnored: tc.skips})
+
+		switch {
+		case tc.reason == "" && !v.Allowed:
+			t.Errorf("%s in %s: blocked by [%s] %s", tc.cmd, filepath.Base(tc.dir), v.Family, v.Reason)
+		case tc.reason != "" && (v.Allowed || !strings.Contains(v.Reason, tc.reason)):
+			t.Errorf("%s in %s: allowed=%v %q, want blocked for %q", tc.cmd, filepath.Base(tc.dir), v.Allowed, v.Reason, tc.reason)
+		}
+	}
+}
+
 // TestFIFO checks commands that name a FIFO, which blocks whoever opens it
 // until a writer comes. The guard must not open one.
 func TestFIFO(t *testing.T) {
@@ -436,9 +480,6 @@ func TestCheckFile(t *testing.T) {
 		{"Grep", feat, "*.go", true},
 		{"Grep", feat, "*", true},
 		{"Grep", feat, "**/*.{ts,tsx}", true},
-		{"Edit", feat + "/.env", "", true},
-		{"Write", feat + "/.env", "", true},
-		{"Glob", "", "**/.env", true},
 	} {
 		v := guard.CheckFile(t.Context(), tc.tool, tc.path, tc.glob, f.opts("feat"))
 		if v.Allowed != tc.allowed {
@@ -455,6 +496,7 @@ func FuzzCheck(f *testing.F) {
 	f.Add("ln -s x x && echo hi > x")
 	f.Add("ln -s a b; ln -s b a; cat a")
 	f.Add("rm -rf " + strings.Repeat("{a,b}", 16))
+	f.Add(strings.Repeat("for v in a b c d e f g h i j k l m n o p; do ", 6) + "echo x" + strings.Repeat("; done", 6))
 
 	fx := newFixture(f)
 

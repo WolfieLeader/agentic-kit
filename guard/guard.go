@@ -47,6 +47,14 @@ type Options struct {
 	// Startup holds the aliases and functions the user's shell startup
 	// files define, from LoadStartup. Nil means none are known.
 	Startup *Startup
+	// Getenv reads the environment the command inherits, for the files
+	// rg, git, and zsh find through RIPGREP_CONFIG_PATH, XDG_CONFIG_HOME,
+	// and ZDOTDIR. Nil means none is set.
+	Getenv func(key string) string
+	// ClaudeCodeShell means the command runs in Claude Code's Bash tool,
+	// where grep is a shell function that runs ugrep with --ignore-files,
+	// so a recursive grep skips the files .gitignore lists.
+	ClaudeCodeShell bool
 }
 
 // Rule families. Each blocked command names one.
@@ -79,9 +87,23 @@ func Check(command string, opts Options) (v Verdict) {
 		}
 	}()
 
-	c := newChecker(opts)
+	if opts.ClaudeCodeShell {
+		opts.Startup = opts.Startup.claudeCode()
+	}
 
-	return verdict(c.script(command, c.start()))
+	c := newChecker(opts)
+	c.ugrepShell = opts.ClaudeCodeShell
+	err := c.script(command, c.start())
+
+	if c.ugrepUsed && c.grepChanged {
+		// The command may replace Claude Code's grep before a grep the
+		// first pass let through runs again, as in a loop: check it as the
+		// system grep.
+		c = newChecker(opts)
+		err = c.script(command, c.start())
+	}
+
+	return verdict(err)
 }
 
 // CheckFile decides whether a file tool, such as Read, Edit, Write,
@@ -95,6 +117,19 @@ func CheckFile(tool string, paths []string, glob string, opts Options) (v Verdic
 	}()
 
 	return verdict(newChecker(opts).fileTool(tool, paths, glob))
+}
+
+// CheckPatch decides whether Codex's apply_patch tool may apply patch: it
+// checks each file the patch adds, updates, deletes, or moves to as the
+// file tools are checked.
+func CheckPatch(patch string, opts Options) (v Verdict) {
+	defer func() {
+		if r := recover(); r != nil {
+			v = Verdict{Family: famInternal, Reason: oneLine(fmt.Sprintf("internal error while checking the patch: %v", r))}
+		}
+	}()
+
+	return verdict(newChecker(opts).applyPatch(patch))
 }
 
 func verdict(err error) Verdict {
@@ -158,6 +193,18 @@ type checker struct {
 	// failed is the first word the guard could not expand, which blocks
 	// the command once the statement that holds it is checked.
 	failed error
+	getenv func(string) string
+	// ugrepShell means grep runs Claude Code's ugrep function. ugrepUsed
+	// records that a grep was judged as that function, and grepChanged that
+	// the command may remove or replace it.
+	ugrepShell, ugrepUsed, grepChanged bool
+	// direct is the command the shell is calling by its own name, before
+	// any wrapper or alias.
+	direct *command
+	// hookDirs caches the core.hooksPath folders by directory, and real
+	// the paths resolve has resolved.
+	hookDirs map[string][]string
+	real     map[string]string
 }
 
 const (
@@ -170,7 +217,7 @@ const (
 func newChecker(opts Options) *checker {
 	c := &checker{
 		cwd: opts.Cwd, home: opts.Home, calls: map[string]int{}, expanding: map[string]bool{}, budget: scanBudget,
-		startup: opts.Startup,
+		startup: opts.Startup, hookDirs: map[string][]string{}, real: map[string]string{},
 	}
 
 	if c.cwd == "" {
@@ -194,6 +241,11 @@ func newChecker(opts Options) *checker {
 	}
 
 	c.home = cleanDir(c.home)
+
+	c.getenv = opts.Getenv
+	if c.getenv == nil {
+		c.getenv = func(string) string { return "" }
+	}
 
 	guard := opts.Guard
 	if guard == "" {

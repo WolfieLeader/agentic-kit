@@ -606,6 +606,7 @@ func (c *checker) declare(x *syntax.FuncDecl, st *state) error {
 
 	for _, n := range names {
 		st.funcs[n.Value] = function{body: x.Body, certain: true}
+		c.grepChanged = c.grepChanged || n.Value == "grep"
 
 		if hookFunction(n.Value) {
 			if err := c.callFunction(n.Value, x.Body, nil, false, st.clone()); err != nil {

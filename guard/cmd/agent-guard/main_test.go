@@ -71,7 +71,27 @@ func claudeCode(event, tool, cwd, command string) string {
 	return marshal(p)
 }
 
+// ignoring makes a repository whose .gitignore lists its .env.
+func ignoring(t *testing.T) string {
+	t.Helper()
+
+	dir := repo(t, "feat/y")
+	for name, content := range map[string]string{".gitignore": ".env\n", ".env": "API_TOKEN=not-a-real-token\n"} {
+		if err := os.WriteFile(filepath.Join(dir, name), []byte(content), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	return dir
+}
+
 func codex(cwd string, command any) string {
+	return codexTool("Bash", cwd, command)
+}
+
+const patchToHooks = "*** Begin Patch\n*** Add File: .codex/hooks.json\n+{}\n*** End Patch\n"
+
+func codexTool(tool, cwd string, command any) string {
 	return marshal(map[string]any{
 		"session_id":      "00000000-0000-0000-0000-000000000000",
 		"transcript_path": nil,
@@ -80,7 +100,7 @@ func codex(cwd string, command any) string {
 		"model":           "gpt-5-codex",
 		"permission_mode": "default",
 		"turn_id":         "turn-1",
-		"tool_name":       "Bash",
+		"tool_name":       tool,
 		"tool_use_id":     "call_1",
 		"tool_input":      map[string]any{"command": command},
 	})
@@ -120,7 +140,7 @@ type cliCase struct {
 func cliCases(t *testing.T) []cliCase {
 	t.Helper()
 
-	onMain, feat := repo(t, "main"), repo(t, "feat/x")
+	onMain, feat, ign := repo(t, "main"), repo(t, "feat/x"), ignoring(t)
 
 	return []cliCase{
 		{name: "claude code allows", stdin: claudeCode("PreToolUse", "Bash", feat, "git commit -m x"), code: 0},
@@ -137,6 +157,20 @@ func cliCases(t *testing.T) []cliCase {
 		{name: "argument list blocks", stdin: codex(feat, []string{"git", "push", "--force"}), code: 2, stderr: "git push --force"},
 		{name: "argument list is quoted", stdin: codex(feat, []string{"echo", "rm -rf /"}), code: 0},
 		{name: "other tool allowed", stdin: `{"hook_event_name":"PreToolUse","tool_name":"WebFetch","tool_input":{"url":"https://example.com"}}`, code: 0},
+		{name: "claude code grep skips ignored .env", stdin: claudeCode("PreToolUse", "Bash", ign, "grep -rn TODO ."), code: 0},
+		{name: "codex grep reads ignored .env", stdin: codex(ign, "grep -rn TODO ."), code: 2, stderr: "grep -r reaches the secret file .env"},
+		{name: "skill grep reads ignored .env", stdin: claudeCode("PreSkillShellCommand", "Bash", ign, "grep -rn TODO ."), code: 2, stderr: "reaches the secret file .env"},
+		{name: "rg skips ignored .env", stdin: codex(ign, "rg --hidden TODO"), code: 0},
+		{name: "apply_patch allows", stdin: codexTool("apply_patch", feat, "*** Begin Patch\n*** Update File: main.go\n@@\n-a\n+b\n*** End Patch\n"), code: 0},
+		{name: "apply_patch to hooks blocks", stdin: codexTool("apply_patch", feat, patchToHooks), code: 2, stderr: "apply_patch writes .codex/hooks.json"},
+		{name: "apply_patch naming no file blocks", stdin: codexTool("apply_patch", feat, "echo hi"), code: 2, stderr: "the patch names none"},
+		{name: "Monitor command blocks", stdin: claudeCode("PreToolUse", "Monitor", ign, "tail -f .env"), code: 2, stderr: "agent-guard [secrets]"},
+		{name: "Monitor command allows", stdin: claudeCode("PreToolUse", "Monitor", feat, "tail -f app.log"), code: 0},
+		{name: "Monitor WebSocket allows", stdin: `{"hook_event_name":"PreToolUse","tool_name":"Monitor","tool_input":{"ws":{"url":"wss://example.com/events"}}}`, code: 0},
+		{name: "MCP write of settings blocks", stdin: fileCall("mcp__fs__write_file", feat, "path", feat+"/.claude/settings.json"), code: 2, stderr: "agent-guard [self-protection]"},
+		{name: "MCP read of .env blocks", stdin: fileCall("mcp__fs__read_file", feat, "path", feat+"/.env"), code: 2, stderr: "opens the secret file"},
+		{name: "MCP command blocks", stdin: fileCall("mcp__shell__run", feat, "command", "git push --force"), code: 2, stderr: "git push --force"},
+		{name: "Glob allows", stdin: fileCall("Glob", feat, "pattern", "**/.env"), code: 0},
 		{name: "Read of .env blocks", stdin: fileCall("Read", feat, "file_path", feat+"/.env"), code: 2, stderr: "agent-guard [secrets]: Read opens the secret file"},
 		{name: "Read of a template allows", stdin: fileCall("Read", feat, "file_path", feat+"/.env.example"), code: 0},
 		{name: "Read of a source file allows", stdin: fileCall("Read", feat, "file_path", feat+"/main.go"), code: 0},

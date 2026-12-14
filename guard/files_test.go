@@ -1,6 +1,9 @@
 package guard_test
 
 import (
+	"os"
+	"os/exec"
+	"path/filepath"
 	"strings"
 	"testing"
 
@@ -116,6 +119,14 @@ func fileRows() []fileRow {
 		{tool: "Grep", glob: "credentials.json", blocked: true},
 		{tool: "Grep", path: "{root}/feat", glob: "*.env*", blocked: true},
 		{tool: "Grep", path: "{root}/feat", glob: "{.env,x}", blocked: true},
+		{tool: "Grep", path: "{root}/feat", blocked: true},
+		{tool: "Grep", blocked: true},
+		{tool: "Grep", path: "~/.ssh", blocked: true},
+		{tool: "Read", path: "~/.ssh/github", blocked: true},
+		{tool: "Write", path: "{root}/feat/.husky/pre-commit", blocked: true, self: true},
+		{tool: "Edit", path: "{root}/feat/lefthook.yml", blocked: true, self: true},
+		{tool: "Write", path: "{root}/feat/.pre-commit-config.yaml", blocked: true, self: true},
+		{tool: "Write", path: "{root}/ign/hooks/pre-commit", blocked: true, self: true},
 		{tool: "Write", path: "{root}/feat/.claude/settings.json", blocked: true, self: true},
 		{tool: "MultiEdit", path: "{root}/feat/.claude/settings.local.json", blocked: true, self: true},
 		{tool: "Edit", path: "{root}/feat/.git/hooks/pre-commit", blocked: true, self: true},
@@ -137,10 +148,15 @@ func fileRows() []fileRow {
 		{tool: "Write", path: "{root}/feat/docs/env.md"},
 		{tool: "MultiEdit", path: "{root}/feat/src/app/handler.go"},
 		{tool: "NotebookEdit", path: "{root}/feat/notebooks/analysis.ipynb"},
-		{tool: "Grep", path: "{root}/feat"},
+		{tool: "Grep", path: "{root}/ign"},
+		{tool: "Grep", path: "{root}/ign", glob: "*", blocked: true},
+		{tool: "Write", path: "~/.zprofile", blocked: true, self: true},
+		{tool: "Edit", path: "~/.bashrc", blocked: true, self: true},
+		{tool: "Read", path: "~/.zshrc"},
 		{tool: "Grep", path: "{root}/feat/src", glob: "*.go"},
+		{tool: "Grep", path: "{root}/feat", glob: "*.go"},
 		{tool: "Grep", glob: "*.json"},
-		{tool: "Grep"},
+		{tool: "Read", path: "{root}/feat/.husky/pre-commit"},
 	}
 }
 
@@ -168,5 +184,228 @@ func TestFileTools(t *testing.T) {
 				t.Errorf("blocked by [%s] %s, want allowed", v.Family, v.Reason)
 			}
 		})
+	}
+}
+
+// TestClaudeCodeGrep checks grep -r as Claude Code's Bash tool runs it: a
+// shell function that runs ugrep with --ignore-files, so it skips the .env
+// that .gitignore lists, unless the command bypasses or replaces it.
+func TestClaudeCodeGrep(t *testing.T) {
+	t.Parallel()
+
+	f := newFixture(t)
+	opts := guard.Options{Cwd: f.dirs["ign"], Home: f.home, Guard: f.guard, ClaudeCodeShell: true}
+
+	for _, tc := range []struct {
+		cmd     string
+		allowed bool
+		family  string
+	}{
+		{cmd: "grep -rn TODO .", allowed: true},
+		{cmd: "grep -rn TODO", allowed: true},
+		{cmd: "grep -rn TODO . | head", allowed: true},
+		{cmd: "x=$(grep -rn TODO .)", allowed: true},
+		{cmd: "f() { grep -rn TODO .; }; f", allowed: true},
+		{cmd: "unset X; grep -rn TODO hooks", allowed: true},
+		{cmd: "grep -rn TODO sub"},
+		{cmd: "cd sub && grep -rn TODO ."},
+		{cmd: "grep -rnZ TODO ."},
+		{cmd: "grep -rn --null TODO ."},
+		{cmd: "grep -rn --no-ignore-files TODO ."},
+		{cmd: "grep -rn --config TODO ."},
+		{cmd: "command grep -rn TODO ."},
+		{cmd: "env grep -rn TODO ."},
+		{cmd: "bash -c 'grep -rn TODO .'"},
+		{cmd: "eval 'grep -rn TODO .'"},
+		{cmd: "unset -f grep; grep -rn TODO ."},
+		{cmd: "un''set -f grep; grep -rn TODO ."},
+		{cmd: "for i in 1 2; do grep -rn TODO .; unset -f grep; done"},
+		{cmd: "functions[grep]=x; grep -rn TODO .", family: "parse"},
+		{cmd: `grep() { /usr/bin/grep "$@"; }; grep -rn TODO .`},
+		{cmd: `for i in 1 2; do grep -rn TODO .; grep() { /usr/bin/grep "$@"; }; done`},
+		{cmd: "source ./env.sh; grep -rn TODO ."},
+	} {
+		t.Run(tc.cmd, func(t *testing.T) {
+			t.Parallel()
+
+			v := guard.Check(tc.cmd, opts)
+
+			family := tc.family
+			if family == "" {
+				family = "secrets"
+			}
+
+			switch {
+			case tc.allowed && !v.Allowed:
+				t.Errorf("blocked by [%s] %s, want allowed", v.Family, v.Reason)
+			case !tc.allowed && (v.Allowed || v.Family != family):
+				t.Errorf("got %+v, want blocked by %s", v, family)
+			}
+		})
+	}
+}
+
+// TestCheckPatch checks the files a Codex apply_patch call changes.
+func TestCheckPatch(t *testing.T) {
+	t.Parallel()
+
+	f := newFixture(t)
+	opts := guard.Options{Cwd: f.dirs["feat"], Home: f.home, Guard: f.guard}
+	patch := func(lines ...string) string {
+		return "*** Begin Patch\n" + strings.Join(lines, "\n") + "\n*** End Patch\n"
+	}
+
+	for _, tc := range []struct {
+		name, patch, family string
+	}{
+		{name: "update a source file", patch: patch("*** Update File: src/main.go", "@@", "-a", "+b")},
+		{name: "add a source file", patch: patch("*** Add File: docs/x.md", "+x")},
+		{name: "add a hook config", patch: patch("*** Add File: .codex/hooks.json", "+{}"), family: "self-protection"},
+		{name: "move onto settings", patch: patch("*** Update File: notes.txt", "*** Move to: .claude/settings.json", "@@", "-a", "+b"), family: "self-protection"},
+		{name: "write a git hook", patch: patch("*** Add File: .git/hooks/pre-push", "+exit 0"), family: "self-protection"},
+		{name: "write a husky hook", patch: patch("*** Add File: .husky/pre-commit", "+exit 0"), family: "self-protection"},
+		{name: "delete .env", patch: patch("*** Delete File: .env"), family: "secrets"},
+		{name: "indented marker", patch: patch("  *** Update File: .env  ", "@@", "-a", "+b"), family: "secrets"},
+		{name: "no file named", patch: "echo hi", family: "parse"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+
+			v := guard.CheckPatch(tc.patch, opts)
+
+			switch {
+			case tc.family == "" && !v.Allowed:
+				t.Errorf("blocked by [%s] %s, want allowed", v.Family, v.Reason)
+			case tc.family != "" && (v.Allowed || v.Family != tc.family):
+				t.Errorf("got %+v, want blocked by %s", v, tc.family)
+			}
+		})
+	}
+}
+
+// TestInheritedConfig checks the config files the inherited environment
+// names: rg's RIPGREP_CONFIG_PATH and git's XDG_CONFIG_HOME.
+func TestInheritedConfig(t *testing.T) {
+	t.Parallel()
+
+	f := newFixture(t)
+	conf := filepath.Join(f.root, "conf")
+	write(t, filepath.Join(conf, "noignore.rc"), "# search everything\n--no-ignore\n")
+	write(t, filepath.Join(conf, "pre.rc"), "--pre=rm\n")
+	write(t, filepath.Join(conf, "git", "config"), "[core]\n\thooksPath = "+filepath.Join(f.root, "hooks")+"\n")
+
+	for _, tc := range []struct {
+		name, cmd, key, value, family string
+	}{
+		{name: "rg config turns off ignore files", cmd: "rg --hidden TODO", key: "RIPGREP_CONFIG_PATH", value: rel(t, f.dirs["ign"], filepath.Join(conf, "noignore.rc")), family: "secrets"},
+		{name: "rg config sets --pre", cmd: "rg TODO .", key: "RIPGREP_CONFIG_PATH", value: filepath.Join(conf, "pre.rc"), family: "parse"},
+		{name: "rg config missing", cmd: "rg --hidden TODO", key: "RIPGREP_CONFIG_PATH", value: filepath.Join(conf, "missing.rc")},
+		{name: "git config sets core.hooksPath", cmd: "echo x > {root}/hooks/pre-commit", key: "XDG_CONFIG_HOME", value: conf, family: "self-protection"},
+		{name: "relative XDG_CONFIG_HOME", cmd: "echo x > {root}/hooks/pre-commit", key: "XDG_CONFIG_HOME", value: rel(t, f.dirs["ign"], conf), family: "self-protection"},
+		{name: "zsh startup file in ZDOTDIR", cmd: "echo x >> {root}/zdot/.zshrc", key: "ZDOTDIR", value: filepath.Join(f.root, "zdot"), family: "self-protection"},
+		{name: ".zshrc outside ZDOTDIR", cmd: "echo x >> {root}/zdot/.zshrc", key: "ZDOTDIR", value: filepath.Join(f.root, "other")},
+		{name: "git config without core.hooksPath", cmd: "echo x > {root}/hooks/pre-commit", key: "XDG_CONFIG_HOME", value: filepath.Join(f.root, "none")},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+
+			opts := guard.Options{Cwd: f.dirs["ign"], Home: f.home, Guard: f.guard, Getenv: func(k string) string {
+				if k == tc.key {
+					return tc.value
+				}
+
+				return ""
+			}}
+
+			v := guard.Check(f.expand(tc.cmd), opts)
+
+			switch {
+			case tc.family == "" && !v.Allowed:
+				t.Errorf("blocked by [%s] %s, want allowed", v.Family, v.Reason)
+			case tc.family != "" && (v.Allowed || v.Family != tc.family):
+				t.Errorf("got %+v, want blocked by %s", v, tc.family)
+			}
+		})
+	}
+}
+
+func rel(t *testing.T, base, target string) string {
+	t.Helper()
+
+	r, err := filepath.Rel(base, target)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	return r
+}
+
+// TestNestedRepository checks a gitignored .env in a repository nested in
+// another: ripgrep keeps each repository's .gitignore to it, so the outer
+// one does not hide the inner .env, while ugrep applies it below too.
+func TestNestedRepository(t *testing.T) {
+	t.Parallel()
+
+	f := newFixture(t)
+	outer := f.dirs["ign"]
+	inner := filepath.Join(outer, "vendor", "lib")
+
+	if out, err := exec.CommandContext(t.Context(), "git", "init", "-q", inner).CombinedOutput(); err != nil {
+		t.Fatalf("git init: %v\n%s", err, out)
+	}
+
+	write(t, filepath.Join(inner, ".env"), fakeEnv)
+
+	opts := guard.Options{Cwd: outer, Home: f.home, Guard: f.guard}
+	if v := guard.Check("rg --hidden TODO vendor", opts); v.Allowed || v.Family != "secrets" {
+		t.Errorf("rg: got %+v, want blocked by secrets", v)
+	}
+
+	if v := guard.CheckFile("Grep", []string{filepath.Join(outer, "vendor")}, "", opts); v.Allowed || v.Family != "secrets" {
+		t.Errorf("Grep: got %+v, want blocked by secrets", v)
+	}
+
+	opts.ClaudeCodeShell = true
+	if v := guard.Check("grep -rn TODO .", opts); !v.Allowed {
+		t.Errorf("Claude Code grep: blocked by [%s] %s, want allowed", v.Family, v.Reason)
+	}
+}
+
+// TestClaudeCodeGrepAlias checks that a grep alias or function from the
+// user's startup files, as oh-my-zsh defines, does not stand for grep in
+// Claude Code's Bash tool, whose shell removes the alias and defines its
+// own grep.
+func TestClaudeCodeGrepAlias(t *testing.T) {
+	t.Parallel()
+
+	real, err := exec.LookPath("bash")
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	f := newFixture(t)
+	home := t.TempDir()
+	write(t, filepath.Join(home, ".bashrc"), "alias grep='grep --color=auto'\nfind() { command find \"$@\"; }\n")
+
+	bin := filepath.Join(t.TempDir(), "bash")
+	write(t, bin, "#!/bin/sh\nHOME="+quote(home)+" exec "+quote(real)+` "$@"`+"\n")
+
+	if err := os.Chmod(bin, 0o755); err != nil {
+		t.Fatal(err)
+	}
+
+	st := guard.LoadStartup(t.Context(), bin, "", "")
+	if err := st.Err(); err != nil {
+		t.Fatal(err)
+	}
+
+	opts := guard.Options{Cwd: f.dirs["ign"], Home: f.home, Guard: f.guard, Startup: st, ClaudeCodeShell: true}
+	if v := guard.Check("grep -rn TODO .", opts); !v.Allowed {
+		t.Errorf("Claude Code: blocked by [%s] %s, want allowed", v.Family, v.Reason)
+	}
+
+	opts.ClaudeCodeShell = false
+	if v := guard.Check("grep -rn TODO .", opts); v.Allowed {
+		t.Error("system grep through the alias: allowed, want blocked")
 	}
 }

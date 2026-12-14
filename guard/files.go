@@ -1,6 +1,7 @@
 package guard
 
 import (
+	"maps"
 	"os"
 	"path"
 	"path/filepath"
@@ -61,6 +62,10 @@ func skipsValue(name, flag string) bool {
 // secretReads blocks a program that reads, edits, or copies a secret file
 // named by an operand.
 func (c *checker) secretReads(name string, cmd *command, _ *state) error {
+	if what := cloudCredentials(name, cmd.args[1:]); what != "" {
+		return deny(famSecrets, "%s prints credentials or secret values"+printSecretInstead, what)
+	}
+
 	if slices.Contains(noReads, name) {
 		return nil
 	}
@@ -83,6 +88,63 @@ func (c *checker) secretReads(name string, cmd *command, _ *state) error {
 	return nil
 }
 
+// credentialCommands are the cloud CLI subcommands that print credentials
+// or secret values, by program: each entry is a run of operand words.
+var credentialCommands = map[string][][]string{
+	"aws": {
+		{"configure", "export-credentials"},
+		{"secretsmanager", "get-secret-value"},
+		{"secretsmanager", "batch-get-secret-value"},
+		{"sts", "get-session-token"},
+		{"sts", "assume-role"},
+		{"sts", "assume-role-with-web-identity"},
+		{"sts", "assume-role-with-saml"},
+		{"sts", "get-federation-token"},
+	},
+	"gcloud": {
+		{"auth", "print-access-token"},
+		{"auth", "print-identity-token"},
+		{"auth", "application-default", "print-access-token"},
+		{"secrets", "versions", "access"},
+		{"config", "config-helper"},
+	},
+	"vault": {{"kv", "get"}, {"read"}, {"print", "token"}},
+	"az":    {{"account", "get-access-token"}, {"keyvault", "secret", "show"}},
+}
+
+// cloudCredentials returns the cloud CLI command in args that prints
+// credentials or secret values, or "". The words may follow global options,
+// except vault's, which come first.
+func cloudCredentials(name string, args []field) string {
+	a := parseArgs(args, optSpec{})
+	ops := strs(a.pos)
+
+	for _, words := range credentialCommands[name] {
+		for i := range ops {
+			if (i == 0 || name != "vault") && len(ops)-i >= len(words) && slices.Equal(ops[i:i+len(words)], words) {
+				return name + " " + strings.Join(words, " ")
+			}
+		}
+	}
+
+	if name != "aws" {
+		return ""
+	}
+
+	for i, op := range ops {
+		key := strings.ToLower(op)
+
+		switch {
+		case i > 1 && ops[i-2] == "configure" && ops[i-1] == "get" && (strings.Contains(key, "secret") || strings.Contains(key, "token")):
+			return "aws configure get " + op
+		case i > 0 && ops[i-1] == "ssm" && strings.HasPrefix(op, "get-parameter") && a.has("--with-decryption"):
+			return "aws ssm " + op + " --with-decryption"
+		}
+	}
+
+	return ""
+}
+
 // fileTool blocks a file tool that opens a secret file, an editing tool
 // that writes the files that enforce the guard, or a Grep whose glob picks
 // out secret files.
@@ -94,11 +156,7 @@ func (c *checker) fileTool(tool string, paths []string, glob string) error {
 			continue
 		}
 
-		full := p
-		if rest, ok := strings.CutPrefix(p, "~"); ok && (rest == "" || rest[0] == '/') && c.home != "" {
-			full = c.home + rest
-		}
-
+		full := c.homePath(p)
 		if abs := absPath(c.cwd, full); abs != "" {
 			full = abs
 		}
@@ -116,7 +174,51 @@ func (c *checker) fileTool(tool string, paths []string, glob string) error {
 		return deny(famSecrets, "%s with the glob %s searches secret files"+readTemplateInstead, tool, glob)
 	}
 
+	if strings.EqualFold(tool, "Grep") {
+		return c.grepTool(paths, glob)
+	}
+
 	return nil
+}
+
+// grepTool blocks a Grep tool search of a directory that reaches a secret
+// file. Grep is built on ripgrep and skips the files .gitignore lists
+// (Claude Code tools reference, Grep tool behavior); the guard assumes it
+// searches hidden files.
+func (c *checker) grepTool(paths []string, glob string) error {
+	roots := slices.DeleteFunc(slices.Clone(paths), func(p string) bool { return p == "" })
+	if len(roots) == 0 {
+		roots = []string{c.cwd}
+	}
+
+	scan := &treeScan{verb: "Grep", ignores: &ignoreSpec{requireGit: true, parents: true, perRepo: true}}
+	if glob != "" {
+		for _, g := range braces(glob) {
+			scan.globs = append(scan.globs, scanGlob{pattern: g})
+		}
+	}
+
+	for _, r := range roots {
+		root := absPath(c.cwd, c.homePath(r))
+		if !isDir(root) {
+			continue
+		}
+
+		if hit, ok := c.reach(root, scan); ok {
+			return deny(famSecrets, "Grep on %s reaches the secret file %s; give a glob or path that leaves it out, or ask the user", r, displayPath(root, hit))
+		}
+	}
+
+	return nil
+}
+
+// homePath expands a leading ~ to the home directory.
+func (c *checker) homePath(p string) string {
+	if rest, ok := strings.CutPrefix(p, "~"); ok && (rest == "" || rest[0] == '/') && c.home != "" {
+		return c.home + rest
+	}
+
+	return p
 }
 
 // braces expands one {a,b} group in a glob, as ripgrep does.
@@ -169,7 +271,12 @@ func (c *checker) copyKeepsSecret(name string, cmd *command, src string) bool {
 
 // inPlaceStops are the letters, by program, whose option takes the rest of
 // a cluster as its value, so an i after them is not the -i option.
-var inPlaceStops = map[string]string{"sed": "efl", "perl": "eEMmIxCdDFl0"}
+var inPlaceStops = map[string]string{"sed": "efl", "perl": "eEMmIxCdDF"}
+
+// digitValues are the letters, by program, whose option takes only the
+// digits that follow it: perlrun documents -0[octal/hexadecimal] and
+// -l[octnum], so -0pi is -0, -p, and -i.
+var digitValues = map[string]string{"perl": "0l"}
 
 // isInPlace reports whether a stream editor edits its files in place.
 func isInPlace(name string, cmd *command) bool {
@@ -188,13 +295,33 @@ func isInPlace(name string, cmd *command) bool {
 			continue
 		}
 
-		for _, r := range a.s[1:] {
-			if r == 'i' {
-				return true
+		if clusterHasI(a.s[1:], stops, digitValues[name]) {
+			return true
+		}
+	}
+
+	return false
+}
+
+// clusterHasI reports whether a cluster of short options holds -i.
+func clusterHasI(cluster, stops, digits string) bool {
+	for j := 0; j < len(cluster); j++ {
+		r := cluster[j]
+
+		switch {
+		case r == 'i':
+			return true
+		case strings.IndexByte(stops, r) >= 0:
+			return false
+		case strings.IndexByte(digits, r) >= 0:
+			number := "01234567"
+			if r == '0' && j+1 < len(cluster) && (cluster[j+1] == 'x' || cluster[j+1] == 'X') {
+				number = "0123456789abcdefABCDEF"
+				j++
 			}
 
-			if strings.ContainsRune(stops, r) {
-				break
+			for j+1 < len(cluster) && strings.IndexByte(number, cluster[j+1]) >= 0 {
+				j++
 			}
 		}
 	}
@@ -232,7 +359,7 @@ func readCandidates(name string, args []field) []string {
 				continue
 			}
 
-			out = append(out, flagValueCandidates(a.s)...)
+			out = append(out, flagValueCandidates(name, a.s)...)
 
 			continue
 		}
@@ -252,13 +379,30 @@ func readCandidates(name string, args []field) []string {
 	return out
 }
 
-func flagValueCandidates(s string) []string {
-	_, value, ok := strings.Cut(s, "=")
-	if !ok {
-		return nil
+// flagValueCandidates lists the files an option may name in its own word:
+// the value after = of a long option, and the rest of a cluster after each
+// letter of a short one, as curl -d@.env and curl -T.env take it.
+func flagValueCandidates(name, s string) []string {
+	if strings.HasPrefix(s, "--") {
+		_, value, ok := strings.Cut(s, "=")
+		if !ok {
+			return nil
+		}
+
+		return operandCandidates(value)
 	}
 
-	return operandCandidates(value)
+	var out []string
+
+	for i := 1; i+1 < len(s); i++ {
+		if skipsValue(name, "-"+s[i:i+1]) {
+			break
+		}
+
+		out = append(out, operandCandidates(s[i+1:])...)
+	}
+
+	return out
 }
 
 func operandCandidates(s string) []string {
@@ -300,10 +444,29 @@ func (c *checker) secretArg(dir, s string) (string, bool) {
 
 // recursiveReads blocks a recursive read, such as grep -r or tar, that
 // reaches a secret file no exclude option removes.
-func (c *checker) recursiveReads(name string, cmd *command, _ *state) error {
-	scan := treeScanOf(name, cmd.args[1:])
+func (c *checker) recursiveReads(name string, cmd *command, st *state) error {
+	args := cmd.args[1:]
+
+	if slices.Contains(grepChangers, name) {
+		c.grepChanged = true
+	}
+
+	if name == "rg" {
+		var err error
+		if args, err = c.rgArgs(cmd, st); err != nil {
+			return err
+		}
+	}
+
+	scan := treeScanOf(name, args)
 	if scan == nil || scan.none {
 		return nil
+	}
+
+	if scan.verb == "grep -r" && c.ugrep(cmd) {
+		// ugrep reads the .gitignore files it meets from each root down.
+		scan.ignores = &ignoreSpec{}
+		c.ugrepUsed = true
 	}
 
 	if len(scan.roots) == 0 {
@@ -453,9 +616,17 @@ func rgScan(args []field) *treeScan {
 
 	scan := &treeScan{verb: "rg", noHidden: unrestricted < 2 && !a.has("--hidden", "-."), follow: a.has("-L", "--follow")}
 
+	// rg honours .gitignore inside a git repository, also the ones in the
+	// parent directories of each path it searches (rg --help: --no-ignore,
+	// --no-ignore-vcs, --no-ignore-parent, --no-require-git).
+	if unrestricted == 0 && !a.has("--no-ignore", "--no-ignore-vcs") {
+		scan.ignores = &ignoreSpec{requireGit: !a.has("--no-require-git"), parents: !a.has("--no-ignore-parent"), perRepo: true}
+	}
+
 	for _, g := range a.values("-g", "--glob", "--iglob") {
 		rest, not := strings.CutPrefix(g.value, "!")
-		scan.globs = append(scan.globs, scanGlob{pattern: rest, not: not})
+		fold := g.name == "--iglob" || a.has("--glob-case-insensitive")
+		scan.globs = append(scan.globs, scanGlob{pattern: rest, not: not, fold: fold})
 	}
 
 	if a.has("-t", "--type") {
@@ -468,6 +639,143 @@ func rgScan(args []field) *treeScan {
 	}
 
 	return scan
+}
+
+// grepChangers are the builtins that can remove or replace a shell
+// function such as Claude Code's grep (zshbuiltins(1): unset -f,
+// unfunction, unhash -f, disable -f, functions -c, autoload with a path),
+// alias, which can make grep run something else, and source and ., whose
+// script can do either.
+var grepChangers = []string{"unset", "unfunction", "unhash", "disable", "functions", "autoload", "alias", "source", "."}
+
+// claudeCode returns the table without grep and find: Claude Code's shell
+// snapshot runs unalias grep and unalias find after the user's startup files
+// and then defines its own grep and find functions (Claude Code v2.1.346
+// shell snapshot).
+func (s *Startup) claudeCode() *Startup {
+	if s == nil {
+		return nil
+	}
+
+	out := *s
+	out.aliases = maps.Clone(s.aliases)
+	out.functions = maps.Clone(s.functions)
+
+	for _, n := range []string{"grep", "find"} {
+		delete(out.aliases, n)
+		delete(out.functions, n)
+	}
+
+	return &out
+}
+
+// ugrep reports whether a grep runs Claude Code's grep function, which
+// calls ugrep with --ignore-files --hidden: the shell calls grep by name in
+// the top-level script, through no wrapper, and with none of the arguments
+// for which the function runs the system grep instead (Claude Code
+// v2.1.346 shell snapshot; ugrep 7.8.4 --help ignore).
+func (c *checker) ugrep(cmd *command) bool {
+	if !c.ugrepShell || c.depth != 1 || cmd != c.direct || cmd.args[0].s != "grep" {
+		return false
+	}
+
+	return !slices.ContainsFunc(cmd.args[1:], func(f field) bool {
+		a := f.s
+		if !strings.HasPrefix(a, "-") || len(a) < 2 {
+			return false
+		}
+
+		long := a[1:]
+
+		return a == "--null" || a == "--null-data" || a == "--no-ignore-files" || strings.HasPrefix(a, "---") ||
+			strings.HasPrefix(a, "-@") || a[1] != '-' && strings.ContainsAny(a[1:], "Zz") ||
+			slices.ContainsFunc([]string{"-filter", "-pager", "-view", "-format-open", "-config"}, func(s string) bool {
+				return strings.Contains(long, s)
+			})
+	})
+}
+
+// rgFilters are programs that only print a decoded copy of the one file
+// they are given, so rg --pre may run them on every file it searches.
+var rgFilters = []string{"cat", "zcat", "gzcat", "bzcat", "xzcat", "zstdcat", "lz4cat"}
+
+// rgPre blocks rg --pre with a program other than a known filter: rg runs
+// it with each file it searches as the argument (rg --help: --pre).
+func rgPre(args []field) error {
+	pre := ""
+
+	for i, a := range args {
+		switch {
+		case a.s == "--":
+			return nil
+		case a.s == "--no-pre":
+			pre = ""
+		case a.s == "--pre" && i+1 < len(args):
+			pre = args[i+1].s
+		case strings.HasPrefix(a.s, "--pre="):
+			pre = a.s[len("--pre="):]
+		}
+	}
+
+	if pre == "" || slices.Contains(rgFilters, baseName(pre)) {
+		return nil
+	}
+
+	return deny(famParse, "rg --pre runs %s on every file it searches; use a decompressor such as zcat, or run the program on the files you name", pre)
+}
+
+// rgArgs returns the arguments of an rg command after those in its config
+// file, and blocks an rg --pre that runs a program on every file.
+func (c *checker) rgArgs(cmd *command, st *state) ([]field, error) {
+	args, err := c.rgConfig(cmd, st)
+	if err != nil {
+		return nil, err
+	}
+
+	args = append(args, cmd.args[1:]...)
+
+	return args, rgPre(args)
+}
+
+// rgConfig returns the arguments rg reads from the file RIPGREP_CONFIG_PATH
+// names, one per line, skipping # comments (rg(1): CONFIGURATION FILES).
+// A file the command sets but the guard cannot read is blocked.
+func (c *checker) rgConfig(cmd *command, st *state) ([]field, error) {
+	p, set := cmd.env["RIPGREP_CONFIG_PATH"]
+	if !set {
+		p, set = st.vars["RIPGREP_CONFIG_PATH"]
+	}
+
+	text, known := "", false
+
+	switch {
+	case set && p == "":
+	case set:
+		s := c.readStream(absPath(cmd.dir, p), st)
+		if !s.known {
+			return nil, deny(famParse, "cannot read the ripgrep config file %s that RIPGREP_CONFIG_PATH names", p)
+		}
+
+		text, known = s.text, true
+	default:
+		if p := c.getenv("RIPGREP_CONFIG_PATH"); p != "" {
+			text, known = readSmall(absPath(cmd.dir, p))
+		}
+	}
+
+	if !known {
+		return nil, nil
+	}
+
+	var out []field
+
+	for line := range strings.SplitSeq(text, "\n") {
+		if line = strings.TrimSpace(line); line != "" && !strings.HasPrefix(line, "#") {
+			out = append(out, field{s: line})
+		}
+	}
+
+	return out, nil
 }
 
 func tarScan(args []field) *treeScan {
@@ -921,8 +1229,13 @@ func writeTargets(name string, cmd *command) []string {
 	args := cmd.args[1:]
 
 	switch name {
-	case "rm", "rmdir", "unlink", "shred", "truncate", "touch", "sudoedit", "tee", "mv":
-		return operandStrings(args, optSpec{short: "srdt", long: []string{"--size", "--reference", "--date"}})
+	case "rm", "rmdir", "unlink", "tee":
+		return operandStrings(args, optSpec{})
+	case "shred", "truncate", "touch", "sudoedit":
+		return operandStrings(args, writerOptions[name])
+	case "mv":
+		// mv removes its sources and writes into a directory as cp does.
+		return append(operandStrings(args, optSpec{short: "St", long: []string{"--suffix", "--target-directory"}}), copyTargets(cmd.dir, args)...)
 	case "chmod", "chown", "chgrp", "chflags", "setfacl", "xattr":
 		ops := operandStrings(args, optSpec{})
 		if name == "chmod" && slices.ContainsFunc(args, func(a field) bool { return chmodMode.MatchString(a.s) }) {
@@ -936,10 +1249,27 @@ func writeTargets(name string, cmd *command) []string {
 		return ops
 	case "cp", "install", "ln", "rsync", "scp", "ditto":
 		return copyTargets(cmd.dir, args)
-	case "sed", "perl":
+	case "sed":
+		out := sedWrites(args)
+		if isInPlace(name, cmd) {
+			out = append(out, inPlaceTargets(name, args)...)
+		}
+
+		return out
+	case "perl":
 		if isInPlace(name, cmd) {
 			return inPlaceTargets(name, args)
 		}
+	case "find":
+		return findWrites(args)
+	case "tar", "gtar", "bsdtar":
+		if a := parseArgs(args, optSpec{short: "fCTXbHL", long: []string{"--file", "--directory", "--files-from", "--exclude", "--exclude-from", "--format"}}); !tarExtracts(args, a) {
+			return vals(a.values("-f", "--file"))
+		}
+	case "tree":
+		return vals(parseArgs(args, optSpec{short: "oILPH", long: []string{"--filelimit", "--timefmt", "--charset"}}).values("-o"))
+	case "gh":
+		return ghWrites(args)
 	case "dd":
 		for _, a := range args {
 			if v, ok := strings.CutPrefix(a.s, "of="); ok {
@@ -1089,9 +1419,12 @@ func inPlaceTargets(name string, args []field) []string {
 }
 
 // protectedWrites blocks writes to the hooks, settings, and binary that
-// enforce the guard.
-func (c *checker) protectedWrites(name string, cmd *command, _ *state) error {
-	for _, t := range writeTargets(name, cmd) {
+// enforce the guard. A program writeTargets knows writes the paths it
+// lists; any other program that names a protected path, as an operand, an
+// option value, or a string in its code, may write it, unless it only reads.
+func (c *checker) protectedWrites(name string, cmd *command, st *state) error {
+	targets := append(writeTargets(name, cmd), c.patchTargets(name, cmd, st)...)
+	for _, t := range targets {
 		if t == "" || isUnresolved(t) {
 			continue
 		}
@@ -1102,7 +1435,177 @@ func (c *checker) protectedWrites(name string, cmd *command, _ *state) error {
 		}
 	}
 
+	if slices.Contains(pathReaders, name) || exactWriter(name, cmd) {
+		return nil
+	}
+
+	for _, t := range namedPaths(name, cmd) {
+		if what := c.protected(absPath(cmd.dir, t)); what != "" {
+			return deny(famSelf, "%s can write %s (%s); read it with cat, grep, or jq, or ask the user to change it", name, t, what)
+		}
+	}
+
 	return nil
+}
+
+// pathReaders are programs that only read, list, or test the paths they
+// are given: none has an option that writes a file.
+var pathReaders = []string{
+	// POSIX cat, head, tail, wc, cmp, and diff print or compare; none has
+	// an output-file option.
+	"cat", "head", "tail", "wc", "cmp", "diff",
+	// grep and rg print matches and have no output-file option; rg --pre is
+	// checked with the recursive reads.
+	"grep", "egrep", "fgrep", "rg",
+	// jq prints JSON; --from-file, --slurpfile, and --rawfile read.
+	"jq",
+	// These list, describe, or test paths.
+	"ls", "stat", "du", "realpath", "readlink", "basename", "dirname", "test", "[", "[[",
+	// Shell builtins that print, look up names, or change the directory.
+	"echo", "printf", "type", "which", "cd", "pushd", "popd",
+	// mkdir only makes directories that do not exist yet.
+	"mkdir",
+	// Checksum tools print digests.
+	"md5", "md5sum", "shasum", "sha1sum", "sha256sum", "sha512sum", "cksum",
+}
+
+// exactWriter reports whether writeTargets lists every path a program
+// writes, so its other paths are reads: the file tools, copies, find, git,
+// gh, a tar that does not extract, tree, fd without -x, and the shells and
+// builtins whose code the guard checks as commands. ln and cp -l or -s are
+// not: a later write through the link they make changes its source.
+func exactWriter(name string, cmd *command) bool {
+	switch name {
+	case "rm", "rmdir", "unlink", "shred", "truncate", "touch", "sudoedit", "tee", "mv", "chmod", "chown", "chgrp",
+		"chflags", "setfacl", "xattr", "install", "rsync", "scp", "ditto", "sed", "dd", "find", "git", "gh",
+		"tree", "eval", "source", ".", "trap", "alias", "watch":
+		return true
+	case "cp":
+		return !slices.ContainsFunc(cmd.args[1:], func(a field) bool {
+			return a.s == "--link" || a.s == "--symbolic-link" ||
+				len(a.s) > 1 && a.s[0] == '-' && a.s[1] != '-' && strings.ContainsAny(a.s[1:], "ls")
+		})
+	case "tar", "gtar", "bsdtar":
+		return !tarExtracts(cmd.args[1:], parseArgs(cmd.args[1:], optSpec{short: "fCTXbHL"}))
+	case "fd", "fdfind":
+		return !slices.ContainsFunc(cmd.args[1:], func(a field) bool {
+			return a.s == "-x" || a.s == "-X" || a.s == "--exec" || a.s == "--exec-batch"
+		})
+	}
+
+	return isShell(name)
+}
+
+// namedPaths lists the strings in a command that may name a file: its
+// operands, the values of its options, the rest of each short-option
+// cluster, and the string literals in its code. URLs and the values of
+// exclude and ignore options are left out.
+func namedPaths(name string, cmd *command) []string {
+	var out []string
+
+	for _, a := range cmd.args[1:] {
+		out = append(out, wordPaths(a.s)...)
+	}
+
+	if isInterpreter(name) && cmd.stdin != nil && cmd.stdin.known {
+		out = append(out, codePaths(cmd.stdin.text)...)
+	}
+
+	return slices.DeleteFunc(out, func(p string) bool { return p == "" || isUnresolved(p) || strings.Contains(p, "://") })
+}
+
+func wordPaths(s string) []string {
+	out := codePaths(s)
+
+	switch {
+	case strings.HasPrefix(s, "--"):
+		flag, value, ok := strings.Cut(s, "=")
+		if ok && !strings.Contains(flag, "exclude") && !strings.Contains(flag, "ignore") {
+			out = append(out, operandCandidates(value)...)
+		}
+	case strings.HasPrefix(s, "-"):
+		for i := 2; i < len(s); i++ {
+			out = append(out, operandCandidates(s[i:])...)
+		}
+	default:
+		out = append(out, operandCandidates(s)...)
+	}
+
+	return out
+}
+
+// codePaths lists the string literals in code, without the mode prefix of
+// a Perl or shell-style open such as ">file".
+func codePaths(code string) []string {
+	var out []string
+	for _, m := range quotedText.FindAllStringSubmatch(code, -1) {
+		out = append(out, strings.TrimLeft(m[1]+m[2], "<>+|& "))
+	}
+
+	return out
+}
+
+// sedWrites lists the files sed scripts write with the w and W commands
+// and the w flag of s, which take the rest of the line as a file name.
+func sedWrites(args []field) []string {
+	a := parseArgs(args, optSpec{short: "eflsE", long: []string{"--expression", "--file", "--line-length"}})
+
+	scripts := vals(a.values("-e", "--expression"))
+	if len(scripts) == 0 && !a.has("-f", "--file") && len(a.pos) > 0 {
+		scripts = []string{a.pos[0].s}
+	}
+
+	var out []string
+
+	for _, script := range scripts {
+		for line := range strings.SplitSeq(script, "\n") {
+			for i := range len(line) {
+				if line[i] == 'w' || line[i] == 'W' {
+					out = append(out, strings.TrimSpace(line[i+1:]))
+				}
+			}
+		}
+	}
+
+	return out
+}
+
+// findWrites lists the paths find writes: its roots with -delete, and the
+// files -fprint, -fprint0, -fprintf, and -fls write.
+func findWrites(args []field) []string {
+	e := parseFind(args)
+
+	var out []string
+	if e.delete {
+		out = append(out, e.roots...)
+	}
+
+	for i, a := range args {
+		if (a.s == "-fprint" || a.s == "-fprint0" || a.s == "-fprintf" || a.s == "-fls") && i+1 < len(args) {
+			out = append(out, args[i+1].s)
+		}
+	}
+
+	return out
+}
+
+// tarExtracts reports whether tar extracts files, writing them.
+func tarExtracts(args []field, a argv) bool {
+	if len(args) > 0 && !strings.HasPrefix(args[0].s, "-") && strings.ContainsAny(args[0].s, "x") {
+		return true
+	}
+
+	return a.has("-x", "--extract", "--get")
+}
+
+// ghWrites lists the files gh release download and gh run download write.
+func ghWrites(args []field) []string {
+	a := parseArgs(args, optSpec{short: "RDOpAn", long: []string{"--repo", "--dir", "--output", "--pattern", "--archive", "--name"}})
+	if a.operand(1) != "download" {
+		return nil
+	}
+
+	return vals(a.values("-D", "--dir", "-O", "--output"))
 }
 
 // passwords blocks reads from password managers.
@@ -1128,4 +1631,124 @@ func (c *checker) passwords(cmd *command, _ *state) error {
 	}
 
 	return nil
+}
+
+// writerOptions are the options that take a value, by program, of the
+// programs whose operands are the files they write: GNU coreutils shred,
+// truncate, and touch (coreutils manual), macOS touch -A and truncate, and
+// sudo(8). rm, rmdir, unlink, and tee take none.
+var writerOptions = map[string]optSpec{
+	"shred":    {short: "ns", long: []string{"--iterations", "--size", "--random-source"}},
+	"truncate": {short: "sr", long: []string{"--size", "--reference"}},
+	"touch":    {short: "Ardt", long: []string{"--reference", "--date"}},
+	"sudoedit": {short: "CDghpRrtTUu", long: []string{
+		"--close-from", "--chdir", "--group", "--host", "--prompt", "--chroot", "--role", "--type", "--command-timeout",
+		"--other-user", "--user",
+	}},
+}
+
+// patchTargets lists the files that patch, git apply, and git am change:
+// the paths named in the diff they read from a file or standard input.
+func (c *checker) patchTargets(name string, cmd *command, st *state) []string {
+	var files []string
+
+	switch name {
+	case "patch", "gpatch":
+		a := parseArgs(cmd.args[1:], optSpec{short: "pioBdDFrVYzg", long: []string{
+			"--input", "--output", "--prefix", "--directory", "--ifdef", "--fuzz", "--strip", "--reject-file",
+			"--version-control", "--basename-prefix", "--suffix", "--get", "--quoting-style",
+		}})
+		files = vals(a.values("-i", "--input"))
+		if len(files) == 0 && len(a.pos) > 1 {
+			files = []string{a.pos[1].s}
+		}
+	case "git":
+		a := parseArgs(cmd.args[1:], optSpec{short: "Cc", long: []string{"--git-dir", "--work-tree", "--namespace", "--config-env"}})
+		if sub := a.operand(0); sub != "apply" && sub != "am" {
+			return nil
+		}
+
+		ops := parseArgs(a.pos[1:], optSpec{short: "pC", long: []string{"--directory", "--exclude", "--include", "--whitespace", "--build-fake-ancestor"}})
+		files = strs(ops.pos)
+	default:
+		return nil
+	}
+
+	var texts []string
+
+	for _, f := range files {
+		if s := c.readStream(absPath(cmd.dir, f), st); s.known {
+			texts = append(texts, s.text)
+		}
+	}
+
+	if len(files) == 0 && cmd.stdin != nil && cmd.stdin.known {
+		texts = append(texts, cmd.stdin.text)
+	}
+
+	var out []string
+	for _, t := range texts {
+		out = append(out, diffPaths(t)...)
+	}
+
+	return out
+}
+
+// diffPaths lists the paths a unified or git diff changes, as written and
+// without the a/ or b/ prefix patch -p1 strips.
+func diffPaths(text string) []string {
+	var out []string
+
+	for line := range strings.SplitSeq(text, "\n") {
+		var p string
+
+		switch {
+		case strings.HasPrefix(line, "+++ "), strings.HasPrefix(line, "--- "):
+			p, _, _ = strings.Cut(line[4:], "\t")
+		case strings.HasPrefix(line, "rename to "), strings.HasPrefix(line, "copy to "):
+			_, p, _ = strings.Cut(line, " to ")
+		case strings.HasPrefix(line, "diff --git "):
+			out = append(out, strings.Fields(line)[2:]...)
+		case strings.HasPrefix(line, "Index: "):
+			p = line[len("Index: "):]
+		}
+
+		if p = strings.Trim(strings.TrimSpace(p), `"`); p != "" && p != "/dev/null" {
+			out = append(out, p)
+		}
+	}
+
+	stripped := make([]string, 0, len(out))
+	for _, p := range out {
+		if _, rest, ok := strings.Cut(strings.Trim(p, `"`), "/"); ok {
+			stripped = append(stripped, rest)
+		}
+	}
+
+	return append(out, stripped...)
+}
+
+// patchMarkers start the lines of a Codex patch that name a file: the
+// apply_patch grammar in codex-rs/apply-patch/src/parser.rs (rust-v0.177.4)
+// trims each line and takes the rest of the line as the path.
+var patchMarkers = []string{"*** Add File: ", "*** Update File: ", "*** Delete File: ", "*** Move to: "}
+
+// applyPatch checks the files a Codex apply_patch call changes.
+func (c *checker) applyPatch(patch string) error {
+	var paths []string
+
+	for line := range strings.SplitSeq(patch, "\n") {
+		line = strings.TrimSpace(line)
+		for _, m := range patchMarkers {
+			if p, ok := strings.CutPrefix(line, m); ok {
+				paths = append(paths, p)
+			}
+		}
+	}
+
+	if len(paths) == 0 {
+		return deny(famParse, "cannot read the files apply_patch changes; the patch names none")
+	}
+
+	return c.fileTool("apply_patch", paths, "")
 }

@@ -86,6 +86,7 @@ func (c *checker) call(x *syntax.CallExpr, redirs []*syntax.Redirect, st *state)
 	}
 
 	cmd := &command{args: c.fields(x.Args, st), env: env, dir: st.cwd, stdin: c.stdinOf(redirs, st)}
+	c.direct = cmd
 	if c.failed != nil {
 		return nil, c.failed
 	}
@@ -813,7 +814,17 @@ func echoOut(args []field) stream {
 }
 
 func (c *checker) printfOut(args []field, st *state) stream {
-	if len(args) == 0 || args[0].s == "-v" {
+	if len(args) > 0 && args[0].s == "-v" {
+		return stream{}
+	}
+
+	// -- ends the options and the format follows, as for every builtin that
+	// takes options (bash(1): SHELL BUILTIN COMMANDS).
+	if len(args) > 0 && args[0].s == "--" {
+		args = args[1:]
+	}
+
+	if len(args) == 0 {
 		return stream{}
 	}
 

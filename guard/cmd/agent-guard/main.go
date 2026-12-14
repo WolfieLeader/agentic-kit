@@ -7,7 +7,9 @@
 //
 // For the file tools Read, Edit, Write, MultiEdit, NotebookEdit, and Grep it
 // blocks a tool_input.file_path, notebook_path, or path that names a secret
-// file, and a Grep glob that picks out secret files.
+// file, and a Grep glob that picks out secret files. For Codex's apply_patch
+// it checks each file the patch changes the same way. Any other tool is
+// checked on the command or path it carries, if any.
 //
 // Or check one command in the current directory:
 //
@@ -50,6 +52,11 @@ type payload struct {
 	ToolName      string         `json:"tool_name"`
 	Cwd           string         `json:"cwd"`
 	ToolInput     jsontext.Value `json:"tool_input"`
+	// TurnID and Model are Codex extensions to the common input fields
+	// (Codex hooks: Common input fields and PreToolUse), which Claude Code's
+	// PreToolUse input lacks.
+	TurnID jsontext.Value `json:"turn_id"`
+	Model  jsontext.Value `json:"model"`
 }
 
 type toolInput struct {
@@ -72,6 +79,9 @@ var shellTools = []string{"bash", "shell", "exec_command", "local_shell", "unifi
 
 // fileTools are the Claude Code tools that open files by path.
 var fileTools = []string{"read", "edit", "write", "multiedit", "notebookedit", "grep"}
+
+// nameTools list files by name without opening them.
+var nameTools = []string{"glob"}
 
 func main() {
 	os.Exit(run(context.Background(), os.Args[1:], os.Stdin, os.Stderr))
@@ -108,7 +118,7 @@ func run(ctx context.Context, args []string, stdin io.Reader, stderr io.Writer) 
 	flags.Visit(func(f *flag.Flag) { direct = direct || f.Name == "command" })
 
 	if direct {
-		return decide(ctx, stderr, *command, "", "")
+		return decide(stderr, *command, options(ctx, "", ""))
 	}
 
 	p, err := readPayload(stdin)
@@ -125,10 +135,14 @@ func run(ctx context.Context, args []string, stdin io.Reader, stderr io.Writer) 
 		report(stderr, "input", "cannot check PowerShell commands; the guard reads POSIX shell only")
 
 		return block
+	case tool == "apply_patch":
+		return decidePatch(ctx, stderr, p)
 	case slices.Contains(fileTools, tool):
 		return decideFile(ctx, stderr, p)
-	case tool != "" && !slices.Contains(shellTools, tool):
+	case slices.Contains(nameTools, tool):
 		return allow
+	case tool != "" && !slices.Contains(shellTools, tool):
+		return decideOther(ctx, stderr, p)
 	}
 
 	cmd, err := payloadCommand(p)
@@ -138,17 +152,70 @@ func run(ctx context.Context, args []string, stdin io.Reader, stderr io.Writer) 
 		return block
 	}
 
-	return decide(ctx, stderr, cmd, p.Cwd, p.SessionID)
+	opts := options(ctx, p.Cwd, p.SessionID)
+	opts.ClaudeCodeShell = tool == "bash" && p.HookEventName == "PreToolUse" && len(p.TurnID) == 0 && len(p.Model) == 0
+
+	return decide(stderr, cmd, opts)
 }
 
-func decide(ctx context.Context, stderr io.Writer, command, cwd, session string) int {
+// decideOther checks a tool the guard does not know, such as Monitor under
+// a matcher that names it or an MCP tool: a tool_input.command is checked
+// as a shell command and a file_path, notebook_path, or path as a file the
+// tool may write. A tool that carries neither is allowed.
+func decideOther(ctx context.Context, stderr io.Writer, p payload) int {
+	var in map[string]jsontext.Value
+	if err := json.Unmarshal(p.ToolInput, &in); err != nil {
+		report(stderr, "input", "parse tool_input of "+p.ToolName+": "+err.Error())
+
+		return block
+	}
+
+	if _, ok := in["command"]; ok {
+		cmd, err := payloadCommand(p)
+		if err != nil {
+			report(stderr, "input", err.Error())
+
+			return block
+		}
+
+		return decide(stderr, cmd, options(ctx, p.Cwd, p.SessionID))
+	}
+
+	for _, k := range []string{"file_path", "notebook_path", "path"} {
+		if _, ok := in[k]; ok {
+			return decideFile(ctx, stderr, p)
+		}
+	}
+
+	return allow
+}
+
+func decidePatch(ctx context.Context, stderr io.Writer, p payload) int {
+	patch, err := payloadCommand(p)
+	if err != nil {
+		report(stderr, "input", err.Error())
+
+		return block
+	}
+
+	v := guard.CheckPatch(patch, options(ctx, p.Cwd, p.SessionID))
+	if v.Allowed {
+		return allow
+	}
+
+	report(stderr, v.Family, v.Reason)
+
+	return block
+}
+
+func decide(stderr io.Writer, command string, opts guard.Options) int {
 	if strings.TrimSpace(command) == "" {
 		report(stderr, "input", "the command is empty")
 
 		return block
 	}
 
-	v := guard.Check(command, guard.Options{Cwd: cwd, Startup: startup(ctx, session)})
+	v := guard.Check(command, opts)
 	if v.Allowed {
 		return allow
 	}
@@ -172,7 +239,7 @@ func decideFile(ctx context.Context, stderr io.Writer, p payload) int {
 		return block
 	}
 
-	v := guard.CheckFile(p.ToolName, []string{in.FilePath, in.NotebookPath, in.Path}, in.Glob, guard.Options{Cwd: p.Cwd, Startup: startup(ctx, p.SessionID)})
+	v := guard.CheckFile(p.ToolName, []string{in.FilePath, in.NotebookPath, in.Path}, in.Glob, options(ctx, p.Cwd, p.SessionID))
 	if v.Allowed {
 		return allow
 	}
@@ -180,6 +247,13 @@ func decideFile(ctx context.Context, stderr io.Writer, p payload) int {
 	report(stderr, v.Family, v.Reason)
 
 	return block
+}
+
+// options says where a command runs: in cwd, with the guard's environment,
+// which the command inherits, and the user's shell startup aliases and
+// functions for session.
+func options(ctx context.Context, cwd, session string) guard.Options {
+	return guard.Options{Cwd: cwd, Getenv: os.Getenv, Startup: startup(ctx, session)}
 }
 
 // startup loads the aliases and functions of the user's shell, which the

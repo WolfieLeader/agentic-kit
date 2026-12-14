@@ -55,8 +55,26 @@ func newFixture(t testing.TB) *fixture {
 	f.dirs["fresh"] = f.repo(t, "fresh", "main", false)
 	f.dirs["sub"] = filepath.Join(f.dirs["feat"], "sub")
 	f.dirs["wt"] = f.worktree(t)
+	f.dirs["ign"] = f.ignoring(t)
 
 	return f
+}
+
+// ignoring makes a repository whose .gitignore lists its secret files and
+// whose core.hooksPath is hooks.
+func (f *fixture) ignoring(t testing.TB) string {
+	t.Helper()
+
+	dir := f.repo(t, "ign", "feat/ign", true)
+	write(t, filepath.Join(dir, ".gitignore"), ".env\n")
+	write(t, filepath.Join(dir, "sub", ".env"), fakeEnv)
+	write(t, filepath.Join(dir, "hooks", "pre-commit"), "#!/bin/sh\n")
+
+	if out, err := exec.CommandContext(t.Context(), "git", "-C", dir, "config", "core.hooksPath", "hooks").CombinedOutput(); err != nil {
+		t.Fatalf("git config: %v\n%s", err, out)
+	}
+
+	return dir
 }
 
 // repo makes a git repository on branch, with a commit on it when born.

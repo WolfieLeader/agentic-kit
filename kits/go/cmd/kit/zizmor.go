@@ -1,10 +1,12 @@
 package main
 
 import (
+	"cmp"
 	"context"
 	"encoding/json/v2"
 	"errors"
 	"fmt"
+	"os/exec"
 	"slices"
 	"strings"
 )
@@ -13,17 +15,21 @@ import (
 // which leaves each of these findings out:
 //   - artipacked: an explicit persist-credentials: true;
 //   - excessive-permissions: a write permission granted to the whole workflow;
-//   - ref-version-mismatch: a pinned action with no version comment;
 //   - secrets-outside-env: a secret read by a job that names no environment;
-//   - template-injection: any ${{ }} expansion in a run script;
+//   - template-injection: any ${{ }} expansion in a run script, even one no
+//     attacker sets, such as ${{ matrix.go }}: a value goes through env:, so
+//     that the form an attacker can use never looks normal to an agent that
+//     copies it;
 //   - unpinned-images: a container image pinned by tag, not by digest.
 //
 // The auditor persona's other findings stay off: anonymous-definition,
 // concurrency-limits and undocumented-permissions are style, misfeature is
 // noisy by zizmor's own account, self-hosted-runner is a project's choice, and
-// stale-action-refs needs the network (docs.zizmor.sh/audits).
+// stale-action-refs needs the network (docs.zizmor.sh/audits). So does
+// ref-version-mismatch in zizmor 1.33.1: offline, it reports neither a missing
+// nor a wrong version comment, at any persona.
 var zizmorAudits = []string{
-	"artipacked", "excessive-permissions", "ref-version-mismatch", "secrets-outside-env", "template-injection", "unpinned-images",
+	"artipacked", "excessive-permissions", "secrets-outside-env", "template-injection", "unpinned-images",
 }
 
 // zizmorFinding is the part of a finding in zizmor's JSON output the kit
@@ -31,7 +37,6 @@ var zizmorAudits = []string{
 type zizmorFinding struct {
 	Ident          string `json:"ident"`
 	Desc           string `json:"desc"`
-	Ignored        bool   `json:"ignored"`
 	Determinations struct {
 		Persona string `json:"persona"`
 	} `json:"determinations"`
@@ -72,26 +77,35 @@ func (c *checker) workflowAudit(ctx context.Context) error {
 	}
 
 	stdout, stderr, err := command(ctx, c.repo, "", "zizmor", args...)
+	judged := c.judgeLines(files, zizmorIgnore)
 
-	var found []zizmorFinding
-	if decodeErr := json.Unmarshal([]byte(stdout), &found); decodeErr != nil || (err != nil && len(found) == 0) {
-		said := strings.TrimSpace(stderr)
-		if said == "" && decodeErr != nil {
-			said = decodeErr.Error()
-		}
-
-		return errors.Join(c.judgeLines(files, zizmorIgnore), fmt.Errorf("zizmor: %w\n%s", errors.Join(err, decodeErr), said))
+	// 11 to 14: findings, by the highest severity (docs.zizmor.sh/usage).
+	var exit *exec.ExitError
+	if err != nil && (!errors.As(err, &exit) || exit.ExitCode() < 11 || exit.ExitCode() > 14) {
+		return errors.Join(judged, fmt.Errorf("zizmor: %w\n%s", err, strings.TrimSpace(stderr)))
 	}
 
-	return errors.Join(c.judgeLines(files, zizmorIgnore), zizmorProblems(found))
+	var found []zizmorFinding
+	if err = json.Unmarshal([]byte(stdout), &found); err != nil {
+		return errors.Join(judged, fmt.Errorf("read zizmor's findings: %w", err))
+	}
+
+	return errors.Join(judged, zizmorProblems(found))
 }
 
-// zizmorProblems reports each finding the kit keeps at its primary location.
+// zizmorProblems reports each finding the kit keeps at its primary location,
+// in the order of the files' lines.
 func zizmorProblems(found []zizmorFinding) error {
-	var problems []string
+	type problem struct {
+		path        string
+		row, column int
+		text        string
+	}
+
+	var problems []problem
 
 	for _, finding := range found {
-		if finding.Ignored || len(finding.Locations) == 0 ||
+		if len(finding.Locations) == 0 ||
 			(finding.Determinations.Persona != "Regular" && !slices.Contains(zizmorAudits, finding.Ident)) {
 			continue
 		}
@@ -106,16 +120,24 @@ func zizmorProblems(found []zizmorFinding) error {
 			}
 		}
 
-		problems = append(problems, fmt.Sprintf("%s:%d:%d: %s: %s (%s)",
-			strings.TrimPrefix(at.Symbolic.Key.Local.Path, "./"), at.Concrete.Location.Start.Row+1, at.Concrete.Location.Start.Column+1,
-			finding.Ident, at.Symbolic.Annotation, finding.Desc))
+		path := strings.TrimPrefix(at.Symbolic.Key.Local.Path, "./")
+		row, column := at.Concrete.Location.Start.Row+1, at.Concrete.Location.Start.Column+1
+		problems = append(problems, problem{path, row, column, fmt.Sprintf("%s:%d:%d: %s: %s (%s)",
+			path, row, column, finding.Ident, at.Symbolic.Annotation, finding.Desc)})
 	}
 
 	if len(problems) == 0 {
 		return nil
 	}
 
-	slices.Sort(problems)
+	slices.SortFunc(problems, func(a, b problem) int {
+		return cmp.Or(cmp.Compare(a.path, b.path), cmp.Compare(a.row, b.row), cmp.Compare(a.column, b.column), cmp.Compare(a.text, b.text))
+	})
 
-	return errors.New(strings.Join(slices.Compact(problems), "\n"))
+	lines := make([]string, 0, len(problems))
+	for _, p := range problems {
+		lines = append(lines, p.text)
+	}
+
+	return errors.New(strings.Join(slices.Compact(lines), "\n"))
 }

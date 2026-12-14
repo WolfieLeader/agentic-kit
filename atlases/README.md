@@ -13,6 +13,7 @@ An atlas holds facts only. It makes no recommendation and records no decision.
 | [kubernetes](kubernetes/README.md) | Manifest and Helm chart linting, validation, policy and security practice in Kubernetes | 2026-12-13 |
 | [typescript](typescript/README.md) | Type checking, linting, formatting and agent practice in TypeScript, and the facts behind the first slice's open picks | 2026-12-13 |
 | [html-css](html-css/README.md) | Linting, validation, formatting, accessibility and browser-compatibility checks for HTML (with htmx and templates) and CSS (with Tailwind CSS v4) | 2026-12-13 |
+| [picks](picks/README.md) | One library, service or tool per job: data and infra clients, service providers, application libraries | 2026-12-14 |
 
 ## Conventions
 

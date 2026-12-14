@@ -87,10 +87,12 @@ type checker struct {
 	repo string
 	// files are the files of the repository that git does not ignore, with
 	// forward slashes, relative to repo. symlinks are its symbolic links, which
-	// files leaves out, and linked the names files and links take in the
-	// folders links point to.
+	// files leaves out, folders the folders git lists as one entry, submodules
+	// and repositories of their own, and linked the names files and links take
+	// in the folders links point to.
 	files    []string
 	symlinks []string
+	folders  []string
 	linked   []string
 	// shellScripts caches the repository's shell scripts once discovered.
 	shellScripts []string
@@ -203,7 +205,7 @@ func (c *checker) list(ctx context.Context) error {
 		return fmt.Errorf("open the repository: %w", err)
 	}
 
-	c.files, c.symlinks = c.files[:0], c.symlinks[:0]
+	c.files, c.symlinks, c.folders = c.files[:0], c.symlinks[:0], c.folders[:0]
 
 	for name := range strings.SplitSeq(strings.TrimRight(listed, "\x00"), "\x00") {
 		info, err := root.Lstat(name)
@@ -214,13 +216,16 @@ func (c *checker) list(ctx context.Context) error {
 			c.files = append(c.files, name)
 		case info.Mode()&fs.ModeSymlink != 0:
 			c.symlinks = append(c.symlinks, name)
+		case info.IsDir():
+			c.folders = append(c.folders, strings.TrimSuffix(name, "/"))
 		}
 	}
 
-	slices.Sort(c.files)
-	c.files = slices.Compact(c.files)
-	slices.Sort(c.symlinks)
-	c.symlinks = slices.Compact(c.symlinks)
+	for _, list := range []*[]string{&c.files, &c.symlinks, &c.folders} {
+		slices.Sort(*list)
+		*list = slices.Compact(*list)
+	}
+
 	c.linked = c.throughLinks(root)
 
 	return root.Close()
@@ -229,28 +234,24 @@ func (c *checker) list(ctx context.Context) error {
 // throughLinks returns the names the repository's files and links take in the
 // folders its links point to: .claude/skills/x/SKILL.md for tools/x/SKILL.md,
 // through .claude/skills/x -> ../../../tools/x. A link in a linked folder is
-// followed too, but never back into a folder on its way.
+// followed too. A folder is expanded once for each context of the names it
+// takes, which says all the checks read in a name: folders linked into each
+// other give every path through them a name, and there are more of those than
+// any check can read.
 func (c *checker) throughLinks(root *os.Root) []string {
-	type link struct {
-		name string
-		via  []string
-	}
-
 	var (
-		names []string
-		queue = make([]link, 0, len(c.symlinks))
+		names    []string
+		queue    = slices.Clone(c.symlinks)
+		expanded = map[string]bool{}
+		contexts = linkContexts{repo: c.repo, plugin: map[string]bool{}, skill: map[string]bool{}}
 	)
 
-	for _, name := range c.symlinks {
-		queue = append(queue, link{name: name})
-	}
-
 	for len(queue) > 0 {
-		next := queue[0]
+		name := queue[0]
 		queue = queue[1:]
 
-		folder, inside := resolve(c.repo, next.name)
-		if !inside || slices.Contains(next.via, folder) {
+		folder, inside := resolve(c.repo, name)
+		if !inside {
 			continue
 		}
 
@@ -258,25 +259,99 @@ func (c *checker) throughLinks(root *os.Root) []string {
 			continue
 		}
 
-		via := append(slices.Clone(next.via), folder)
+		key := folder + "\x00" + contexts.of(name)
+		if expanded[key] {
+			continue
+		}
+
+		expanded[key] = true
 
 		for _, file := range c.files {
 			if rel, in := within(folder, file); in {
-				names = append(names, next.name+"/"+rel)
+				names = append(names, name+"/"+rel)
 			}
 		}
 
-		for _, name := range c.symlinks {
-			if rel, in := within(folder, name); in {
-				names = append(names, next.name+"/"+rel)
-				queue = append(queue, link{next.name + "/" + rel, via})
+		for _, link := range c.symlinks {
+			if rel, in := within(folder, link); in {
+				names = append(names, name+"/"+rel)
+				queue = append(queue, name+"/"+rel)
 			}
 		}
 	}
 
 	slices.Sort(names)
 
-	return names
+	return slices.Compact(names)
+}
+
+// meaningful are the folder names the checks give a meaning to in a name.
+var meaningful = []string{".claude", ".agents", ".cursor", ".github", ".claude-plugin", "skills", "commands", "agents"}
+
+// linkContexts sums up names for throughLinks, and remembers which folders
+// are plugins and skills.
+type linkContexts struct {
+	repo          string
+	plugin, skill map[string]bool
+}
+
+// of returns the context of a name: its folders in lower case, each without a
+// meaning to the checks as *, marked + when it is a plugin and ! when it holds
+// a SKILL.md; the last three as they are, the others once each, in order, and
+// each .claude or plugin folder with the folder after it. The names below two
+// names of the same context are skills, commands, subagents, plugin parts and
+// files agents read alike.
+func (l linkContexts) of(name string) string {
+	parts := strings.Split(name, "/")
+	marked := make([]string, len(parts))
+
+	for i, part := range parts {
+		prefix := strings.Join(parts[:i+1], "/")
+		if marked[i] = strings.ToLower(part); !slices.Contains(meaningful, marked[i]) {
+			marked[i] = "*"
+		}
+
+		if l.holds(l.plugin, prefix, ".claude-plugin") {
+			marked[i] += "+"
+		}
+
+		if l.holds(l.skill, prefix, "SKILL.md") {
+			marked[i] += "!"
+		}
+	}
+
+	var tokens []string
+
+	for i, part := range marked {
+		if i < len(marked)-3 && part != "*" {
+			tokens = append(tokens, part)
+		}
+
+		if i > 0 && (strings.TrimRight(marked[i-1], "+!") == ".claude" || strings.Contains(marked[i-1], "+")) {
+			tokens = append(tokens, marked[i-1]+"/"+part)
+		}
+	}
+
+	var seen []string
+
+	for _, token := range tokens {
+		if !slices.Contains(seen, token) {
+			seen = append(seen, token)
+		}
+	}
+
+	return strings.Join(seen, " ") + " | " + strings.Join(marked[max(0, len(marked)-3):], "/")
+}
+
+// holds says, once for each folder, whether it holds an entry of the name.
+func (l linkContexts) holds(known map[string]bool, dir, name string) bool {
+	held, ok := known[dir]
+	if !ok {
+		held = hasEntry(l.repo, dir, name)
+		known[dir] = held
+	}
+
+	return held
 }
 
 // within returns the path of a repository name inside a folder of it, and
@@ -290,9 +365,9 @@ func within(folder, name string) (string, bool) {
 }
 
 // names are every name a file of the repository is read by: its files, its
-// links, and the names in linked folders.
+// links, the folders git lists as one entry, and the names in linked folders.
 func (c *checker) names() []string {
-	return slices.Concat(c.files, c.symlinks, c.linked)
+	return slices.Concat(c.files, c.symlinks, c.folders, c.linked)
 }
 
 // leftRunning is how long a command's output stays open after the command
@@ -689,14 +764,29 @@ func (c *checker) markdownFix(ctx context.Context) error {
 }
 
 func (c *checker) skills(context.Context) error {
+	root, err := os.OpenRoot(c.repo)
+	if err != nil {
+		return fmt.Errorf("open the repository: %w", err)
+	}
+
 	names := c.names()
-	if !slices.ContainsFunc(names, func(name string) bool {
+
+	unread, err := c.unread(root, agentReads(names))
+	if err = errors.Join(err, root.Close()); err != nil {
+		return err
+	}
+
+	if len(unread) == 0 && !slices.ContainsFunc(names, func(name string) bool {
 		return skillFile(name) || claudeKind(c.repo, name) != "" || pluginManifest(name)
 	}) {
 		return inapplicable("the repository has no SKILL.md, command, subagent or plugin")
 	}
 
-	return checkSkills(c.repo, names)
+	if len(unread) > 0 {
+		err = errors.New(strings.Join(unread, "\n"))
+	}
+
+	return errors.Join(err, checkSkills(c.repo, names))
 }
 
 func sqlMigration(file string) bool {

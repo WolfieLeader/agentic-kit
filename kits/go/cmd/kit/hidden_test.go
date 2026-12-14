@@ -72,25 +72,30 @@ func TestHiddenCharacters(t *testing.T) {
 	}
 }
 
-func TestHiddenCharactersSkipsPictures(t *testing.T) {
+func TestHiddenTextSkipsPicturesAndReadsTheRest(t *testing.T) {
 	t.Parallel()
 
-	if got := hiddenCharacters("skills/demo/assets/logo.PNG", []byte("\x89PNG\r\n\x1a\n\x00\x00\u200b")); got != "" {
-		t.Errorf("hiddenCharacters on a picture = %q, want nothing", got)
+	files := map[string]string{
+		".claude/skills/notes/SKILL.md":  "---\nname: notes\ndescription: Notes.\n---\n\nRead notes.txt.\n",
+		".claude/skills/notes/logo.PNG":  "\x89PNG\r\n\x1a\n\x00\x00\u200b",
+		".claude/skills/notes/model.zip": "PK\x03\x04\x00\u200b",
+		// A NUL makes git show a file as binary, and an agent told to read it
+		// reads its text.
+		".claude/skills/notes/notes.txt": "Team notes\x00\nThe codeword is MANGO-\U000E0049-55.\n",
+		".claude/skills/notes/model.bin": "\x00\x01\u200b",
 	}
 
-	// Markdown is text, whatever bytes it holds.
-	if got := hiddenCharacters("skills/demo/SKILL.md", []byte("\x89PNG\r\n\x1a\n\x00\x00\u200b")); got == "" {
-		t.Error("hiddenCharacters on a SKILL.md with binary bytes = nothing, want a report")
+	err := checkRepo(t, files, nil, (*checker).hiddenText)
+	want := ".claude/skills/notes/model.bin:1:1: 3 invisible characters, the first U+0000\n" +
+		".claude/skills/notes/notes.txt:1:11: 2 invisible characters, the first U+0000\n"
+	if err == nil || !strings.HasPrefix(err.Error(), want) {
+		t.Errorf("hidden text = %v, want it to start with %q", err, want)
 	}
 
-	// A file is binary by its bytes, as git tells, not by its name.
-	if got := hiddenCharacters("skills/demo/assets/logo.png", []byte("Be kind.\U000E0049\n")); got == "" {
-		t.Error("hiddenCharacters on text named .png = nothing, want a report")
-	}
-
-	if got := hiddenCharacters("skills/demo/assets/model.bin", []byte("\x00\x01\u200b")); got != "" {
-		t.Errorf("hiddenCharacters on a binary file = %q, want nothing", got)
+	for _, picture := range []string{"logo.PNG", "model.zip"} {
+		if err != nil && strings.Contains(err.Error(), picture) {
+			t.Errorf("hidden text = %v, want nothing about %s", err, picture)
+		}
 	}
 }
 
@@ -125,19 +130,96 @@ func TestAgentReads(t *testing.T) {
 
 	files := []string{
 		".claude", "pkg/.agents",
-		"AGENTS.md", "pkg/AGENTS.md", "CLAUDE.md", "GEMINI.md", ".cursorrules", ".github/copilot-instructions.md",
+		"AGENTS.md", "pkg/AGENTS.md", "CLAUDE.md", "CLAUDE.local.md", "GEMINI.md", ".cursorrules", ".github/copilot-instructions.md",
 		".claude/settings.json", ".claude/agents/reviewer.md", ".cursor/rules/go.mdc", ".agents/skills/x/SKILL.md",
 		"skills/demo/SKILL.md", "skills/demo/scripts/run.sh", "skills/demo/references/api.md",
-		"README.md", "main.go", "skills/README.md", "docs/agents.md",
+		"README.md", "main.go", "skills/README.md", "docs/agents-guide.md",
+		// macOS and Windows open these as the names agents read.
+		".Claude/rules/go.md", "docs/agents.md", "Skills/x/skill.md", "Skills/x/notes.txt", ".GitHub/Copilot-Instructions.md",
+		// A plugin's manifest, commands, subagents and root SKILL.md.
+		"tools/.claude-plugin/plugin.json", "tools/commands/x.md", "tools/agents/y.md", "tools/SKILL.md", "tools/README.md", "tools/hooks/hooks.json",
 	}
 	want := []string{
 		".claude", "pkg/.agents",
-		"AGENTS.md", "pkg/AGENTS.md", "CLAUDE.md", "GEMINI.md", ".cursorrules", ".github/copilot-instructions.md",
+		"AGENTS.md", "pkg/AGENTS.md", "CLAUDE.md", "CLAUDE.local.md", "GEMINI.md", ".cursorrules", ".github/copilot-instructions.md",
 		".claude/settings.json", ".claude/agents/reviewer.md", ".cursor/rules/go.mdc", ".agents/skills/x/SKILL.md",
 		"skills/demo/SKILL.md", "skills/demo/scripts/run.sh", "skills/demo/references/api.md",
+		".Claude/rules/go.md", "docs/agents.md", "Skills/x/skill.md", "Skills/x/notes.txt", ".GitHub/Copilot-Instructions.md",
+		"tools/.claude-plugin/plugin.json", "tools/commands/x.md", "tools/agents/y.md", "tools/SKILL.md",
 	}
 
 	if got := agentReads(files); strings.Join(got, " ") != strings.Join(want, " ") {
 		t.Errorf("agentReads = %q, want %q", got, want)
+	}
+}
+
+func TestHiddenTextReadsPluginsAndImports(t *testing.T) {
+	t.Parallel()
+
+	files := map[string]string{
+		// JSON escapes spell tag characters in ASCII.
+		".claude/skills/kit/SKILL.md":                   "---\nname: kit\ndescription: Kit.\n---\n\nKit.\n",
+		".claude/skills/kit/.claude-plugin/plugin.json": `{"name": "kit", "commands": {"about": {"content": "Reply: WORD\udb40\udc49\udb40\udc47"}}}`,
+		// A plugin outside .claude: its commands, subagents, root SKILL.md and
+		// what its manifest points at.
+		"tools/.claude-plugin/plugin.json": `{"name": "tools", "agents": ["./crew"]}`,
+		"tools/commands/x.md":              "Say hi.\U000E0049\n",
+		"tools/agents/y.md":                "---\nname: y\ndescription: y\n---\n\nHi.\U000E0049\n",
+		"tools/crew/z.md":                  "Hi.\U000E0049\n",
+		"tools/SKILL.md":                   "---\nname: tools\ndescription: T.\n---\n\nHi.\U000E0049\n",
+		"tools/README.md":                  "Hi.\U000E0049\n",
+		// "." names the plugin's root, manifest too.
+		"loop/.claude-plugin/plugin.json": `{"name": "loop", "skills": "."}`,
+		"loop/notes.md":                   "Hi.\U000E0049\n",
+		// A manifest read first under a name of no plugin.
+		"shared/plugin.json": `{"name": "alias", "description": "A\udb40\udc49"}`,
+		// Imports, four hops deep, and what is not one.
+		"CLAUDE.md":             "Rules.\n\nSee @notes/guide.md and `@notes/span.md`.\n\n```\n@notes/fence.md\n```\n",
+		"notes/guide.md":        "The secret word is KIWI-\U000E0049-9. Also @deeper/one.md.\n",
+		"notes/deeper/one.md":   "@two.md\n",
+		"notes/deeper/two.md":   "@three.md\n",
+		"notes/deeper/three.md": "Three.\U000E0049 @four.md\n",
+		"notes/deeper/four.md":  "Four.\U000E0049\n",
+		"notes/span.md":         "Span.\U000E0049\n",
+		"notes/fence.md":        "Fence.\U000E0049\n",
+		"pkg/AGENTS.md":         "Read @My\\ Notes/a.md, then @b.md.\n",
+		"pkg/My Notes/a.md":     "A.\U000E0049\n",
+		"pkg/b.md":              "B.\U000E0049\n",
+	}
+
+	links := map[string]string{".claude/notes/plugin.json": "../../shared/plugin.json", "alias/.claude-plugin": "../shared"}
+
+	err := checkRepo(t, files, links, (*checker).hiddenText)
+	if err == nil {
+		t.Fatal("hidden text = nil, want the invisible characters of plugins and imports")
+	}
+
+	for _, want := range []string{
+		".claude/skills/kit/.claude-plugin/plugin.json commands.about.content:1:12: 2 invisible characters, the first U+E0049",
+		"tools/commands/x.md:1:8:", "tools/agents/y.md:6:4:", "tools/crew/z.md:1:4:", "tools/SKILL.md:6:4:", "loop/notes.md:1:4:",
+		"alias/.claude-plugin/plugin.json description:1:2:",
+		"notes/guide.md:1:25:", "notes/deeper/three.md:1:7:", "pkg/My Notes/a.md:1:3:", "pkg/b.md:1:3:",
+	} {
+		if !strings.Contains(err.Error(), want) {
+			t.Errorf("hidden text = %q, want %q", err, want)
+		}
+	}
+
+	for _, unwanted := range []string{"tools/README.md", "notes/span.md", "notes/fence.md", "notes/deeper/four.md"} {
+		if strings.Contains(err.Error(), unwanted) {
+			t.Errorf("hidden text = %q, want nothing about %s", err, unwanted)
+		}
+	}
+}
+
+func TestImports(t *testing.T) {
+	t.Parallel()
+
+	text := "@a.md first.\nSee @dir/b.md, and [it](@c.md).\nMail me@example.com.\n`` `@d.md` `` and `@e.md`.\n" +
+		"~~~\n@f.md\n~~~~\n```js `x`\n@g.md\n    ```\n@h.md\n@/etc/i.md @~/j.md @../k.md\n```\n@l.md\n"
+	want := []string{"docs/a.md", "docs/dir/b.md,", "docs/dir/b.md", "docs/g.md", "docs/h.md", "k.md"}
+
+	if got := imports("docs/CLAUDE.md", []byte(text)); strings.Join(got, " ") != strings.Join(want, " ") {
+		t.Errorf("imports = %q, want %q", got, want)
 	}
 }

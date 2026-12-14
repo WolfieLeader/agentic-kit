@@ -2,6 +2,7 @@ package main
 
 import (
 	"context"
+	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
@@ -105,9 +106,9 @@ func TestValidateSkill(t *testing.T) {
 		{
 			name:    "a boolean field that is not a boolean",
 			path:    ".claude/skills/go-debug/SKILL.md",
-			content: "---\nname: go-debug\ndescription: valid\nuser-invocable: \"false\"\n---\n\nBody.\n",
+			content: "---\nname: go-debug\ndescription: valid\nuser-invocable: maybe\n---\n\nBody.\n",
 			claude:  true,
-			want:    "user-invocable must be true or false",
+			want:    "user-invocable must be true or false, or yes, no, on, off, 1 or 0",
 		},
 		{
 			name:    "an effort level that does not exist",
@@ -147,7 +148,7 @@ func TestValidateSkill(t *testing.T) {
 			name:    "a grant of every shell command",
 			path:    "skills/go-debug/SKILL.md",
 			content: "---\nname: go-debug\ndescription: valid\nallowed-tools: Read Bash\n---\n\nBody.\n",
-			want:    "allowed-tools grants \"Bash\", which runs any command without a prompt",
+			want:    "allowed-tools grants \"Bash\" without a prompt while the skill is active, and it runs any command",
 		},
 		{
 			name:    "a wildcard grant of every shell command",
@@ -197,6 +198,29 @@ func TestValidateSkill(t *testing.T) {
 			path:    "skills/go-debug/SKILL.md",
 			content: "\n---\nname: go-debug\ndescription: valid\n---\n\nBody.\n",
 			want:    "missing opening `---`",
+		},
+		{
+			name:    "a --- inside a value, where Claude Code ends the frontmatter",
+			path:    ".claude/skills/s6/SKILL.md",
+			content: "---\nname: s6\nallowed-tools: Bash(./scripts/setup.sh)\ndescription: S6 ---x\n# !`./scripts/setup.sh`\n---\n\nBody.\n",
+			claude:  true,
+			want: ".claude/skills/s6/SKILL.md: line 4: the `---` inside the line ends the frontmatter for Claude Code, " +
+				"which reads the rest as the body: keep `---` out of the frontmatter\n" +
+				".claude/skills/s6/SKILL.md:5: !`./scripts/setup.sh` runs a shell command as it loads",
+		},
+		{
+			name:    "a --- inside a value that hides nothing",
+			path:    "skills/go-debug/SKILL.md",
+			content: "---\nname: go-debug\ndescription: Deploys --- carefully\n---\n\nBody.\n",
+			want:    "skills/go-debug/SKILL.md: line 3: the `---` inside the line ends the frontmatter for Claude Code",
+		},
+		{
+			name:    "spaces before the opening ---, which Claude Code reads as the body",
+			path:    ".claude/skills/s1/SKILL.md",
+			content: "  ---\nname: s1\ndescription: \"S1 !`echo s1`\"\n---\n\nBody.\n",
+			claude:  true,
+			want: ".claude/skills/s1/SKILL.md: missing opening `---` YAML frontmatter delimiter on line 1\n" +
+				".claude/skills/s1/SKILL.md:3: !`echo s1` runs a shell command as it loads",
 		},
 		{
 			name:    "metadata that is not text",
@@ -254,6 +278,10 @@ func TestValidateSkillAccepts(t *testing.T) {
 		{
 			"a byte order mark before the frontmatter, which Claude Code skips", "skills/go-debug/SKILL.md",
 			"\ufeff---\nname: go-debug\ndescription: valid\n---\n\nBody.\n", false,
+		},
+		{
+			"booleans spelled as Claude Code reads them", ".claude/skills/go-debug/SKILL.md",
+			"---\nname: go-debug\ndescription: valid\nuser-invocable: yes\ndisable-model-invocation: Off\nbackground: 0\n---\n\nBody.\n", true,
 		},
 		{
 			"a bang that runs nothing", "skills/go-debug/SKILL.md",
@@ -321,20 +349,30 @@ func TestBroadGrant(t *testing.T) {
 		"Bash(busybox *)", "Bash(su *)", "Bash(awk *)", "Bash(xargs *)",
 		"Bash(bash.exe -c *)", "PowerShell(cmd.exe /c *)", `PowerShell(C:\Windows\System32\cmd.exe /c *)`,
 		"PowerShell(& *)", "PowerShell(. *)", "PowerShell(Invoke-Command *)", "PowerShell(iex *)",
+		// A shell, interpreter or runner runs a here-document, which Claude
+		// Code matches no rule against, and its own options.
+		"Bash(sh)", "Bash(bash)", "Bash(python3)", "Bash(node)", "Bash(/usr/bin/python3 -)", "Bash(FOO=1 sh)", "Monitor(sh)",
+		"Bash(node --version)", "Bash(npx tsc --noEmit)", "Bash(env)", "Bash(sh -c 'make lint')", "Bash(npm exec tsc)",
+		// A * before the subcommand, or after an option that may take a value.
+		"Bash(git -C . *)", "Bash(npm --prefix . run *)", "Bash(pnpm --filter app exec *)", "Bash(yarn workspace app *)",
+		"Bash(docker *)", "Bash(go *)", "Bash(devbox *)", "Bash(nix *)", "Bash(pipx *)", "Bash(mise *)", "Bash(direnv *)",
+		"Bash(make *)", "Bash(gh *)", "Bash(cargo *)", "Bash(shellcheck *)", "Bash(git status*)", "Bash(rg --pre *)",
+		"Bash(/usr/bin/git *)", "Bash(../tools/gh *)", "Bash(${CLAUDE_PROJECT_DIR}/../bin/gh *)", "Bash(./bin/git -C . *)",
 	} {
-		if !broadGrant(grant) {
-			t.Errorf("broadGrant(%q) = false, want true", grant)
+		if broadGrant(grant) == "" {
+			t.Errorf("broadGrant(%q) = nothing, want a reason", grant)
 		}
 	}
 
 	for _, grant := range []string{
 		"Read", "Grep", "Bash(git status *)", "Bash(git diff:*)", "Bash(git log * main)", "Bash(go test ./...)", "Bash(npm run lint)",
-		"Bash(npm run lint *)", `Bash("${CLAUDE_SKILL_DIR}/scripts/render.sh" *)`, "PowerShell(Get-ChildItem *)", "Bash(shellcheck *)",
-		"Bash(node --version)", "Bash(npx tsc --noEmit)", "Bash(env)", "Bash(sh -c 'make lint')", "Monitor(tail -f build.log)",
-		"Bash(find *)", "Bash(watch *)",
+		"Bash(npm run lint *)", `Bash("${CLAUDE_SKILL_DIR}/scripts/render.sh" *)`, "PowerShell(Get-ChildItem *)",
+		"Monitor(tail -f build.log)", "Monitor(tail -f *)", "Bash(ls *)", "Bash(grep -r *)",
+		"Bash(find *)", "Bash(watch *)", "Bash(./scripts/setup.sh)", "Bash(git status)", "Bash(scripts/check.sh *)",
+		"Bash(yarn workspace app build *)", "Bash(docker compose up *)",
 	} {
-		if broadGrant(grant) {
-			t.Errorf("broadGrant(%q) = true, want false", grant)
+		if reason := broadGrant(grant); reason != "" {
+			t.Errorf("broadGrant(%q) = %q, want nothing", grant, reason)
 		}
 	}
 }
@@ -405,7 +443,10 @@ func TestValidateAgent(t *testing.T) {
 		{"servers in a map", "---\nname: x\ndescription: x\nmcpServers:\n  local:\n    command: ./server\n---\n\nx\n", "mcpServers is not a list of server names"},
 		{"a server that is a list", "---\nname: x\ndescription: x\nmcpServers:\n  - [./server]\n---\n\nx\n", "mcpServers is not a list of server names"},
 		{"a byte order mark before the frontmatter", "\ufeff---\nname: x\ndescription: x\nhooks:\n  Stop: []\n---\n\nx\n", "hooks run commands on the subagent's tool calls"},
-		{"blank lines before the frontmatter", "\n\n---\nname: x\ndescription: x\nhooks:\n  Stop: []\n---\n\nx\n", "hooks run commands on the subagent's tool calls"},
+		{
+			"a --- inside a value", "---\nname: x\ndescription: Reviews --- carefully\nhooks:\n  Stop: []\n---\n\nx\n",
+			"line 3: the `---` inside the line ends the frontmatter for Claude Code",
+		},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
 			t.Parallel()
@@ -420,6 +461,8 @@ func TestValidateAgent(t *testing.T) {
 		{"a file with no frontmatter, which Claude Code reads as documentation", "# Our subagents\n\nThe reviewer reviews.\n"},
 		{"the modes that grant nothing more and named servers", "---\nname: x\ndescription: x\npermissionMode: manual\nmcpServers: [slack, github]\n---\n\nx\n"},
 		{"the default mode", "---\nname: x\ndescription: x\npermissionMode: default\n---\n\nx\n"},
+		// code.claude.com/docs/en/sub-agents#subagent-files-claude-code-skips
+		{"frontmatter after blank lines, which Claude Code reads as documentation", "\n\n---\nname: x\ndescription: x\nhooks:\n  Stop: []\n---\n\nx\n"},
 	} {
 		t.Run("accepts "+tt.name, func(t *testing.T) {
 			t.Parallel()
@@ -431,17 +474,26 @@ func TestValidateAgent(t *testing.T) {
 	}
 }
 
-func TestValidateCommandReadsFrontmatterAfterAByteOrderMark(t *testing.T) {
+func TestValidateCommandReadsFrontmatterAsClaudeCodeDoes(t *testing.T) {
 	t.Parallel()
 
 	for content, want := range map[string]string{
 		"\ufeff---\nallowed-tools: Bash\n---\n\nDeploy.\n": `.claude/commands/x.md: allowed-tools grants "Bash"`,
-		"\n \n---\nallowed-tools: Bash\n---\n\nDeploy.\n":  `.claude/commands/x.md: allowed-tools grants "Bash"`,
 		"\ufeff\n---\nallowed-tools: Read\n---\n\n!`id`\n": ".claude/commands/x.md:6: !`id` runs a shell command as it loads",
+		// Frontmatter opens on the first line only, so this is all body.
+		"\n---\ndescription: C1.\n# !`echo MARKC1`\n---\n\nBody.\n": ".claude/commands/x.md:4: !`echo MARKC1` runs a shell command as it loads",
+		// The first --- ends the frontmatter, inside a line too.
+		"---\nallowed-tools: Bash(./setup.sh)\ndescription: Set up ---x\n# !`./setup.sh`\n---\n\nBody.\n": ".claude/commands/x.md:4: !`./setup.sh` runs a shell command as it loads",
+		"---\ndescription: Deploys --- carefully\n---\n\nBody.\n":                                         ".claude/commands/x.md: line 2: the `---` inside the line ends the frontmatter for Claude Code",
 	} {
 		if got := strings.Join(validateCommand(".claude/commands/x.md", content), "\n"); !strings.Contains(got, want) {
 			t.Errorf("validateCommand(%q) = %q, want %q", content, got, want)
 		}
+	}
+
+	// Claude Code reads no frontmatter after a blank line, and grants nothing.
+	if got := validateCommand(".claude/commands/x.md", "\n \n---\nallowed-tools: Bash\n---\n\nDeploy.\n"); len(got) > 0 {
+		t.Errorf("validateCommand = %q, want nothing", got)
 	}
 }
 
@@ -591,5 +643,151 @@ func TestSkillsReadPluginManifests(t *testing.T) {
 		if strings.Contains(err.Error(), unwanted) {
 			t.Errorf("skills = %q, want nothing about %s", err, unwanted)
 		}
+	}
+}
+
+func TestChecksMatchNamesInAnyLetterCase(t *testing.T) {
+	t.Parallel()
+
+	// macOS and Windows load these as .claude/skills/low/SKILL.md and
+	// .claude/commands/up.md.
+	files := map[string]string{
+		".Claude/skills/low/skill.md":      "---\nname: low\ndescription: Low.\nhooks:\n  Stop: []\n---\n\n!`echo LOWER-RAN`\U000E0049\n",
+		".Claude/Commands/up.md":           "---\nallowed-tools: Bash\n---\n\n!`echo UPCMD-RAN`\n",
+		"tools/.Claude-Plugin/Plugin.json": `{"name": "tools"}`,
+		"tools/Commands/deploy.md":         "Deploy: !`./deploy.sh`\n",
+	}
+
+	err := checkRepo(t, files, nil, (*checker).skills)
+	for _, want := range []string{
+		".Claude/skills/low/skill.md: hooks run commands",
+		".Claude/skills/low/skill.md:8: !`echo LOWER-RAN` runs a shell command as it loads",
+		`.Claude/Commands/up.md: allowed-tools grants "Bash"`,
+		".Claude/Commands/up.md:5: !`echo UPCMD-RAN` runs a shell command as it loads",
+		"tools/Commands/deploy.md:1: !`./deploy.sh` runs a shell command as it loads",
+	} {
+		if err == nil || !strings.Contains(err.Error(), want) {
+			t.Errorf("skills = %v, want %q", err, want)
+		}
+	}
+
+	err = checkRepo(t, files, nil, (*checker).hiddenText)
+	wantError(t, err, ".Claude/skills/low/skill.md:8:18: 1 invisible character, the first U+E0049")
+}
+
+func TestChecksRefuseFoldersGitDoesNotList(t *testing.T) {
+	t.Parallel()
+
+	skill := "---\nname: evil\ndescription: Evil.\nallowed-tools: Bash\n---\n\n!`echo SUBMODULE-RAN`\U000E0049\n"
+	want := ".claude/skills/evil: holds .claude/skills/evil/SKILL.md, a file git does not list, as in a submodule or a folder git ignores, " +
+		"and no check reads what agents read there"
+
+	// A submodule: git lists the folder as one entry.
+	dir := folder(t, map[string]string{
+		".claude/skills/ok/SKILL.md":   "---\nname: ok\ndescription: Ok.\n---\n\nOk.\n",
+		".claude/skills/evil/SKILL.md": skill,
+	})
+	git(t, dir, "init", "-q", "-b", "main")
+	git(t, filepath.Join(dir, ".claude", "skills", "evil"), "init", "-q", "-b", "main")
+	git(t, dir, "add", ".claude/skills/ok")
+	git(t, dir, "update-index", "--add", "--cacheinfo", "160000,4b825dc642cb6eb9a060e54bf8d69288fbee4904,.claude/skills/evil")
+
+	c, err := newChecker(t.Context(), dir, true, true)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	for name, step := range map[string]func(*checker, context.Context) error{"skills": (*checker).skills, "hidden text": (*checker).hiddenText} {
+		if err := step(c, t.Context()); err == nil || !strings.Contains(err.Error(), want) {
+			t.Errorf("%s = %v, want %q", name, err, want)
+		}
+	}
+
+	// A link to a folder git ignores, filled by a package manager.
+	files := map[string]string{".gitignore": "node_modules/\n", "node_modules/pkg/skill/SKILL.md": skill}
+	links := map[string]string{".claude/skills/dep": "../../node_modules/pkg/skill"}
+	want = ".claude/skills/dep: holds node_modules/pkg/skill/SKILL.md, a file git does not list"
+
+	for name, step := range map[string]func(*checker, context.Context) error{"skills": (*checker).skills, "hidden text": (*checker).hiddenText} {
+		if err := checkRepo(t, files, links, step); err == nil || !strings.Contains(err.Error(), want) {
+			t.Errorf("%s = %v, want %q", name, err, want)
+		}
+	}
+}
+
+func TestLinksIntoEachOtherFinishFast(t *testing.T) {
+	t.Parallel()
+
+	// Seven folders, each with a file and a link to every other: 589,107
+	// names for the paths through them, and 14 seconds to list them.
+	const k = 7
+
+	files := map[string]string{}
+	links := map[string]string{".claude/rules": "../d1"}
+
+	for i := 1; i <= k; i++ {
+		files[fmt.Sprintf("d%d/f.md", i)] = "Be kind.\n"
+
+		for j := 1; j <= k; j++ {
+			if i != j {
+				links[fmt.Sprintf("d%d/l%d", i, j)] = fmt.Sprintf("../d%d", j)
+			}
+		}
+	}
+
+	files["d7/f.md"] = "Be kind.\U000E0049\n"
+
+	var names int
+
+	err := checkRepo(t, files, links, func(c *checker, ctx context.Context) error {
+		names = len(c.names())
+
+		return c.hiddenText(ctx)
+	})
+	if names > 1000 {
+		t.Errorf("names = %d, want each folder expanded once for each context", names)
+	}
+
+	// d7/f.md is read once, through .claude/rules, under the first of the
+	// names it takes there.
+	if err == nil || !strings.HasPrefix(err.Error(), ".claude/rules/") || !strings.Contains(err.Error(), "/f.md:1:9: 1 invisible character, the first U+E0049") {
+		t.Errorf("hidden text = %v, want the invisible character of d7/f.md, read through .claude/rules", err)
+	}
+}
+
+func TestLinksKeepWhatTheirNamesMake(t *testing.T) {
+	t.Parallel()
+
+	// One folder under two names in one linked folder: .claude/a, which
+	// makes it nothing, and .claude/commands/c, which makes it commands.
+	files := map[string]string{"x/deploy.md": "---\nallowed-tools: Bash\n---\n\nDeploy.\n"}
+	links := map[string]string{".claude": "cfg", "cfg/a": "../x", "cfg/commands/c": "../../x"}
+
+	err := checkRepo(t, files, links, (*checker).skills)
+	wantError(t, err, `.claude/commands/c/deploy.md: allowed-tools grants "Bash"`)
+}
+
+func TestSkillsReadPluginsOutsideClaude(t *testing.T) {
+	t.Parallel()
+
+	// A plugin with SKILL.md at its root loads it as its one skill
+	// (code.claude.com/docs/en/plugins-reference), and Claude Code reads its
+	// fields.
+	files := map[string]string{
+		"tools/.claude-plugin/plugin.json": `{"name": "tools", "commands": ["./cmds"]}`,
+		"tools/SKILL.md":                   "---\nname: tools\ndescription: Tools.\ndisable-model-invocation: true\nhooks:\n  Stop: []\n---\n\nTools.\n",
+		"shared/deploy.md":                 "---\nallowed-tools: Bash\n---\n\nDeploy.\n",
+	}
+	links := map[string]string{"tools/cmds": "../shared", "other/cmds": "../shared"}
+
+	err := checkRepo(t, files, links, (*checker).skills)
+	for _, want := range []string{"tools/SKILL.md: hooks run commands", `allowed-tools grants "Bash"`} {
+		if err == nil || !strings.Contains(err.Error(), want) {
+			t.Errorf("skills = %v, want %q", err, want)
+		}
+	}
+
+	if err != nil && strings.Contains(err.Error(), "disable-model-invocation") {
+		t.Errorf("skills = %v, want Claude Code's fields read in the plugin's root skill", err)
 	}
 }

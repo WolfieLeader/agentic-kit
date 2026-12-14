@@ -87,9 +87,11 @@ type checker struct {
 	repo string
 	// files are the files of the repository that git does not ignore, with
 	// forward slashes, relative to repo. symlinks are its symbolic links, which
-	// files leaves out.
+	// files leaves out, and linked the names files and links take in the
+	// folders links point to.
 	files    []string
 	symlinks []string
+	linked   []string
 	// shellScripts caches the repository's shell scripts once discovered.
 	shellScripts []string
 	scriptsFound bool
@@ -187,8 +189,9 @@ func newChecker(ctx context.Context, dir string, fast, quiet bool) (*checker, er
 	return c, err
 }
 
-// list reads the files git tracks or would add. A file that is tracked and
-// deleted from the folder is left out.
+// list reads the files git tracks or would add, and the names they take
+// through linked folders. A file that is tracked and deleted from the folder is
+// left out.
 func (c *checker) list(ctx context.Context) error {
 	listed, err := output(ctx, c.repo, "git", "ls-files", "-z", "--cached", "--others", "--exclude-standard")
 	if err != nil {
@@ -218,8 +221,78 @@ func (c *checker) list(ctx context.Context) error {
 	c.files = slices.Compact(c.files)
 	slices.Sort(c.symlinks)
 	c.symlinks = slices.Compact(c.symlinks)
+	c.linked = c.throughLinks(root)
 
 	return root.Close()
+}
+
+// throughLinks returns the names the repository's files and links take in the
+// folders its links point to: .claude/skills/x/SKILL.md for tools/x/SKILL.md,
+// through .claude/skills/x -> ../../../tools/x. A link in a linked folder is
+// followed too, but never back into a folder on its way.
+func (c *checker) throughLinks(root *os.Root) []string {
+	type link struct {
+		name string
+		via  []string
+	}
+
+	var (
+		names []string
+		queue = make([]link, 0, len(c.symlinks))
+	)
+
+	for _, name := range c.symlinks {
+		queue = append(queue, link{name: name})
+	}
+
+	for len(queue) > 0 {
+		next := queue[0]
+		queue = queue[1:]
+
+		folder, inside := resolve(c.repo, next.name)
+		if !inside || slices.Contains(next.via, folder) {
+			continue
+		}
+
+		if info, err := root.Stat(folder); err != nil || !info.IsDir() {
+			continue
+		}
+
+		via := append(slices.Clone(next.via), folder)
+
+		for _, file := range c.files {
+			if rel, in := within(folder, file); in {
+				names = append(names, next.name+"/"+rel)
+			}
+		}
+
+		for _, name := range c.symlinks {
+			if rel, in := within(folder, name); in {
+				names = append(names, next.name+"/"+rel)
+				queue = append(queue, link{next.name + "/" + rel, via})
+			}
+		}
+	}
+
+	slices.Sort(names)
+
+	return names
+}
+
+// within returns the path of a repository name inside a folder of it, and
+// whether the name is inside.
+func within(folder, name string) (string, bool) {
+	if folder == "." {
+		return name, true
+	}
+
+	return strings.CutPrefix(name, folder+"/")
+}
+
+// names are every name a file of the repository is read by: its files, its
+// links, and the names in linked folders.
+func (c *checker) names() []string {
+	return slices.Concat(c.files, c.symlinks, c.linked)
 }
 
 // leftRunning is how long a command's output stays open after the command
@@ -616,12 +689,14 @@ func (c *checker) markdownFix(ctx context.Context) error {
 }
 
 func (c *checker) skills(context.Context) error {
-	files := c.matched(func(file string) bool { return skillFile(file) || claudeKind(c.repo, file) != "" })
-	if len(files) == 0 {
-		return inapplicable("the repository has no SKILL.md, command or subagent")
+	names := c.names()
+	if !slices.ContainsFunc(names, func(name string) bool {
+		return skillFile(name) || claudeKind(c.repo, name) != "" || pluginManifest(name)
+	}) {
+		return inapplicable("the repository has no SKILL.md, command, subagent or plugin")
 	}
 
-	return checkSkills(c.repo, files)
+	return checkSkills(c.repo, names)
 }
 
 func sqlMigration(file string) bool {

@@ -32,6 +32,11 @@ func TestHiddenCharacters(t *testing.T) {
 		{"tag characters after a flag", "\U0001F3F4\U000E0067\U000E0062\U000E0065\U000E006E\U000E0067\U000E007F\U000E0041\n", "AGENTS.md:1:2: 1 invisible character, the first U+E0041"},
 		{"tag characters that are not a flag", "\U0001F3F4\U000E0075\U000E0073\U000E0074\U000E0078\U000E007F\n", "AGENTS.md:1:2: 5 invisible characters, the first U+E0075"},
 		{"a carriage return inside a line", "safe\rrm -rf\n", "AGENTS.md:1:5: 1 invisible character, the first U+000D"},
+		{"an emoji selector after an ASCII letter", "a\ufe0fb\ufe0e\n", "AGENTS.md:1:2: 2 invisible characters, the first U+FE0F"},
+		{"a joiner between accented Latin letters", "\u00e9\u200d\u00e8\n", "AGENTS.md:1:2: 1 invisible character, the first U+200D"},
+		{"a joiner between math symbols", "\u2211\u200d\u2211\n", "AGENTS.md:1:2: 1 invisible character, the first U+200D"},
+		{"a private-use character", "a\ue000b\U000F0000\n", "AGENTS.md:1:2: 2 invisible characters, the first U+E000"},
+		{"a Mongolian variation selector", "\u1820\u180b\n", "AGENTS.md:1:2: 1 invisible character, the first U+180B"},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
 			t.Parallel()
@@ -53,6 +58,9 @@ func TestHiddenCharacters(t *testing.T) {
 			"\U0001F3F4\U000E0067\U000E0062\U000E0073\U000E0063\U000E0074\U000E007F" +
 			"\U0001F3F4\U000E0067\U000E0062\U000E0077\U000E006C\U000E0073\U000E007F\n"},
 		{"a keycap and a text selector", "1\ufe0f\u20e3 \u2196\ufe0e\n"},
+		{"keycaps of # and *", "#\ufe0f\u20e3 *\ufe0f\u20e3\n"},
+		{"an Arabic number sign", "\u0600\u0661\u0662\u0663 \u06dd\u0661\n"},
+		{"emoji joined after a selector and a skin tone", "\u2764\ufe0f\u200d\U0001F525 \U0001F9D1\U0001F3FB\u200d\U0001F91D\u200d\U0001F9D1\U0001F3FC\n"},
 	} {
 		t.Run("accepts "+tt.name, func(t *testing.T) {
 			t.Parallel()
@@ -71,9 +79,18 @@ func TestHiddenCharactersSkipsPictures(t *testing.T) {
 		t.Errorf("hiddenCharacters on a picture = %q, want nothing", got)
 	}
 
-	// A file named as text is text, whatever bytes it holds.
+	// Markdown is text, whatever bytes it holds.
 	if got := hiddenCharacters("skills/demo/SKILL.md", []byte("\x89PNG\r\n\x1a\n\x00\x00\u200b")); got == "" {
 		t.Error("hiddenCharacters on a SKILL.md with binary bytes = nothing, want a report")
+	}
+
+	// A file is binary by its bytes, as git tells, not by its name.
+	if got := hiddenCharacters("skills/demo/assets/logo.png", []byte("Be kind.\U000E0049\n")); got == "" {
+		t.Error("hiddenCharacters on text named .png = nothing, want a report")
+	}
+
+	if got := hiddenCharacters("skills/demo/assets/model.bin", []byte("\x00\x01\u200b")); got != "" {
+		t.Errorf("hiddenCharacters on a binary file = %q, want nothing", got)
 	}
 }
 
@@ -107,12 +124,14 @@ func TestAgentReads(t *testing.T) {
 	t.Parallel()
 
 	files := []string{
+		".claude", "pkg/.agents",
 		"AGENTS.md", "pkg/AGENTS.md", "CLAUDE.md", "GEMINI.md", ".cursorrules", ".github/copilot-instructions.md",
 		".claude/settings.json", ".claude/agents/reviewer.md", ".cursor/rules/go.mdc", ".agents/skills/x/SKILL.md",
 		"skills/demo/SKILL.md", "skills/demo/scripts/run.sh", "skills/demo/references/api.md",
 		"README.md", "main.go", "skills/README.md", "docs/agents.md",
 	}
 	want := []string{
+		".claude", "pkg/.agents",
 		"AGENTS.md", "pkg/AGENTS.md", "CLAUDE.md", "GEMINI.md", ".cursorrules", ".github/copilot-instructions.md",
 		".claude/settings.json", ".claude/agents/reviewer.md", ".cursor/rules/go.mdc", ".agents/skills/x/SKILL.md",
 		"skills/demo/SKILL.md", "skills/demo/scripts/run.sh", "skills/demo/references/api.md",

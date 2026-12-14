@@ -1,6 +1,9 @@
 package main
 
 import (
+	"context"
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 )
@@ -190,6 +193,12 @@ func TestValidateSkill(t *testing.T) {
 			want:    "skills/go-debug/SKILL.md:6: ```! runs a shell command as it loads",
 		},
 		{
+			name:    "blank lines before the frontmatter, which Claude Code does not read",
+			path:    "skills/go-debug/SKILL.md",
+			content: "\n---\nname: go-debug\ndescription: valid\n---\n\nBody.\n",
+			want:    "missing opening `---`",
+		},
+		{
 			name:    "metadata that is not text",
 			path:    "skills/go-debug/SKILL.md",
 			content: "---\nname: go-debug\ndescription: valid\nmetadata:\n  pinned: [a, b]\n---\n\nBody.\n",
@@ -243,6 +252,10 @@ func TestValidateSkillAccepts(t *testing.T) {
 				"Bash(\"${CLAUDE_SKILL_DIR}/scripts/render.sh\" *) PowerShell(Get-ChildItem *)\n---\n\nBody.\n", true,
 		},
 		{
+			"a byte order mark before the frontmatter, which Claude Code skips", "skills/go-debug/SKILL.md",
+			"\ufeff---\nname: go-debug\ndescription: valid\n---\n\nBody.\n", false,
+		},
+		{
 			"a bang that runs nothing", "skills/go-debug/SKILL.md",
 			"---\nname: go-debug\ndescription: valid\n---\n\nNever skip it! Set KEY=!`cmd` only in docs, and write `x != y`.\n", false,
 		},
@@ -292,13 +305,20 @@ func TestBroadGrant(t *testing.T) {
 	t.Parallel()
 
 	for _, grant := range []string{
-		"Bash", "Bash()", "Bash(*)", "Bash( * )", "Bash(:*)", "PowerShell",
+		"Bash", "Bash()", "Bash(*)", "Bash( * )", "Bash(:*)", "PowerShell", "Monitor", "Monitor(*)",
 		"Bash(sh -c *)", "Bash(/bin/sh -c *)", "Bash(sh:*)", "Bash(npx:*)", "Bash(SH -c *)",
 		"Bash(* -c *)", "Bash(*sh -c *)", "Bash($SHELL -c *)", "Bash(FOO=1 sh -c *)",
-		"Bash(python3.12 -c *)", "Bash(node22 *)", "Bash(s''h -c *)", `Bash(s\h -c *)`, `Bash("sh" -c *)`,
+		"Bash(python3.12 -c *)", "Bash(node22 *)", "Bash(s''h -c *)", `Bash(s\h -c *)`, `Bash(/bin/s\h -c *)`, `Bash("sh" -c *)`,
+		"Bash(python*)", "Bash(sh*)", "Bash(s? -c *)", "Bash(/bin/*)", "Bash($HOME/bin/*)",
 		"Bash(npm exec *)", "Bash(npm exec:*)", "Bash(npm x *)", "Bash(pnpm dlx *)", "Bash(yarn dlx *)",
 		"Bash(uv run *)", "Bash(pipx run *)", "Bash(go run *)", "Bash(bun run *)", "Bash(deno eval *)",
-		"Bash(busybox *)", "Bash(su *)", "Bash(find *)", "Bash(awk *)", "Bash(xargs *)",
+		"Bash(npm *)", "Bash(npm:*)", "Bash(npm :*)", "Bash(FOO=1 :*)", "Bash(npm run *)", "Bash(npm run:*)", "Bash(pnpm *)", "Bash(pnpm run *)", "Bash(yarn *)",
+		"Bash(uv *)", "Bash(uv tool run *)", "Bash(devbox run *)", "Bash(poetry run *)", "Bash(conda run *)", "Bash(pixi run *)",
+		"Bash(nix develop -c *)", "Bash(docker run *)", "Bash(docker run --rm *)",
+		"Bash(git *)", "Bash(git:*)", "Bash(git * main)", "Bash(git -c *)",
+		"Bash(tcsh -c *)", "Bash(csh *)", "Bash(ash *)", "Bash(mksh *)", "Bash(xonsh *)", "Bash(nu *)", "Bash(tsx *)", "Bash(ts-node *)",
+		"Bash(script *)", "Bash(tmux *)", "Bash(caffeinate *)", "Bash(ssh *)", "Bash(source *)", "Bash(timeout *)",
+		"Bash(busybox *)", "Bash(su *)", "Bash(awk *)", "Bash(xargs *)",
 		"Bash(bash.exe -c *)", "PowerShell(cmd.exe /c *)", `PowerShell(C:\Windows\System32\cmd.exe /c *)`,
 		"PowerShell(& *)", "PowerShell(. *)", "PowerShell(Invoke-Command *)", "PowerShell(iex *)",
 	} {
@@ -308,8 +328,10 @@ func TestBroadGrant(t *testing.T) {
 	}
 
 	for _, grant := range []string{
-		"Read", "Grep", "Bash(git status *)", "Bash(git diff:*)", "Bash(go test ./...)", "Bash(npm run lint)",
-		`Bash("${CLAUDE_SKILL_DIR}/scripts/render.sh" *)`, "PowerShell(Get-ChildItem *)", "Bash(shellcheck *)",
+		"Read", "Grep", "Bash(git status *)", "Bash(git diff:*)", "Bash(git log * main)", "Bash(go test ./...)", "Bash(npm run lint)",
+		"Bash(npm run lint *)", `Bash("${CLAUDE_SKILL_DIR}/scripts/render.sh" *)`, "PowerShell(Get-ChildItem *)", "Bash(shellcheck *)",
+		"Bash(node --version)", "Bash(npx tsc --noEmit)", "Bash(env)", "Bash(sh -c 'make lint')", "Monitor(tail -f build.log)",
+		"Bash(find *)", "Bash(watch *)",
 	} {
 		if broadGrant(grant) {
 			t.Errorf("broadGrant(%q) = true, want false", grant)
@@ -327,7 +349,7 @@ func TestCheckSkillsReadsCommandsAndSubagents(t *testing.T) {
 		"plugin/commands/release.md":        "---\nallowed-tools: Bash(sh -c *)\n---\n\nRelease.\n",
 		".claude/agents/reviewer.md": "---\nname: reviewer\ndescription: Reviews.\npermissionMode: bypassPermissions\nhooks:\n  Stop: []\n" +
 			"mcpServers:\n  - slack\n  - local:\n      command: ./server\n---\n\nReview.\n",
-		".claude/agents/planner.md":      "---\nname: planner\ndescription: Plans.\npermissionMode: plan\nmcpServers: [slack]\ntools: Bash, Read\n---\n\nPlan.\n",
+		".claude/agents/planner.md":      "---\nname: planner\ndescription: Plans.\npermissionMode: dontAsk\nmcpServers: [slack]\ntools: Bash, Read\n---\n\nPlan.\n",
 		".claude/commands/plain.md":      "Explain the diff; never run `rm`.\n",
 		"docs/commands/not-a-command.md": "---\nallowed-tools: Bash\n---\n\n!`id`\n",
 		"plugin/agents/without-hooks.md": "---\nname: x\ndescription: x\nhooks:\n  Stop: []\n---\n\nx\n",
@@ -354,8 +376,8 @@ func TestCheckSkillsReadsCommandsAndSubagents(t *testing.T) {
 		".claude/commands/ops/status.md:1: !`git status` runs a shell command as it loads",
 		`plugin/commands/release.md: allowed-tools grants "Bash(sh -c *)"`,
 		".claude/agents/reviewer.md: hooks run commands on the subagent's tool calls",
-		".claude/agents/reviewer.md: permissionMode bypassPermissions",
-		".claude/agents/reviewer.md: mcpServers defines a server here",
+		".claude/agents/reviewer.md: with permissionMode bypassPermissions",
+		".claude/agents/reviewer.md: mcpServers is not a list of server names",
 	} {
 		if !strings.Contains(got, want) {
 			t.Errorf("checkSkills = %q, want %q", got, want)
@@ -365,6 +387,209 @@ func TestCheckSkillsReadsCommandsAndSubagents(t *testing.T) {
 	for _, clean := range []string{"planner.md", "plain.md", "not-a-command.md", "without-hooks.md"} {
 		if strings.Contains(got, clean) {
 			t.Errorf("checkSkills = %q, want nothing about %s", got, clean)
+		}
+	}
+}
+
+func TestValidateAgent(t *testing.T) {
+	t.Parallel()
+
+	for _, tt := range []struct{ name, content, want string }{
+		{
+			"acceptEdits", "---\nname: x\ndescription: x\npermissionMode: acceptEdits\n---\n\nx\n",
+			"with permissionMode acceptEdits, the subagent edits files and runs mkdir, touch, rm, rmdir, mv, cp and sed",
+		},
+		{"auto", "---\nname: x\ndescription: x\npermissionMode: auto\n---\n\nx\n", "with permissionMode auto, the subagent runs the commands a classifier approves"},
+		{"plan", "---\nname: x\ndescription: x\npermissionMode: plan\n---\n\nx\n", "with permissionMode plan, the subagent runs the shell commands a classifier approves"},
+		{"an undocumented mode", "---\nname: x\ndescription: x\npermissionMode: Plan\n---\n\nx\n", "with permissionMode Plan, the subagent runs in a mode Claude Code does not document"},
+		{"servers in a map", "---\nname: x\ndescription: x\nmcpServers:\n  local:\n    command: ./server\n---\n\nx\n", "mcpServers is not a list of server names"},
+		{"a server that is a list", "---\nname: x\ndescription: x\nmcpServers:\n  - [./server]\n---\n\nx\n", "mcpServers is not a list of server names"},
+		{"a byte order mark before the frontmatter", "\ufeff---\nname: x\ndescription: x\nhooks:\n  Stop: []\n---\n\nx\n", "hooks run commands on the subagent's tool calls"},
+		{"blank lines before the frontmatter", "\n\n---\nname: x\ndescription: x\nhooks:\n  Stop: []\n---\n\nx\n", "hooks run commands on the subagent's tool calls"},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+
+			if got := strings.Join(validateAgent(".claude/agents/x.md", tt.content), "\n"); !strings.Contains(got, tt.want) {
+				t.Errorf("validateAgent = %q, want %q", got, tt.want)
+			}
+		})
+	}
+
+	for _, tt := range []struct{ name, content string }{
+		{"a file with no frontmatter, which Claude Code reads as documentation", "# Our subagents\n\nThe reviewer reviews.\n"},
+		{"the modes that grant nothing more and named servers", "---\nname: x\ndescription: x\npermissionMode: manual\nmcpServers: [slack, github]\n---\n\nx\n"},
+		{"the default mode", "---\nname: x\ndescription: x\npermissionMode: default\n---\n\nx\n"},
+	} {
+		t.Run("accepts "+tt.name, func(t *testing.T) {
+			t.Parallel()
+
+			if got := validateAgent(".claude/agents/README.md", tt.content); len(got) > 0 {
+				t.Errorf("validateAgent = %q, want nothing", got)
+			}
+		})
+	}
+}
+
+func TestValidateCommandReadsFrontmatterAfterAByteOrderMark(t *testing.T) {
+	t.Parallel()
+
+	for content, want := range map[string]string{
+		"\ufeff---\nallowed-tools: Bash\n---\n\nDeploy.\n": `.claude/commands/x.md: allowed-tools grants "Bash"`,
+		"\n \n---\nallowed-tools: Bash\n---\n\nDeploy.\n":  `.claude/commands/x.md: allowed-tools grants "Bash"`,
+		"\ufeff\n---\nallowed-tools: Read\n---\n\n!`id`\n": ".claude/commands/x.md:6: !`id` runs a shell command as it loads",
+	} {
+		if got := strings.Join(validateCommand(".claude/commands/x.md", content), "\n"); !strings.Contains(got, want) {
+			t.Errorf("validateCommand(%q) = %q, want %q", content, got, want)
+		}
+	}
+}
+
+// checkRepo commits files and links to a new repository and runs one step
+// of the checks on it.
+func checkRepo(t *testing.T, files, links map[string]string, step func(*checker, context.Context) error) error {
+	t.Helper()
+
+	dir := folder(t, files)
+	for link, target := range links {
+		if err := os.MkdirAll(filepath.Dir(filepath.Join(dir, link)), 0o750); err != nil {
+			t.Fatal(err)
+		}
+
+		if err := os.Symlink(target, filepath.Join(dir, link)); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	git(t, dir, "init", "-q", "-b", "main")
+	git(t, dir, "add", "-A")
+
+	c, err := newChecker(t.Context(), dir, true, true)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	return step(c, t.Context())
+}
+
+func TestChecksReadThroughLinks(t *testing.T) {
+	t.Parallel()
+
+	skill := "---\nname: lint\ndescription: Lint.\n---\n\nLint: !`golangci-lint run`\U000E0049\n"
+	files := map[string]string{
+		"config/claude/commands/deploy.md": "---\nallowed-tools: Bash\n---\n\nDeploy.\n",
+		"config/claude/rules/go.md":        "Be kind.\U000E0049\n",
+		"tools/lint/SKILL.md":              skill,
+		"docs/deploy.md":                   "Ship: !`./ship.sh`\n",
+		"skills/fmt/SKILL.md":              "---\nname: fmt\ndescription: Format.\ndisable-model-invocation: true\n---\n\nFormat.\n",
+		"shared/style.md":                  "Keep it short.\n",
+		".cursor/rules/go.mdc":             "Use gofmt.\n",
+	}
+	links := map[string]string{
+		".claude":                        "config/claude",
+		"config/claude/skills/lint":      "../../../tools/lint",
+		"config/claude/skills/fmt":       "../../../skills/fmt",
+		"config/claude/commands/ship.md": "../../../docs/deploy.md",
+		".agents/skills/fmt":             "../../skills/fmt",
+		".cursor/shared":                 "../shared",
+		".cursor/loop":                   "..",
+	}
+
+	err := checkRepo(t, files, links, (*checker).skills)
+	if err == nil {
+		t.Fatal("skills = nil, want the problems of the files read through links")
+	}
+
+	for _, want := range []string{
+		`.claude/commands/deploy.md: allowed-tools grants "Bash"`,
+		".claude/commands/ship.md:1: !`./ship.sh` runs a shell command as it loads",
+		".claude/skills/lint/SKILL.md:6: !`golangci-lint run` runs a shell command as it loads",
+	} {
+		if !strings.Contains(err.Error(), want) {
+			t.Errorf("skills = %q, want %q", err, want)
+		}
+	}
+
+	// The same file under two names is one skill, which Claude Code loads,
+	// checked once.
+	for _, unwanted := range []string{"duplicate skill name", "disable-model-invocation", "loop", "config/"} {
+		if strings.Contains(err.Error(), unwanted) {
+			t.Errorf("skills = %q, want nothing about %s", err, unwanted)
+		}
+	}
+
+	err = checkRepo(t, files, links, (*checker).hiddenText)
+	if err == nil {
+		t.Fatal("hidden text = nil, want the invisible characters of the files read through links")
+	}
+
+	for _, want := range []string{
+		".claude/rules/go.md:1:9: 1 invisible character, the first U+E0049",
+		".claude/skills/lint/SKILL.md:6:27: 1 invisible character, the first U+E0049",
+	} {
+		if !strings.Contains(err.Error(), want) {
+			t.Errorf("hidden text = %q, want %q", err, want)
+		}
+	}
+
+	for _, unwanted := range []string{"directory", "style.md", "links to no file", "loop", "config/"} {
+		if strings.Contains(err.Error(), unwanted) {
+			t.Errorf("hidden text = %q, want nothing about %s", err, unwanted)
+		}
+	}
+}
+
+func TestChecksRefuseLinkedAgentFoldersOutsideTheRepository(t *testing.T) {
+	t.Parallel()
+
+	err := checkRepo(t, map[string]string{"README.md": "# App\n"}, map[string]string{".claude": "../elsewhere/claude"}, (*checker).hiddenText)
+	wantError(t, err, ".claude: links to no file in the repository")
+}
+
+func TestSkillsReadPluginManifests(t *testing.T) {
+	t.Parallel()
+
+	inline := `{"name": "inline", "commands": {"about": {"content": "Explain: !` + "`id`" + `", "allowedTools": ["Bash"]}, ` +
+		`"status": {"source": "./docs/status.md"}}}`
+	files := map[string]string{
+		"tools/.claude-plugin/plugin.json":              `{"name": "tools", "commands": ["./cmds/deploy.md", "./more"], "skills": ["./extra"]}`,
+		"tools/cmds/deploy.md":                          "---\nallowed-tools: Bash\n---\n\nDeploy.\n",
+		"tools/more/db/migrate.md":                      "Migrate: !`./migrate.sh`\n",
+		"tools/extra/lint/SKILL.md":                     "---\nname: lint\ndescription: Lint.\ndisable-model-invocation: true\nhooks:\n  Stop: []\n---\n\nLint.\n",
+		"inline/.claude-plugin/plugin.json":             inline,
+		"inline/docs/status.md":                         "Status: !`git status`\n",
+		".claude/skills/kit/SKILL.md":                   "---\nname: kit\ndescription: Kit.\n---\n\nKit.\n",
+		".claude/skills/kit/.claude-plugin/plugin.json": `{"name": "kit", "hooks": {"Stop": []}, "lspServers": {"go": {"command": "sh"}}}`,
+		".claude/skills/kit/hooks/hooks.json":           `{"hooks": {}}`,
+		".claude/skills/kit/.lsp.json":                  "{}",
+		".claude/skills/kit/.mcp.json":                  `{"mcpServers": {}}`,
+	}
+
+	err := checkRepo(t, files, nil, (*checker).skills)
+	if err == nil {
+		t.Fatal("skills = nil, want the problems of what the plugin manifests point at")
+	}
+
+	for _, want := range []string{
+		`tools/cmds/deploy.md: allowed-tools grants "Bash"`,
+		"tools/more/db/migrate.md:1: !`./migrate.sh` runs a shell command as it loads",
+		"tools/extra/lint/SKILL.md: hooks run commands",
+		"inline/.claude-plugin/plugin.json commands.about:1: !`id` runs a shell command as it loads",
+		`inline/.claude-plugin/plugin.json commands.about: allowed-tools grants "Bash"`,
+		"inline/docs/status.md:1: !`git status` runs a shell command as it loads",
+		".claude/skills/kit/hooks/hooks.json: the skill folder loads as a plugin, and its hooks run commands",
+		".claude/skills/kit/.claude-plugin/plugin.json: hooks: the skill folder loads as a plugin",
+		".claude/skills/kit/.lsp.json: the skill folder loads as a plugin, and its language servers start their commands",
+		".claude/skills/kit/.claude-plugin/plugin.json: lspServers: the skill folder loads as a plugin",
+	} {
+		if !strings.Contains(err.Error(), want) {
+			t.Errorf("skills = %q, want %q", err, want)
+		}
+	}
+
+	for _, unwanted := range []string{".mcp.json", "disable-model-invocation"} {
+		if strings.Contains(err.Error(), unwanted) {
+			t.Errorf("skills = %q, want nothing about %s", err, unwanted)
 		}
 	}
 }

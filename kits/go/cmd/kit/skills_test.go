@@ -333,7 +333,10 @@ func TestCheckSkillsDuplicateName(t *testing.T) {
 
 // testScripts takes the scripts these tests grant for the project's own.
 func testScripts(_, word string) bool {
-	return slices.Contains([]string{"./scripts/setup.sh", "scripts/check.sh", "${CLAUDE_SKILL_DIR}/scripts/render.sh", "./manage.py", "./bin/python"}, word)
+	return slices.Contains([]string{
+		"./scripts/setup.sh", "scripts/check.sh", "./manage.py", "./bin/python", "${CLAUDE_SKILL_DIR}/scripts/render.sh",
+		"${CLAUDE_PROJECT_DIR}/scripts/setup.sh", "${CLAUDE_PROJECT_DIR}/scripts/check.sh", "${CLAUDE_PROJECT_DIR}/manage.py", "${CLAUDE_PROJECT_DIR}/bin/python",
+	}, word)
 }
 
 func TestBroadGrant(t *testing.T) {
@@ -379,6 +382,33 @@ func TestBroadGrant(t *testing.T) {
 		"Bash(git -C . *)", "Bash(npm --prefix . run *)", "Bash(pnpm --filter app exec *)", "Bash(yarn workspace app *)",
 		"Bash(docker *)", "Bash(go *)", "Bash(devbox *)", "Bash(nix *)", "Bash(pipx *)", "Bash(mise *)", "Bash(direnv *)",
 		"Bash(make *)", "Bash(gh *)", "Bash(cargo *)", "Bash(shellcheck *)", "Bash(git status*)", "Bash(rg --pre *)", "Bash(/usr/bin/git *)",
+		"Bash(${CLAUDE_PROJECT_DIR}/manage.py *)", "Bash(${CLAUDE_PROJECT_DIR}/bin/python)",
+		// Scripts named from the working directory, which a cd in an earlier
+		// command or before && changes.
+		"Bash(./scripts/setup.sh)", "Bash(scripts/check.sh *)", "Bash(./manage.py migrate)",
+		// Programs that write their input to files: with a here-document the
+		// agent writes any file, a granted script included.
+		"Bash(patch -p1)", "Bash(git apply)", "Bash(git apply --index)", "Bash(git am)", "Bash(git -C . apply)",
+		"Bash(tee .claude/settings.json)", "Bash(tee -a notes.md)", "Bash(dd of=run.sh)", "Bash(sh -c 'tee x')", "Bash(sponge run.sh)",
+		"Bash(cp /dev/stdin run.sh)",
+		// awk and sed programs that run commands or write files.
+		`Bash(awk '{system($0)}')`, `Bash(awk '{print | "sh"}')`, `Bash(awk '{"date" | getline d; print d}')`, `Bash(awk '{print > "run.sh"}')`,
+		`Bash(gawk -e 'BEGIN { f = "system"; @f("id") }')`, `Bash(awk -F, -e 'BEGIN{system("id")}')`, `Bash(awk "{print |& \"sh\"}")`,
+		"Bash(sed e)", "Bash(sed 's/x/y/e')", "Bash(sed -n '1e date')", "Bash(sed 'w out.sh')", "Bash(sed -e p -e 's/a/b/w out.sh')",
+		"Bash(sed '/x/e')", "Bash(sed --expression=e)", "Bash(sed -ne 's/x/y/e')", "Bash(sed -nes/x/y/e)", "Bash(sed --expr=e)",
+		"Bash(sed 'b end; e date; :end')", "Bash(sed 's/a/b/gw out')", "Bash(sed '1{e date' -e '}')",
+		// BSD sed reads [|] whole, and so its w flag writes a file.
+		"Bash(sed 's|[|]|g;y|w out|w out|')",
+		// awk text that hides a pipe from a reader that gets / wrong.
+		`Bash(awk '{ if (1) /"/; print | "sh" }')`, `Bash(awk '{ x = 1./1; print | "sh"; y = 1/1 }')`,
+		`Bash(awk '{ x++ / 1; print | "sh"; y = 1 / 1 }')`, "Bash(awk '# \"\n{ print | \"sh\" }')",
+		// Escapes and quotes as the shell reads them.
+		`Bash(awk $'BEGIN{\x73ystem("id")}')`, `Bash(awk {print\ \"x\"\ \|\ \"sh\"})`, `Bash(sh -c "awk '{print | \"sh\"}'")`, `Bash(s\h)`,
+		// Input named after = or in a short option's word, and commands
+		// behind a runner, a shell keyword or a shell's command line.
+		"Bash(awk --file=/dev/stdin)", "Bash(psql --file=/dev/stdin)", "Bash(sh -c 'psql -f /dev/stdin')", "Bash(awk -f-)", "Bash(sed -nf-)",
+		"Bash(env patch -p1)", "Bash(timeout 5 git apply)", "Bash(env sed e)", "Bash(timeout 30 ./tools/run)", "Bash(env ./scripts/setup.sh)",
+		"Bash(sh -c ./scripts/setup.sh)", "Bash(sh -c 'if true; then python3; fi')", "Bash(git apply --directory sub)", "Bash(git apply --dir sub)",
 	} {
 		if broadGrant(grant, own) == "" {
 			t.Errorf("broadGrant(%q) = nothing, want a reason", grant)
@@ -389,11 +419,22 @@ func TestBroadGrant(t *testing.T) {
 		"Read", "Grep", "Bash(git status *)", "Bash(git --no-pager status *)", "Bash(git -P ls-files:*)", "Bash(go test ./...)", "Bash(npm run lint)",
 		`Bash("${CLAUDE_SKILL_DIR}/scripts/render.sh" *)`, "PowerShell(Get-ChildItem *)",
 		"Monitor(tail -f build.log)", "Monitor(tail -f *)", "Bash(ls *)", "Bash(grep -r *)",
-		"Bash(find *)", "Bash(watch *)", "Bash(./scripts/setup.sh)", "Bash(git status)", "Bash(scripts/check.sh *)", "Bash(./manage.py migrate)",
+		"Bash(find *)", "Bash(watch *)", "Bash(git status)",
+		"Bash(${CLAUDE_PROJECT_DIR}/scripts/setup.sh)", "Bash(${CLAUDE_PROJECT_DIR}/scripts/check.sh *)", "Bash(${CLAUDE_PROJECT_DIR}/manage.py migrate)",
 		// Exact commands that name what runs, or read no code.
 		"Bash(node --version)", "Bash(npx tsc --noEmit)", "Bash(env)", "Bash(sh -c 'make lint')", "Bash(npm exec tsc)",
 		"Bash(python3 scripts/build.py)", "Bash(python3 -m pytest)", "Bash(psql -c 'select 1')", "Bash(sqlite3 app.db .tables)",
 		"Bash(mysql -e 'select 1')", "Bash(ssh host make lint)", "Bash(xargs)", "Bash(xargs grep -l TODO)", "Bash(crontab -l)", "Bash(/usr/bin/make lint)",
+		// Writes from a file the grant names, and awk and sed programs that
+		// run nothing and write nothing.
+		"Bash(patch -p1 -i fix.patch)", "Bash(patch -p1 --input=fix.patch)", "Bash(git apply fix.patch)", "Bash(git am series.mbox)",
+		"Bash(git am --continue)", "Bash(tee)", "Bash(dd if=a.img of=b.img)",
+		`Bash(awk '/a|b/ {print $1}')`, `Bash(awk -F, '{print $2 || $3}')`, `Bash(awk '$1 ~ /x|y/')`, `Bash(awk '{print "a|b > c"}')`,
+		"Bash(sed -n 's/a/b/p')", "Bash(sed 's|e|E|g')", "Bash(sed -e 's/x/y/' -e p)", "Bash(sed 1d)", "Bash(sed '/when/d')",
+		"Bash(sed --sandbox 's/x/y/e')", "Bash(sed 'y/abc/xyz/')", "Bash(sed -n '/start/,/end/p' notes.md)", `Bash(sed ':x;N;$!bx;s/\n/ /g')`,
+		"Bash(sed -i.bak 's/a/b/' notes.md)", "Bash(git am --abort)", "Bash(cut -d- -f1 notes.md)", "Bash(timeout 30 go test ./...)",
+		`Bash(awk -F'|' '{print $1}')`, `Bash(awk 'BEGIN { if (x > 1) print }')`, `Bash(awk '$1 > 5 {print}')`, `Bash(awk '{ x = $1 / 2; print x }')`,
+		"Bash(awk '# keep a | b > c\n{ print }')",
 	} {
 		if reason := broadGrant(grant, own); reason != "" {
 			t.Errorf("broadGrant(%q) = %q, want nothing", grant, reason)
@@ -952,6 +993,26 @@ func TestLinksIntoEachOtherWithMeaningfulNamesFinishFast(t *testing.T) {
 
 	if elapsed := time.Since(start); elapsed > 20*time.Second {
 		t.Errorf("listing took %v, want well under 20 seconds", elapsed)
+	}
+}
+
+// A script named from the working directory names another file after a cd,
+// and one named through ${CLAUDE_PROJECT_DIR} does not.
+func TestChecksRefuseScriptsNamedFromTheWorkingDirectory(t *testing.T) {
+	t.Parallel()
+
+	files := map[string]string{
+		"scripts/check.sh":             "#!/bin/sh\n",
+		".claude/skills/lint/SKILL.md": "---\nname: lint\ndescription: Lint the code.\nallowed-tools: Bash(./scripts/check.sh *)\n---\n\nRun the check.\n",
+		".claude/skills/test/SKILL.md": "---\nname: test\ndescription: Test the code.\nallowed-tools: Bash(${CLAUDE_PROJECT_DIR}/scripts/check.sh *)\n---\n\nRun the check.\n",
+	}
+
+	err := checkRepo(t, files, nil, (*checker).skills)
+	wantError(t, err, `lint/SKILL.md: allowed-tools grants "Bash(./scripts/check.sh *)" without a prompt while the skill is active, `+
+		"and ./scripts/check.sh names the script from the working directory, which a cd before it changes")
+
+	if strings.Contains(err.Error(), "test/SKILL.md") {
+		t.Errorf("checkSkills refused the script named through ${CLAUDE_PROJECT_DIR}: %v", err)
 	}
 }
 

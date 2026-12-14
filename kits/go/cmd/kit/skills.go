@@ -10,6 +10,7 @@ import (
 	"path/filepath"
 	"regexp"
 	"slices"
+	"strconv"
 	"strings"
 	"unicode"
 	"unicode/utf8"
@@ -472,9 +473,9 @@ func projectScripts(repo string, names []string) scripts {
 }
 
 // scriptPath returns the repository name a command word of a grant in a file
-// names by its path: from the repository's root, where commands run, or from
-// the folder Claude Code puts for ${CLAUDE_SKILL_DIR}, ${CLAUDE_PROJECT_DIR}
-// or ${CLAUDE_PLUGIN_ROOT} in a Bash rule
+// names by its path: from the repository's root, where the session starts,
+// or from the folder Claude Code puts for ${CLAUDE_SKILL_DIR},
+// ${CLAUDE_PROJECT_DIR} or ${CLAUDE_PLUGIN_ROOT} in a Bash rule
 // (code.claude.com/docs/en/skills#available-string-substitutions).
 func scriptPath(repo, file, word string) (string, bool) {
 	word = strings.ReplaceAll(word, `\`, "")
@@ -522,7 +523,7 @@ func grantedScripts(repo, file, content string) []string {
 			continue
 		}
 
-		if name, ok := scriptPath(repo, file, grantWords(args)[0]); ok && !slices.Contains(names, name) {
+		if name, ok := scriptPath(repo, file, grantWords(args, tool == "PowerShell")[0]); ok && !slices.Contains(names, name) {
 			names = append(names, name)
 		}
 	}
@@ -866,7 +867,7 @@ func broadGrants(file string, value any, script func(word string) bool) []string
 	for _, grant := range toolGrants(value) {
 		if reason := broadGrant(grant, script); reason != "" {
 			problems = append(problems, fmt.Sprintf("%s: allowed-tools grants %q without a prompt while the skill is active, %s: "+
-				"grant the project's script by its path, as in Bash(./scripts/check.sh *), or the exact command, as in Bash(npm run lint)", file, grant, reason))
+				"grant the project's script by its path, as in Bash(${CLAUDE_PROJECT_DIR}/scripts/check.sh *), or the exact command, as in Bash(npm run lint)", file, grant, reason))
 		}
 	}
 
@@ -916,13 +917,14 @@ func toolGrants(value any) []string {
 // an exact command that leaves no program reading the code it runs from its
 // input: Claude Code 2.1.346 matches a command without its here-document, so
 // Bash(python3) runs python3 <<'EOF' with any code in it, though a rule with
-// no * matches one exact command (code.claude.com/docs/en/permissions#wildcard-patterns);
-// the project's own script, with any arguments; one of promptingCommands; or
-// a * after one of reviewedSubcommands. A PowerShell grant is broad when it
-// names a shell, interpreter or runner, or puts its * where the script,
-// package or command a runner runs goes. Quotes and backslashes are dropped
-// as the shell drops them, and a path or .exe ending names the command it
-// ends in.
+// no * matches one exact command (code.claude.com/docs/en/permissions#wildcard-patterns),
+// and that writes no file its input fills; the project's own script, with any
+// arguments, named through a folder Claude Code puts in the rule; one of
+// promptingCommands; or a * after one of reviewedSubcommands. A PowerShell
+// grant is broad when it names a shell, interpreter or runner, or puts its *
+// where the script, package or command a runner runs goes. Words are read as
+// the shell reads them, and a path or .exe ending names the command it ends
+// in.
 func broadGrant(grant string, script func(word string) bool) string {
 	tool, args, scoped := strings.Cut(grant, "(")
 	if !slices.Contains(shellTools, tool) {
@@ -934,7 +936,7 @@ func broadGrant(grant string, script func(word string) bool) string {
 		return "and it runs any command"
 	}
 
-	words := grantWords(args)
+	words := grantWords(args, tool == "PowerShell")
 
 	// A variable that is the command, not a folder in its path: $SHELL.
 	variable := strings.HasPrefix(words[0], "$") && !strings.ContainsAny(words[0], `/\`)
@@ -946,7 +948,7 @@ func broadGrant(grant string, script func(word string) bool) string {
 	case tool == "PowerShell":
 		return powerShellGrant(words)
 	case !slices.ContainsFunc(words, func(word string) bool { return strings.Contains(word, "*") }):
-		return exactGrant(words, script)
+		return readsCode(words, script)
 	default:
 		return wildcardGrant(words, script)
 	}
@@ -954,8 +956,8 @@ func broadGrant(grant string, script func(word string) bool) string {
 
 // grantWords returns the words of a grant's command, as the shell reads them,
 // with no variables set before the command and Bash(npm:*) as Bash(npm *).
-func grantWords(args string) []string {
-	words := strings.Fields(strings.NewReplacer(`"`, "", "'", "", "`", "").Replace(args))
+func grantWords(args string, powerShell bool) []string {
+	words := slices.Concat(shellCommands(args, "", powerShell)...)
 	for len(words) > 1 && assignment.MatchString(words[0]) {
 		words = words[1:]
 	}
@@ -967,18 +969,123 @@ func grantWords(args string) []string {
 	return words
 }
 
-// exactGrant says how a grant with no * runs a file nobody reviews or leaves
-// a program reading the code it runs from its input, or returns "".
-func exactGrant(words []string, script func(string) bool) string {
-	if !byName(words[0]) && !script(words[0]) {
-		return unreviewed(words[0])
+// shellCommands returns the words of each command in a command line, as the
+// shell reads them: quotes group text into one word and are dropped, $'…'
+// turns its escapes into the characters they stand for, as \x73 into s, and
+// a byte of ends outside quotes ends a command. In Bash a backslash takes the
+// character after it as text and a backtick is dropped; in PowerShell, whose
+// paths a backslash separates, a backtick takes the character after it.
+func shellCommands(line, ends string, powerShell bool) [][]string {
+	var (
+		commands [][]string
+		words    []string
+		word     strings.Builder
+		open     bool
+	)
+
+	endWord := func() {
+		if open {
+			words, open = append(words, word.String()), false
+			word.Reset()
+		}
 	}
 
-	if slices.ContainsFunc(words, func(word string) bool { return slices.Contains(inputNames, word) }) {
-		return "and - or a /dev path there names its input, which a here-document the rule does not match fills with anything"
+	for i := 0; i < len(line); i++ {
+		switch c := line[i]; {
+		case strings.IndexByte(ends, c) >= 0:
+			if endWord(); len(words) > 0 {
+				commands, words = append(commands, words), nil
+			}
+		case c == ' ' || c == '\t' || c == '\n' || c == '\r':
+			endWord()
+		case (c == '\\' && !powerShell || c == '`' && powerShell) && strings.HasPrefix(line[i+1:], "\n"):
+			// A line break after it joins the lines.
+			i++
+		default:
+			i, open = quoted(&word, line, i, powerShell), true
+		}
 	}
 
-	return readsCode(words, script)
+	if endWord(); len(words) > 0 {
+		commands = append(commands, words)
+	}
+
+	return commands
+}
+
+// quoted adds to word the text at i: a character, one a backslash escapes (in
+// PowerShell, a backtick), or a quoted string, and returns where it ends.
+func quoted(word *strings.Builder, line string, i int, powerShell bool) int {
+	switch c := line[i]; {
+	case c == '\\' && !powerShell, c == '`' && powerShell:
+		if i+1 < len(line) {
+			word.WriteByte(line[i+1])
+		}
+
+		return i + 1
+	case c == '`':
+		return i
+	case c == '\'':
+		end := strings.IndexByte(line[i+1:], '\'')
+		if end < 0 {
+			end = len(line) - i - 1
+		}
+
+		word.WriteString(line[i+1 : i+1+end])
+
+		return i + 1 + end
+	case c == '$' && !powerShell && strings.HasPrefix(line[i+1:], "'"):
+		return ansiQuoted(word, line, i+2)
+	case c == '"', c == '$' && !powerShell && strings.HasPrefix(line[i+1:], `"`):
+		return doubleQuoted(word, line, i+1+strings.IndexByte(line[i:], '"'), powerShell)
+	}
+
+	word.WriteByte(line[i])
+
+	return i
+}
+
+// doubleQuoted adds to word the text of a double-quoted string that starts
+// at start, and returns where the string ends. In Bash a backslash takes $,
+// `, ", \ or a line break after it as text and a backtick is dropped; in
+// PowerShell a backtick takes the character after it.
+func doubleQuoted(word *strings.Builder, line string, start int, powerShell bool) int {
+	for i := start; i < len(line); i++ {
+		switch c := line[i]; {
+		case c == '"':
+			return i
+		case c == '`' && powerShell, c == '\\' && !powerShell && i+1 < len(line) && strings.IndexByte("$`\"\\\n", line[i+1]) >= 0:
+			if i++; i < len(line) && line[i] != '\n' {
+				word.WriteByte(line[i])
+			}
+		case c != '`':
+			word.WriteByte(c)
+		}
+	}
+
+	return len(line)
+}
+
+// ansiQuoted adds to word the text of a $'…' string that starts at start,
+// with its escapes turned into the characters they stand for, and returns
+// where the string ends.
+func ansiQuoted(word *strings.Builder, line string, start int) int {
+	rest := line[start:]
+	for rest != "" && rest[0] != '\'' {
+		value, _, tail, err := strconv.UnquoteChar(rest, '\'')
+
+		switch {
+		case strings.HasPrefix(rest, `\"`):
+			value, tail = '"', rest[2:]
+		case err != nil:
+			value, tail = rune(rest[0]), rest[1:]
+		}
+
+		word.WriteRune(value)
+		rest = tail
+	}
+
+	return len(line) - len(rest)
 }
 
 // wildcardGrant says what a grant with a * lets the agent run, or returns ""
@@ -988,8 +1095,8 @@ func wildcardGrant(words []string, script func(string) bool) string {
 	names := commandNames(words[0])
 
 	switch {
-	case !byName(words[0]) && !script(words[0]):
-		return unreviewed(words[0])
+	case !byName(words[0]) && !ownScript(words[0], script):
+		return unreviewed(words[0], script)
 	case slices.ContainsFunc(names, runsCode) || len(words) > 1 && runnerPair.MatchString(names[0]+" "+commandNames(words[1])[0]) ||
 		!byName(words[0]) && slices.Contains(frameworkRunners, names[0]):
 		return "and " + words[0] + " runs any code or command its arguments name"
@@ -1014,13 +1121,47 @@ func byName(word string) bool {
 	return !strings.Contains(word, "/") || slices.Contains(systemFolders, path.Dir(word))
 }
 
-// unreviewed says that a grant names a file that is not the project's script.
-func unreviewed(word string) string {
+// anchors are the variables Claude Code puts a folder in, in a Bash rule of
+// allowed-tools (code.claude.com/docs/en/skills#available-string-substitutions),
+// so a path that starts with one names the same file from any working
+// directory.
+var anchors = []string{"${CLAUDE_PROJECT_DIR}/", "${CLAUDE_SKILL_DIR}/", "${CLAUDE_PLUGIN_ROOT}/"}
+
+// ownScript says whether a command word names the project's own script
+// through one of anchors. A path from the working directory names another
+// file after a cd, in the same command or, in the main session, an earlier
+// one (code.claude.com/docs/en/tools-reference#what-persists-between-commands).
+func ownScript(word string, script func(string) bool) bool {
+	return slices.ContainsFunc(anchors, func(anchor string) bool { return strings.HasPrefix(word, anchor) }) && script(word)
+}
+
+// unreviewed says that a grant names a file that is not the project's script,
+// or names the script from the working directory.
+func unreviewed(word string, script func(string) bool) string {
+	if script(word) {
+		return "and " + word + " names the script from the working directory, which a cd before it changes, so it may run another file"
+	}
+
 	return "and " + word + " is no regular file the repository lists, or one in a dependency's folder, so nobody reviews what it runs"
 }
 
 // inputNames are the words that name a program's input.
 var inputNames = []string{"-", "/dev/stdin", "/dev/fd/0", "/proc/self/fd/0"}
+
+// namesInput says whether a word names a program's input: alone, as the value
+// after =, or as the value of a short option in the same word, as
+// -f/dev/stdin and the -f- and -i- that name a file of code or a patch, not
+// the -d- of cut, whose - is text.
+func namesInput(word string) bool {
+	_, value, _ := strings.Cut(word, "=")
+	names := []string{word, value}
+
+	if len(word) > 2 && word[0] == '-' && word[1] != '-' && (word[2] == '/' || slices.Contains([]string{"-f-", "-i-", "-E-"}, word)) {
+		names = append(names, word[2:])
+	}
+
+	return slices.ContainsFunc(names, func(name string) bool { return name != "" && slices.Contains(inputNames, path.Clean(name)) })
+}
 
 // inputReader is a program that runs the code or commands it reads from its
 // input when nothing else names them.
@@ -1045,7 +1186,6 @@ var (
 		done: []string{"-V", "-h"}, live: []string{"-i", "--interactive", "-a"}, operands: 1,
 	}
 	powerShellReader = inputReader{code: []string{"-c", "-command"}, files: []string{"-f", "-file"}, operands: 1, shell: true, anyCase: true}
-	textReader       = inputReader{files: []string{"-f"}, operands: 1}
 	sqlReader        = inputReader{code: []string{"-e", "--execute"}, done: []string{"-V"}}
 	mongoReader      = inputReader{code: []string{"--eval"}, operands: 1}
 )
@@ -1061,8 +1201,8 @@ var inputReaders = map[string]inputReader{
 	"cmd": {code: []string{"/c", "/k"}, shell: true, anyCase: true}, "wsl": {code: []string{"-e", "--exec", "--"}, shell: true},
 	"su": {code: []string{"-c", "--command"}, shell: true}, "script": {code: []string{"-c", "--command"}, shell: true},
 	"source": {operands: 1}, ".": {operands: 1},
-	"awk": textReader, "gawk": textReader, "mawk": textReader, "nawk": textReader, "expect": {code: []string{"-c"}, files: []string{"-f"}, operands: 1},
-	"osascript": {code: []string{"-e"}, operands: 1}, "tsx": codeReader, "ts-node": codeReader,
+	"expect": {code: []string{"-c"}, files: []string{"-f"}, operands: 1}, "osascript": {code: []string{"-e"}, operands: 1},
+	"tsx": codeReader, "ts-node": codeReader,
 	"r": {code: []string{"-e"}, files: []string{"-f", "--file"}}, "irb": {}, "jshell": {}, "ghci": {code: []string{"-e"}},
 	"sqlite3": {operands: 2}, "duckdb": {code: []string{"-c"}, operands: 2},
 	"psql":  {code: []string{"-c", "--command"}, files: []string{"-f", "--file"}, done: []string{"-l", "--list", "-V"}},
@@ -1131,36 +1271,182 @@ func runsCode(name string) bool {
 	return reads || slices.Contains(commandRunners, name)
 }
 
-// readsCode says how a command leaves a program reading the code it runs
-// from its input, or returns "": a reader given no code or script, or one a
-// runner, an ssh host or a shell's command line runs that way.
+// shellKeywords come before a command they run: if python3; then …; fi.
+var shellKeywords = []string{"!", "{", "if", "then", "else", "elif", "do", "while", "until", "coproc"}
+
+// inspected are the programs whose arguments readsCode reads, besides those
+// runsCode names.
+var inspected = []string{"ssh", "sed", "gsed", "tee", "sponge", "dd", "patch", "git"}
+
+// readsCode says how a command runs a file nobody reviews, leaves a program
+// reading the code it runs from its input, or runs or writes what its input
+// says, or returns "": a reader given no code or script, awk or sed told to
+// run a command or write a file, a program that writes its input to files,
+// or one a runner, an ssh host or a shell's command line runs that way.
 func readsCode(words []string, script func(string) bool) string {
-	for len(words) > 1 && assignment.MatchString(words[0]) {
+	for len(words) > 1 && (assignment.MatchString(words[0]) || slices.Contains(shellKeywords, words[0])) {
 		words = words[1:]
 	}
 
 	names, args := commandNames(words[0]), words[1:]
+	name := names[0]
 
-	if found, ok := reader(names[0]); ok {
-		return found.reads(names[0], args, script)
+	switch {
+	case !byName(words[0]) && !ownScript(words[0], script):
+		return unreviewed(words[0], script)
+	case slices.ContainsFunc(args, namesInput):
+		return "and - or a /dev path there names its input, which a here-document the rule does not match fills with anything"
+	case slices.Contains(awks, name):
+		return awkRuns(args)
+	case name == "sed" || name == "gsed":
+		return sedRuns(args)
+	}
+
+	if writer := writesInput(name, args); writer != "" {
+		return "and " + writer + " writes its input, which a here-document the rule does not match fills with anything, to files"
+	}
+
+	if found, ok := reader(name); ok {
+		return found.reads(name, args, script)
 	}
 
 	switch {
-	case names[0] == "ssh":
+	case name == "ssh":
 		return remoteCommand(args, script)
-	case names[0] == "xargs":
+	case name == "xargs":
 		return appended(args, script)
 	case slices.ContainsFunc(names, func(name string) bool { return slices.Contains(commandRunners, name) }) ||
-		len(args) > 0 && runnerPair.MatchString(names[0]+" "+commandNames(args[0])[0]):
-		// A runner runs the program after its options and their values.
-		for i, word := range args {
-			if slices.ContainsFunc(commandNames(word), runsCode) || commandNames(word)[0] == "ssh" {
-				return readsCode(args[i:], script)
-			}
+		len(args) > 0 && runnerPair.MatchString(name+" "+commandNames(args[0])[0]):
+		return ranCommand(args, script)
+	}
+
+	return ""
+}
+
+// ranCommand says how the command a runner runs, after the runner's options
+// and their values, does what readsCode looks for: the first word that is no
+// option, assignment or number, when it is a file, or the first program
+// runsCode or inspected names.
+func ranCommand(args []string, script func(string) bool) string {
+	first := slices.IndexFunc(args, func(word string) bool {
+		return !strings.HasPrefix(word, "-") && !assignment.MatchString(word) && strings.IndexAny(word, "0123456789") != 0
+	})
+	if first >= 0 && !byName(args[first]) {
+		return readsCode(args[first:], script)
+	}
+
+	for i, word := range args {
+		if slices.ContainsFunc(commandNames(word), func(name string) bool { return runsCode(name) || slices.Contains(inspected, name) }) {
+			return readsCode(args[i:], script)
 		}
 	}
 
 	return ""
+}
+
+// writesInput returns a command that writes what it reads from its input to
+// files, or "": patch with no -i, git apply and git am with no patch file,
+// tee and sponge with a file, and dd with of= and no if=. With a here-document
+// the rule does not match, the agent writes any file, a granted script
+// included. cp and install copy their input when - or a /dev path names it,
+// which namesInput finds.
+func writesInput(name string, args []string) string {
+	prefixed := func(prefix string) bool {
+		return slices.ContainsFunc(args, func(arg string) bool { return strings.HasPrefix(arg, prefix) })
+	}
+
+	switch name {
+	case "tee", "sponge":
+		if len(operands(args, nil)) > 0 {
+			return name
+		}
+	case "dd":
+		if prefixed("of=") && !prefixed("if=") {
+			return name
+		}
+	case "patch":
+		if !prefixed("-i") && !slices.ContainsFunc(args, func(arg string) bool { return isOption(arg, "--input") }) {
+			return name
+		}
+	case "git":
+		return gitWritesInput(args)
+	}
+
+	return ""
+}
+
+// gitGlobalValues are the options before git's subcommand that take the next
+// word as their value (git-scm.com/docs/git#_options).
+var gitGlobalValues = []string{"-C", "-c", "--git-dir", "--work-tree", "--namespace", "--config-env", "--attr-source"}
+
+// gitApplyValues, gitAmValues and gitAmSession are the options of git apply
+// and git am that take the next word as their value, and those of git am that
+// go on with the patches it holds, reading none
+// (git-scm.com/docs/git-apply, git-scm.com/docs/git-am).
+var (
+	gitApplyValues = []string{"-p", "-C", "--exclude", "--include", "--directory", "--whitespace", "--build-fake-ancestor"}
+	gitAmValues    = []string{
+		"-p", "-C", "--patch-format", "--exclude", "--include", "--directory", "--whitespace", "--resolvemsg", "--quoted-cr", "--empty",
+	}
+	gitAmSession = []string{"--continue", "-r", "--resolved", "--skip", "--abort", "--quit", "--show-current-patch", "--retry", "--allow-empty"}
+)
+
+// gitWritesInput returns git apply or git am when git's arguments give it no
+// patch file, so it reads the patches it applies from its input, or "".
+func gitWritesInput(args []string) string {
+	i := 0
+	for i < len(args) && strings.HasPrefix(args[i], "-") {
+		if slices.Contains(gitGlobalValues, args[i]) {
+			i++
+		}
+
+		i++
+	}
+
+	if i >= len(args) {
+		return ""
+	}
+
+	rest := args[i+1:]
+
+	switch {
+	case args[i] == "apply" && len(operands(rest, gitApplyValues)) == 0:
+		return "git apply"
+	case args[i] == "am" && len(operands(rest, gitAmValues)) == 0 && !slices.ContainsFunc(rest, func(arg string) bool {
+		return slices.ContainsFunc(gitAmSession, func(option string) bool { return isOption(arg, option) })
+	}):
+		return "git am"
+	}
+
+	return ""
+}
+
+// operands returns the words of args that are no option and no option's
+// value, given the options that take the next word as their value.
+func operands(args, values []string) []string {
+	var found []string
+
+	for i := 0; i < len(args); i++ {
+		switch arg := args[i]; {
+		case arg == "--":
+			return append(found, args[i+1:]...)
+		case arg == "-" || !strings.HasPrefix(arg, "-"):
+			found = append(found, arg)
+		case !strings.Contains(arg, "=") && slices.ContainsFunc(values, func(option string) bool { return isOption(arg, option) }):
+			i++
+		}
+	}
+
+	return found
+}
+
+// isOption says whether a word is an option, alone or with its value after =,
+// or a long option's abbreviation, as getopt_long and git read --dir for
+// --directory.
+func isOption(word, option string) bool {
+	name, _, _ := strings.Cut(word, "=")
+
+	return name == option || strings.HasPrefix(name, "--") && len(name) > 2 && strings.HasPrefix(option, name)
 }
 
 // reads says how a reader given args reads the code it runs from its input,
@@ -1212,14 +1498,12 @@ func (r inputReader) reads(name string, args []string, script func(string) bool)
 	return reason
 }
 
-// commandLine says how a shell's command line leaves a program reading code
-// from its input, or returns "".
+// commandLine says how a shell's command line runs a file nobody reviews or
+// leaves a program reading code from its input, or returns "".
 func commandLine(words []string, script func(string) bool) string {
-	for part := range strings.FieldsFuncSeq(strings.Join(words, " "), func(r rune) bool { return strings.ContainsRune("|;&\n()", r) }) {
-		if fields := strings.Fields(part); len(fields) > 0 {
-			if reason := readsCode(fields, script); reason != "" {
-				return reason
-			}
+	for _, command := range shellCommands(strings.Join(words, " "), "|;&\n()", false) {
+		if reason := readsCode(command, script); reason != "" {
+			return reason
 		}
 	}
 

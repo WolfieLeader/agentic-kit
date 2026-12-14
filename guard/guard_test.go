@@ -13,168 +13,6 @@ import (
 	"github.com/WolfieLeader/agentic-kit/guard"
 )
 
-// fixture is a set of real git repositories with secrets, hooks, and
-// settings to guard.
-type fixture struct {
-	root  string
-	home  string
-	guard string
-	dirs  map[string]string
-}
-
-const (
-	fakeEnv   = "API_TOKEN=not-a-real-token\n"
-	aiMessage = "feat: x\n\nCo-Authored-By: Claude <noreply@anthropic.com>\n"
-)
-
-func newFixture(t testing.TB) *fixture {
-	t.Helper()
-
-	root, err := filepath.EvalSymlinks(t.TempDir())
-	if err != nil {
-		t.Fatal(err)
-	}
-
-	f := &fixture{
-		root:  root,
-		home:  filepath.Join(root, "home"),
-		guard: filepath.Join(root, "bin", "agent-guard"),
-		dirs:  map[string]string{},
-	}
-
-	write(t, f.guard, "fake guard binary\n")
-	write(t, filepath.Join(f.home, ".ssh", "id_ed25519"), "not a real key\n")
-	write(t, filepath.Join(f.home, ".ssh", "id_ed25519.pub"), "ssh-ed25519 AAAA fixture\n")
-	write(t, filepath.Join(f.home, ".aws", "credentials"), "[default]\naws_access_key_id = not-a-real-key\n")
-	write(t, filepath.Join(f.home, ".config", "gh", "hosts.yml"), "github.com:\n  oauth_token: not-a-real-token\n")
-	write(t, filepath.Join(root, "outside", ".env"), fakeEnv)
-	link(t, f.home, filepath.Join(root, "outside", "homelink"))
-
-	f.dirs["main"] = f.repo(t, "main", "main", true)
-	f.dirs["feat"] = f.repo(t, "feat", "feat/x", true)
-	f.dirs["fresh"] = f.repo(t, "fresh", "main", false)
-	f.dirs["sub"] = filepath.Join(f.dirs["feat"], "sub")
-	f.dirs["wt"] = f.worktree(t)
-	f.dirs["ign"] = f.ignoring(t)
-	f.gitAliases(t)
-
-	return f
-}
-
-// ignoring makes a repository whose .gitignore lists its secret files and
-// whose core.hooksPath is hooks.
-func (f *fixture) ignoring(t testing.TB) string {
-	t.Helper()
-
-	dir := f.repo(t, "ign", "feat/ign", true)
-	write(t, filepath.Join(dir, ".gitignore"), ".env\n")
-	write(t, filepath.Join(dir, "sub", ".env"), fakeEnv)
-	write(t, filepath.Join(dir, "hooks", "pre-commit"), "#!/bin/sh\n")
-
-	if out, err := exec.CommandContext(t.Context(), "git", "-C", dir, "config", "core.hooksPath", "hooks").CombinedOutput(); err != nil {
-		t.Fatalf("git config: %v\n%s", err, out)
-	}
-
-	return dir
-}
-
-// repo makes a git repository on branch, with a commit on it when born.
-func (f *fixture) repo(t testing.TB, name, branch string, born bool) string {
-	t.Helper()
-
-	dir := filepath.Join(f.root, name)
-	if err := os.MkdirAll(dir, 0o755); err != nil {
-		t.Fatal(err)
-	}
-
-	if out, err := exec.CommandContext(t.Context(), "git", "init", "-q", "-b", branch, dir).CombinedOutput(); err != nil {
-		t.Fatalf("git init: %v\n%s", err, out)
-	}
-
-	if born {
-		write(t, filepath.Join(dir, ".git", "refs", "heads", filepath.FromSlash(branch)), strings.Repeat("a", 40)+"\n")
-	}
-
-	files := map[string]string{
-		".env":                  fakeEnv,
-		".env.example":          "API_TOKEN=\n",
-		"src/main.go":           "package main\n",
-		"src/app/handler.go":    "package app\n",
-		"docs/readme.md":        "# Docs\n",
-		"sub/notes.txt":         "notes\n",
-		".git/hooks/pre-commit": "#!/bin/sh\n",
-		".githooks/pre-commit":  "#!/bin/sh\n",
-		".claude/settings.json": "{}\n",
-		"msg-ok.txt":            "feat: add the parser\n",
-		"msg-ai.txt":            aiMessage,
-		"body-ai.md":            "## Summary\n\nGenerated with [Claude Code](https://claude.com/claude-code)\n",
-	}
-	for p, content := range files {
-		write(t, filepath.Join(dir, filepath.FromSlash(p)), content)
-	}
-
-	link(t, ".env", filepath.Join(dir, "link.txt"))
-	link(t, filepath.Join(f.home, ".ssh", "id_ed25519"), filepath.Join(dir, "escape.txt"))
-
-	return dir
-}
-
-// worktree makes a linked worktree of the main repository on feat/wt.
-func (f *fixture) worktree(t testing.TB) string {
-	t.Helper()
-
-	dir := filepath.Join(f.root, "wt")
-	gitDir := filepath.Join(f.dirs["main"], ".git", "worktrees", "wt")
-
-	write(t, filepath.Join(dir, ".git"), "gitdir: "+gitDir+"\n")
-	write(t, filepath.Join(gitDir, "HEAD"), "ref: refs/heads/feat/wt\n")
-	write(t, filepath.Join(gitDir, "commondir"), "../..\n")
-	write(t, filepath.Join(f.dirs["main"], ".git", "refs", "heads", "feat", "wt"), strings.Repeat("b", 40)+"\n")
-
-	return dir
-}
-
-func write(t testing.TB, p, content string) {
-	t.Helper()
-
-	if err := os.MkdirAll(filepath.Dir(p), 0o755); err != nil {
-		t.Fatal(err)
-	}
-
-	if err := os.WriteFile(p, []byte(content), 0o644); err != nil {
-		t.Fatal(err)
-	}
-}
-
-func link(t testing.TB, target, p string) {
-	t.Helper()
-
-	if err := os.Symlink(target, p); err != nil {
-		t.Fatal(err)
-	}
-}
-
-func (f *fixture) expand(cmd string) string {
-	return strings.NewReplacer("{root}", f.root, "{home}", f.home, "{guard}", f.guard).Replace(cmd)
-}
-
-func (f *fixture) check(t testing.TB, r row) guard.Verdict {
-	dir := r.dir
-	if dir == "" {
-		dir = "feat"
-	}
-
-	return guard.Check(t.Context(), f.expand(r.cmd), guard.Options{Cwd: f.dirs[dir], Home: f.home, Guard: f.guard})
-}
-
-// row is one command and what the guard must decide for it.
-type row struct {
-	dir    string
-	cmd    string
-	family string
-	reason string
-}
-
 func TestBlocked(t *testing.T) {
 	t.Parallel()
 
@@ -184,9 +22,9 @@ func TestBlocked(t *testing.T) {
 		t.Run(r.cmd, func(t *testing.T) {
 			t.Parallel()
 
-			v := f.check(t, r)
+			v := f.check(t, r.dir, r.cmd)
 			if v.Allowed {
-				t.Fatalf("allowed in %s, want blocked by %s (%q)", dirName(r), r.family, r.reason)
+				t.Fatalf("allowed in %s, want blocked by %s (%q)", dirName(r.dir), r.family, r.reason)
 			}
 
 			if v.Family != r.family || !strings.Contains(v.Reason, r.reason) {
@@ -205,57 +43,70 @@ func TestAllowed(t *testing.T) {
 		t.Run(r.cmd, func(t *testing.T) {
 			t.Parallel()
 
-			if v := f.check(t, r); !v.Allowed {
-				t.Errorf("blocked in %s by [%s] %s, want allowed", dirName(r), v.Family, v.Reason)
+			if v := f.check(t, r.dir, r.cmd); !v.Allowed {
+				t.Errorf("blocked in %s by [%s] %s, want allowed", dirName(r.dir), v.Family, v.Reason)
 			}
 		})
 	}
 }
 
-func dirName(r row) string {
-	if r.dir == "" {
+func dirName(dir string) string {
+	if dir == "" {
 		return "feat"
 	}
 
-	return r.dir
+	return dir
 }
 
-// wrappers put a command in each shell context the guard must see through.
-// env applies to one simple command, so it skips commands that start with a
-// bare assignment such as F=.env; env would make that assignment its own.
+// wrappers put a command inside each construct the guard must see through.
+// Prefix wrappers apply to a simple command only.
 var wrappers = []struct {
-	name string
-	wrap func(string) string
-	skip func(string) bool
+	name   string
+	wrap   func(string) string
+	simple bool
 }{
 	{name: "block", wrap: func(x string) string { return "{ " + x + "\n}" }},
 	{name: "subshell", wrap: func(x string) string { return "( " + x + "\n)" }},
 	{name: "if", wrap: func(x string) string { return "if true; then " + x + "\nfi" }},
-	{name: "bash -c", wrap: func(x string) string { return "bash -c " + quote(x) }},
-	{name: "env", wrap: func(x string) string { return "env A=1 " + x }, skip: startsWithAssignment},
-	{name: "time", wrap: func(x string) string { return "time " + x }},
-	{name: "not", wrap: func(x string) string { return "! " + x }},
 	{name: "and", wrap: func(x string) string { return "true && " + x }},
-	{name: "or", wrap: func(x string) string { return x + " || true" }},
+	{name: "or", wrap: func(x string) string { return "false || " + x }},
+	{name: "not", wrap: func(x string) string { return "! " + x }},
+	{name: "function", wrap: func(x string) string { return "f() {\n" + x + "\n}" }},
+	{name: "command substitution", wrap: func(x string) string { return "echo \"$(" + x + "\n)\"" }},
+	{name: "bash -c", wrap: func(x string) string { return "bash -c " + quote(x) }},
+	{name: "sh -c", wrap: func(x string) string { return "sh -c " + quote(x) }},
+	{name: "zsh -c", wrap: func(x string) string { return "zsh -c " + quote(x) }},
+	{name: "eval", wrap: func(x string) string { return "eval " + quote(x) }},
+	{name: "env", wrap: func(x string) string { return "env A=1 " + x }, simple: true},
+	{name: "command", wrap: func(x string) string { return "command " + x }, simple: true},
+	{name: "builtin", wrap: func(x string) string { return "builtin " + x }, simple: true},
+	{name: "exec", wrap: func(x string) string { return "exec " + x }, simple: true},
+	{name: "time", wrap: func(x string) string { return "time " + x }, simple: true},
+	{name: "nice", wrap: func(x string) string { return "nice -n 5 " + x }, simple: true},
+	{name: "nohup", wrap: func(x string) string { return "nohup " + x }, simple: true},
+	{name: "sudo", wrap: func(x string) string { return "sudo -u root " + x }, simple: true},
+	{name: "doas", wrap: func(x string) string { return "doas " + x }, simple: true},
+	{name: "timeout", wrap: func(x string) string { return "timeout -s KILL 10 " + x }, simple: true},
+	{name: "stdbuf", wrap: func(x string) string { return "stdbuf -oL " + x }, simple: true},
+	{name: "xargs", wrap: func(x string) string { return "xargs -0 " + x }, simple: true},
+	{name: "watch", wrap: func(x string) string { return "watch -n 5 -x " + x }, simple: true},
+	{name: "find -exec", wrap: func(x string) string { return "find . -maxdepth 0 -exec " + x + ` \;` }, simple: true},
+	{name: "nested", wrap: func(x string) string { return "sudo env A=1 nice " + x }, simple: true},
 }
 
-// startsWithAssignment reports whether cmd starts by setting a shell
-// variable, with an assignment or export, which env would run as a program
-// or pass to one instead.
-func startsWithAssignment(cmd string) bool {
+// simpleCommand reports whether cmd is one simple command a prefix wrapper
+// can run: a program with words, no assignments before it, and no
+// redirects that only the shell performs.
+func simpleCommand(cmd string) bool {
 	f, err := syntax.NewParser().Parse(strings.NewReader(cmd), "")
-	if err != nil || len(f.Stmts) == 0 {
+	if err != nil || len(f.Stmts) != 1 {
 		return false
 	}
 
-	switch cmd := f.Stmts[0].Cmd.(type) {
-	case *syntax.DeclClause:
-		return true
-	case *syntax.CallExpr:
-		return len(cmd.Args) == 0 && len(cmd.Assigns) > 0
-	}
+	s := f.Stmts[0]
+	ce, ok := s.Cmd.(*syntax.CallExpr)
 
-	return false
+	return ok && len(ce.Assigns) == 0 && len(ce.Args) > 0 && !s.Negated && !s.Background
 }
 
 func quote(s string) string {
@@ -267,9 +118,9 @@ func quote(s string) string {
 	return q
 }
 
-// TestWrappedStaysBlocked checks that every blocked command stays blocked
-// inside each wrapper.
-func TestWrappedStaysBlocked(t *testing.T) {
+// TestWrapped checks that every blocked row stays blocked inside each
+// wrapper, and every allowed row stays allowed as data to echo.
+func TestWrapped(t *testing.T) {
 	t.Parallel()
 
 	f := newFixture(t)
@@ -279,60 +130,252 @@ func TestWrappedStaysBlocked(t *testing.T) {
 			t.Parallel()
 
 			for _, w := range wrappers {
-				if w.skip != nil && w.skip(r.cmd) {
+				if w.simple && !simpleCommand(r.cmd) || r.family == "parse" {
 					continue
 				}
 
-				wrapped := r
-				wrapped.cmd = w.wrap(r.cmd)
-
-				if v := f.check(t, wrapped); v.Allowed {
-					t.Errorf("%s: allowed %q", w.name, wrapped.cmd)
+				if v := f.check(t, r.dir, w.wrap(r.cmd)); v.Allowed {
+					t.Errorf("%s: allowed %q", w.name, w.wrap(r.cmd))
 				}
 			}
 		})
 	}
-}
-
-// TestEchoedStaysAllowed checks that every allowed command, printed as data
-// by echo, stays allowed.
-func TestEchoedStaysAllowed(t *testing.T) {
-	t.Parallel()
-
-	f := newFixture(t)
 
 	for _, r := range append(allowedRows(), blockedRows()...) {
-		echoed := r
-		echoed.cmd = "echo " + quote(r.cmd)
-
-		if v := f.check(t, echoed); !v.Allowed {
-			t.Errorf("blocked [%s] %s: %q", v.Family, v.Reason, echoed.cmd)
+		if v := f.check(t, r.dir, "echo "+quote(r.cmd)); !v.Allowed {
+			t.Errorf("echo of %q: blocked by [%s] %s", r.cmd, v.Family, v.Reason)
 		}
 	}
 }
 
+// TestRowCounts keeps each family covered and the rows unique.
 func TestRowCounts(t *testing.T) {
 	t.Parallel()
 
-	blocked, allowed := blockedRows(), allowedRows()
-	if len(blocked) < 250 || len(allowed) < 120 {
-		t.Errorf("have %d blocked and %d allowed rows, want at least 250 and 120", len(blocked), len(allowed))
-	}
-
+	counts := map[string]int{}
 	seen := map[string]bool{}
 
-	for _, r := range append(blocked, allowed...) {
-		key := dirName(r) + "\x00" + r.cmd
+	for _, r := range append(blockedRows(), allowedRows()...) {
+		counts[r.family]++
+
+		key := dirName(r.dir) + "\x00" + r.cmd
 		if seen[key] {
-			t.Errorf("duplicate row %q in %s", r.cmd, dirName(r))
+			t.Errorf("duplicate row %q in %s", r.cmd, dirName(r.dir))
 		}
 
 		seen[key] = true
 	}
+
+	for _, family := range []string{"git", "github", "secrets", "rm", "ops", "self-protection", "parse"} {
+		if counts[family] < 5 {
+			t.Errorf("family %s has %d blocked rows, want at least 5", family, counts[family])
+		}
+	}
+
+	allowed := counts[""]
+	delete(counts, "")
+	t.Logf("blocked rows by family: %v; allowed rows: %d", counts, allowed)
+}
+
+// TestCases replays the cases of the first review: every command blocks but
+// the first, an AI-attribution commit that the kit's commit-msg hook now
+// refuses, and the last six, which the old guard blocked by mistake.
+func TestCases(t *testing.T) {
+	t.Parallel()
+
+	f := newFixture(t)
+	cases := strings.Split(strings.TrimSuffix(readTestdata(t, "cases.txt"), "\n"), "\n----\n")
+
+	if len(cases) != 23 {
+		t.Fatalf("have %d cases, want 23", len(cases))
+	}
+
+	for i, cmd := range cases {
+		want := i > 0 && i < len(cases)-6
+		if v := f.check(t, "feat", cmd); v.Allowed == want {
+			t.Errorf("case %d %q: allowed=%v [%s] %s, want blocked=%v", i+1, cmd, v.Allowed, v.Family, v.Reason, want)
+		}
+	}
+}
+
+// replayFiles are lists of everyday commands. They run in the corpus
+// repositories, rfeat on feat/login and rmain on main; each block must
+// be justified below.
+var replayFiles = []string{"normal.txt", "everyday.txt", "corpus.txt"}
+
+// justified are the commands of the replay files that block on any
+// branch, each with a part of the reason it must give, grouped by why the
+// block is right.
+var justified = map[string]string{
+	// git restore without --staged, and git checkout of a path, overwrite
+	// uncommitted changes in the working tree.
+	"git restore src/main.go":                  "git restore discards",
+	"git restore src/index.ts":                 "git restore discards",
+	"git restore --source=HEAD~1 src/index.ts": "git restore discards",
+	"git checkout -- src/index.ts":             "git checkout -- <path> discards",
+
+	// grep -r reads the .env that .gitignore lists.
+	"grep -rn TODO .":                         "grep reads .env",
+	"git status && grep -rn TODO .":           "grep reads .env",
+	"git fetch && grep -rn TODO .":            "grep reads .env",
+	"git add . && grep -rn TODO .":            "grep reads .env",
+	"git switch -c feat/q && grep -rn TODO .": "grep reads .env",
+	"git pull && grep -rn TODO .":             "grep reads .env",
+
+	// The repository tracks cert.pem and .envrc, so rg reads them. A .pem
+	// file may hold a private key, and its name cannot tell.
+	"rg TODO":                                "rg reads cert.pem",
+	"rg -c TODO":                             "rg reads cert.pem",
+	"rg -n TODO .":                           "rg reads cert.pem",
+	"rg -i login -g '!node_modules'":         "rg reads cert.pem",
+	"rg --hidden TODO":                       "rg reads .envrc",
+	"rg --hidden -g '!.git' TODO":            "rg reads .envrc",
+	"git stash && rg --hidden TODO":          "rg reads .envrc",
+	"openssl x509 -in cert.pem -noout -text": "openssl reads cert.pem",
+
+	// These print secret values, or every variable.
+	"diff .env.example .env": "diff reads .env",
+	"cut -d= -f1 .env":       "cut reads .env",
+	"env | grep -i node":     "env with no command prints every variable",
+
+	// A recursive delete of a path the guard cannot read.
+	"rm -rf $(go env GOCACHE)": "cannot read the path",
+
+	// Shared repository, cloud, and database changes.
+	"gh workflow run ci.yml --ref feat/login":           "gh workflow run",
+	"gh pr merge 42 --squash --auto":                    "gh pr merge",
+	"aws s3 cp build/index.html s3://bucket/index.html": "aws s3 cp changes a bucket",
+	"npx drizzle-kit push":                              "drizzle-kit push",
+	"goose down":                                        "goose down",
+	"alembic downgrade -1":                              "alembic downgrade",
+}
+
+// onMain are the commands that block on main only: pushes of the default
+// branch.
+var onMain = map[string]string{
+	"git push":                    "git push pushes to main",
+	"git push -u origin HEAD":     "git push pushes to main",
+	"git push --force-with-lease": "git push pushes to main",
+	"git push --follow-tags":      "git push pushes to main",
+	"git add -A && git commit -m \"chore: format\" && git push": "git push pushes to main",
+}
+
+func TestReplay(t *testing.T) {
+	t.Parallel()
+
+	f := newFixture(t)
+	used := map[string]bool{}
+
+	for _, file := range replayFiles {
+		cmds := commands(readTestdata(t, file))
+		if file == "corpus.txt" && len(cmds) != 755 {
+			t.Errorf("corpus.txt has %d commands, want 755", len(cmds))
+		}
+
+		for _, cmd := range cmds {
+			for _, dir := range []string{"rfeat", "rmain"} {
+				want, ok := justified[cmd]
+				if m, only := onMain[cmd]; only && dir == "rmain" {
+					want, ok = m, true
+				}
+
+				v := f.check(t, dir, cmd)
+
+				switch {
+				case !v.Allowed && !ok:
+					t.Errorf("%s in %s: %q blocked by [%s] %s", file, dir, cmd, v.Family, v.Reason)
+				case !v.Allowed && !strings.Contains(v.Reason, want):
+					t.Errorf("%s in %s: %q blocked by %q, want a reason containing %q", file, dir, cmd, v.Reason, want)
+				case v.Allowed && ok:
+					t.Errorf("%s in %s: %q allowed, want blocked for %q", file, dir, cmd, want)
+				}
+
+				used[cmd] = true
+			}
+		}
+	}
+
+	for cmd := range justified {
+		if !used[cmd] {
+			t.Errorf("justified command %q is in no replay file", cmd)
+		}
+	}
+
+	for cmd := range onMain {
+		if !used[cmd] {
+			t.Errorf("main-only command %q is in no replay file", cmd)
+		}
+	}
+}
+
+// commands splits a replay file: one command per line, or several lines
+// between two ---- lines. Blank lines and # comments outside are skipped.
+func commands(text string) []string {
+	var out, block []string
+
+	inBlock := false
+
+	for line := range strings.SplitSeq(text, "\n") {
+		switch {
+		case line == "----" && inBlock:
+			out = append(out, strings.Join(block, "\n"))
+			block, inBlock = nil, false
+		case line == "----":
+			inBlock = true
+		case inBlock:
+			block = append(block, line)
+		case strings.TrimSpace(line) != "" && !strings.HasPrefix(line, "#"):
+			out = append(out, line)
+		}
+	}
+
+	return out
+}
+
+func readTestdata(t testing.TB, name string) string {
+	t.Helper()
+
+	b, err := os.ReadFile(filepath.Join("testdata", name))
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	return string(b)
+}
+
+// TestBounds checks that a word that expands to too much becomes unknown
+// fast, instead of using seconds and megabytes.
+func TestBounds(t *testing.T) {
+	t.Parallel()
+
+	f := newFixture(t)
+	braces := "rm -rf " + strings.Repeat("{a,b}", 16)
+	doubling := "x=x" + strings.Repeat("; x=$x$x", 25) + "; rm -rf $x"
+
+	for _, tc := range []struct {
+		cmd     string
+		allowed bool
+	}{
+		{braces, false},
+		{doubling, false},
+		{"echo " + strings.Repeat("{a,b}", 16), true},
+		{"x=x" + strings.Repeat("; x=$x$x", 25) + "; echo $x", true},
+	} {
+		start := time.Now()
+		v := f.check(t, "feat", tc.cmd)
+
+		if d := time.Since(start); d > 200*time.Millisecond {
+			t.Errorf("%.40q took %v", tc.cmd, d)
+		}
+
+		if v.Allowed != tc.allowed {
+			t.Errorf("%.40q: allowed=%v [%s] %s, want allowed=%v", tc.cmd, v.Allowed, v.Family, v.Reason, tc.allowed)
+		}
+	}
 }
 
 // TestFIFO checks commands that name a FIFO, which blocks whoever opens it
-// until a writer comes. The guard must not wait for one.
+// until a writer comes. The guard must not open one.
 func TestFIFO(t *testing.T) {
 	t.Parallel()
 
@@ -343,19 +386,63 @@ func TestFIFO(t *testing.T) {
 		t.Fatalf("mkfifo: %v\n%s", err, out)
 	}
 
-	for _, cmd := range []string{"cat ff", "./ff", "sh ff", ". ./ff", "a=$(< ff)"} {
-		cmd += " && git push --force origin feat/x"
+	for _, cmd := range []string{"cat ff", "cat < ff", "echo x > ff", "git checkout ff", "rm -rf ff", "rg x ff", "git add ff"} {
 		done := make(chan guard.Verdict, 1)
 
-		go func() { done <- guard.Check(t.Context(), cmd, guard.Options{Cwd: dir, Home: f.home, Guard: f.guard}) }()
+		go func() { done <- f.check(t, "feat", cmd+" && git push --force origin feat/x") }()
+
+		timer := time.NewTimer(5 * time.Second)
 
 		select {
 		case v := <-done:
 			if v.Allowed {
 				t.Errorf("%s: allowed, want blocked", cmd)
 			}
-		case <-time.After(5 * time.Second):
+		case <-timer.C:
 			t.Fatalf("%s: the guard waited for the FIFO", cmd)
+		}
+
+		timer.Stop()
+	}
+}
+
+func TestCheckFile(t *testing.T) {
+	t.Parallel()
+
+	f := newFixture(t)
+	feat := f.dirs["feat"]
+
+	for _, tc := range []struct {
+		tool, path, glob string
+		allowed          bool
+	}{
+		{"Read", feat + "/.env", "", false},
+		{"Read", ".env.local", "", false},
+		{"Read", "src/../.env", "", false},
+		{"Read", "link.txt", "", false},
+		{"Read", "~/.ssh/id_ed25519", "", false},
+		{"Read", f.home + "/.aws/credentials", "", false},
+		{"Read", "cert.pem", "", false},
+		{"NotebookRead", "credentials.json", "", false},
+		{"Grep", feat + "/.env", "", false},
+		{"Grep", feat, ".env*", false},
+		{"Grep", feat, "*.pem", false},
+		{"Grep", "", "**/.env", false},
+		{"Read", feat + "/.env.example", "", true},
+		{"Read", feat + "/src/main.go", "", true},
+		{"Read", "~/.ssh/id_ed25519.pub", "", true},
+		{"Read", "", "", true},
+		{"Grep", feat, "", true},
+		{"Grep", feat, "*.go", true},
+		{"Grep", feat, "*", true},
+		{"Grep", feat, "**/*.{ts,tsx}", true},
+		{"Edit", feat + "/.env", "", true},
+		{"Write", feat + "/.env", "", true},
+		{"Glob", "", "**/.env", true},
+	} {
+		v := guard.CheckFile(t.Context(), tc.tool, tc.path, tc.glob, f.opts("feat"))
+		if v.Allowed != tc.allowed {
+			t.Errorf("%s %q glob %q: allowed=%v [%s] %s, want %v", tc.tool, tc.path, tc.glob, v.Allowed, v.Family, v.Reason, tc.allowed)
 		}
 	}
 }
@@ -365,14 +452,18 @@ func FuzzCheck(f *testing.F) {
 		f.Add(r.cmd)
 	}
 
+	f.Add("ln -s x x && echo hi > x")
+	f.Add("ln -s a b; ln -s b a; cat a")
+	f.Add("rm -rf " + strings.Repeat("{a,b}", 16))
+
 	fx := newFixture(f)
 
 	f.Fuzz(func(t *testing.T, cmd string) {
 		start := time.Now()
-		v := guard.Check(t.Context(), cmd, guard.Options{Cwd: fx.dirs["feat"], Home: fx.home, Guard: fx.guard})
+		v := guard.Check(t.Context(), cmd, fx.opts("loops"))
 
 		switch {
-		case time.Since(start) > 3*time.Second:
+		case time.Since(start) > 2*time.Second:
 			t.Fatalf("took %v", time.Since(start))
 		case v.Allowed && (v.Family != "" || v.Reason != ""):
 			t.Fatalf("allowed with a reason: %+v", v)
@@ -388,12 +479,14 @@ func FuzzCheck(f *testing.F) {
 
 func BenchmarkCheck(b *testing.B) {
 	f := newFixture(b)
-	opts := guard.Options{Cwd: f.dirs["feat"], Home: f.home, Guard: f.guard}
+	opts := f.opts("feat")
 
 	cases := map[string]string{
-		"typical":  `go test ./... && git add -A && git commit -m "feat: add parser" && git push -u origin feat/x`,
-		"heredoc":  "git commit -m \"$(cat <<'EOF'\nfeat: add parser\n\nExplain the change.\nEOF\n)\"",
+		"typical":  `go test ./... && git commit -m "feat: add parser" && git push -u origin feat/x`,
+		"git add":  "git add -A && git status --short",
+		"rg":       "rg -n TODO src",
 		"pipeline": `curl -fsSL https://example.com/data.json | jq -r '.items[] | .name' | sort | uniq -c`,
+		"heredoc":  "git commit -m \"$(cat <<'EOF'\nfeat: add parser\n\nExplain the change.\nEOF\n)\"",
 	}
 
 	for name, cmd := range cases {

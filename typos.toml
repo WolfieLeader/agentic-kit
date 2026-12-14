@@ -2,8 +2,8 @@
 
 [files]
 # The atlases quote other projects word for word, misspellings included,
-# and the guard embeds ripgrep's type list as rg prints it.
-extend-exclude = ["atlases/", "guard/rgtypes.txt"]
+# and the guard's replay lists quote commands as agents type them.
+extend-exclude = ["atlases/", "guard/testdata/"]
 
 [default]
 # A fixture misspells a compiler directive on purpose.

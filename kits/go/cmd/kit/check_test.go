@@ -2,6 +2,7 @@ package main
 
 import (
 	"bytes"
+	"cmp"
 	"crypto/sha256"
 	"encoding/hex"
 	"os"
@@ -29,6 +30,7 @@ func passing() map[string]string {
 		".github/workflows/ci.yml": "name: CI\n\non:\n  pull_request:\n\npermissions:\n  contents: read\n\njobs:\n  test:\n    name: Test\n" +
 			"    runs-on: ubuntu-24.04\n    steps:\n      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1\n" +
 			"        with:\n          persist-credentials: false\n      - run: go test ./...\n",
+		".github/dependabot.yml":   "version: 2\nupdates:\n  - package-ecosystem: gomod\n    directory: /\n    schedule:\n      interval: weekly\n    cooldown:\n      default-days: 7\n",
 		"build.sh":                 "#!/bin/sh\nset -eu\n\nif [ \"${1:-}\" = fast ]; then\n\tgo build ./...\nfi\n",
 		"Dockerfile":               "FROM scratch\nCOPY app /app\nENTRYPOINT [\"/app\"]\n",
 		"Makefile":                 ".PHONY: all clean test\n\nall: test\n\nclean:\n\tgo clean\n\ntest:\n\tgo test ./...\n",
@@ -59,7 +61,8 @@ func git(t *testing.T, dir string, args ...string) {
 }
 
 // repository writes the files into a new git repository, renders the
-// project's configuration in the folder within, and commits everything.
+// project's configuration in the folder within, and commits everything as the
+// default branch.
 func repository(t *testing.T, within string, files map[string]string) string {
 	t.Helper()
 
@@ -74,6 +77,9 @@ func repository(t *testing.T, within string, files map[string]string) string {
 
 	git(t, dir, "add", "-A")
 	git(t, dir, "commit", "-q", "-m", "Start")
+	// The commit stands for the default branch, as a clone's origin/HEAD names it.
+	git(t, dir, "update-ref", "refs/remotes/origin/main", "HEAD")
+	git(t, dir, "symbolic-ref", "refs/remotes/origin/HEAD", "refs/remotes/origin/main")
 
 	return dir
 }
@@ -97,6 +103,17 @@ func secret() string {
 	sum := sha256.Sum256([]byte("kit check"))
 
 	return "ghp_" + strings.ToUpper(hex.EncodeToString(sum[:8])) + hex.EncodeToString(sum[8:18])
+}
+
+// TestMain runs the tests outside the pull request CI runs them for: its base
+// branch exists in no repository a test makes. A test that wants one sets
+// GITHUB_BASE_REF itself.
+func TestMain(m *testing.M) {
+	if err := os.Unsetenv("GITHUB_BASE_REF"); err != nil {
+		panic(err)
+	}
+
+	m.Run()
 }
 
 // alone cuts a test off from the machine: golangci-lint gets a lock of its
@@ -183,7 +200,13 @@ func TestCheckFindsOneDefectPerTool(t *testing.T) {
 		{"actionlint", ".github/workflows/ci.yml", strings.Replace(workflow, "ubuntu-24.04", "ubuntu-99.04", 1)},
 		{"zizmor", ".github/workflows/ci.yml", strings.Replace(workflow, "        with:\n          persist-credentials: false\n", "", 1)},
 		{"zizmor", ".github/workflows/ci.yml", workflow + "# zizmor: ignore[artipacked]\n"},
+		{"zizmor", ".github/workflows/ci.yml", strings.Replace(workflow, "persist-credentials: false", "persist-credentials: true", 1)},
+		{"zizmor", ".github/workflows/ci.yml", strings.Replace(workflow, "  contents: read\n", "  contents: write\n", 1)},
+		{"zizmor", ".github/workflows/ci.yml", strings.Replace(workflow, "    runs-on: ubuntu-24.04\n", "    runs-on: ubuntu-24.04\n    container:\n      image: golang:1.27\n", 1)},
+		{"zizmor", ".github/workflows/ci.yml", workflow + "        env:\n          TOKEN: ${{ secrets.DEPLOY_TOKEN }}\n"},
+		{"zizmor", ".github/workflows/ci.yml", strings.Replace(workflow, "run: go test ./...", "run: echo \"${{ github.sha }}\"", 1)},
 		{"zizmor", ".github/actions/setup/action.yml", "name: Setup\ndescription: Setup\nruns:\n  using: composite\n  steps:\n    - uses: actions/checkout@v4\n"},
+		{"zizmor", ".github/dependabot.yml", "version: 2\nupdates:\n  - package-ecosystem: gomod\n    directory: /\n    schedule:\n      interval: weekly\n"},
 		{"shellcheck", "build.sh", "#!/bin/sh\nset -eu\n\ngo build $1\n"},
 		{"shellcheck", "my build.sh", "#!/bin/sh\nset -eu\n\ngo build $1\n"},
 		{"shellcheck", "--version", "#!/bin/sh\nset -eu\n\ngo build $1\n"},
@@ -199,10 +222,22 @@ func TestCheckFindsOneDefectPerTool(t *testing.T) {
 		{"hidden text", "skills/demo/SKILL.md", "---\nname: demo\ndescription: Example skill.\n---\n\n# Demo\n\nBody.\U000E0041\n"},
 		{"hidden text", "AGENTS.md", "# Agents\n\nRun the tests.\u200b\n"},
 		{"squawk", "migrations/002_idx.sql", "-- +goose Up\nCREATE INDEX idx_users_email ON users (email);\n"},
-		{"migrations", "migrations/002_trunc.sql", "-- +goose Up\nSET lock_timeout = '1s';\nSET statement_timeout = '5s';\nTRUNCATE TABLE users;\n"},
+		{"squawk", "migrations/002_revoke.sql", "-- +goose Up\nREVOKE SELECT ON users FROM app;\n"},
+		{"migration history", "migrations/001_init.sql", "-- +goose Up\nCREATE TABLE IF NOT EXISTS users (id uuid PRIMARY KEY, email text NOT NULL, name text);\n"},
+		{"migration history", "migrations/000_teams.sql", "-- +goose Up\nCREATE TABLE IF NOT EXISTS teams (id uuid PRIMARY KEY);\n"},
 		{"sqlc", "sql/query.sql", "-- name: GetUser :one\nSELECT missing_col FROM users WHERE id = $1;\n"},
 		{"buf", "proto/acme/v1/item.proto", "syntax = \"proto3\";\n\npackage acme.v1;\n\nmessage item {\n  string id = 1;\n}\n"},
 		{"buf", "proto/acme/v1/item.proto", "syntax = \"proto3\";\n\npackage acme.v1;\n\nmessage Item {\nstring id=1;\n}\n"},
+		// A comment in the file never turns a finding off: the exception goes
+		// to the tool's configuration, where a review sees it.
+		{"gitleaks", "deploy.env", "GITHUB_TOKEN=" + secret() + " # gitleaks:allow\n"},
+		{"hadolint", "tools/Dockerfile", "FROM scratch\nCOPY app /app\n# hadolint ignore=SC2006\nRUN echo `date`\n"},
+		{"hadolint", "tools/Dockerfile", "# hadolint global ignore=SC2006\nFROM scratch\nCOPY app /app\nRUN echo `date`\n"},
+		{"shellcheck", "build.sh", "#!/bin/sh\n# shellcheck disable=SC2086\nset -eu\n\ngo build $1\n"},
+		{"rumdl", "README.md", "# app\n\n<!-- rumdl-disable MD001 -->\n### Skipped heading level\n"},
+		{"rumdl", "README.md", "# app\n\n<!-- markdownlint-disable-next-line MD001 -->\n### Skipped heading level\n"},
+		{"squawk", "migrations/002_idx.sql", "-- +goose Up\n-- squawk-ignore-file\nCREATE INDEX idx_users_email ON users (email);\n"},
+		{"buf", "proto/acme/v1/item.proto", "syntax = \"proto3\";\n\npackage acme.v1;\n\n// buf:lint:ignore MESSAGE_PASCAL_CASE\nmessage item {\n  string id = 1;\n}\n"},
 	}
 
 	for _, tt := range tests {
@@ -228,6 +263,27 @@ func TestCheckFindsOneDefectPerTool(t *testing.T) {
 	}
 }
 
+// TestCheckAllowsReasonedExceptions passes an exception that names what it
+// turns off and why, where the tool's configuration cannot hold it for one
+// file, and a suppression comment that Markdown only shows as text.
+func TestCheckAllowsReasonedExceptions(t *testing.T) {
+	alone(t)
+
+	files := passing()
+	files["build.sh"] = "#!/bin/sh\nset -eu\n\n# shellcheck disable=SC2086 # the flags are split on purpose\ngo build $1\n"
+	files["migrations/002_idx.sql"] = "-- +goose Up\nSET lock_timeout = '1s';\nSET statement_timeout = '5s';\n" +
+		"-- squawk-ignore require-concurrent-index-creation -- the table is created in this release and empty\n" +
+		"CREATE INDEX IF NOT EXISTS idx_users_email ON users (email);\n"
+	files["README.md"] = "# app\n\nAdds numbers. A `<!-- rumdl-disable -->` comment is refused:\n\n" +
+		"```markdown\n<!-- markdownlint-disable MD001 -->\n```\n"
+	dir := repository(t, ".", files)
+
+	var out bytes.Buffer
+	if err := run(t.Context(), []string{"check", "-fast"}, dir, &out); err != nil {
+		t.Errorf("check: %v, want a pass\n%s", err, out.String())
+	}
+}
+
 // only returns the steps with the given names.
 func only(names ...string) []step {
 	return slices.DeleteFunc(steps(), func(s step) bool { return !slices.Contains(names, s.name) })
@@ -249,6 +305,11 @@ func TestCheckRunsTheProject(t *testing.T) {
 		{"", "README.md", files["README.md"]},
 		{"go mod tidy", "go.mod", "module example.com/app\n\ngo 1.27.0\n\nrequire example.com/dep v0.0.0\n\nreplace example.com/dep => ./dep\n"},
 		{"go generate", "doc.go", "// Package app adds.\npackage app\n"},
+		// Noon in UTC is the same day in every zone a machine is likely to be
+		// in, and the next day in the zone the tests run in.
+		{"go test", "zone_test.go", "package app_test\n\nimport (\n\t\"testing\"\n\t\"time\"\n)\n\n" +
+			"func TestNoonIsTheSameDay(t *testing.T) {\n\tt.Parallel()\n\n" +
+			"\tif got := time.Date(2026, 1, 1, 12, 0, 0, 0, time.UTC).Local().Day(); got != 1 {\n\t\tt.Errorf(\"day = %d, want 1\", got)\n\t}\n}\n"},
 		{"go test", "race_test.go", "package app_test\n\nimport (\n\t\"sync\"\n\t\"testing\"\n)\n\n" +
 			"func TestRace(t *testing.T) {\n\tvar wg sync.WaitGroup\n\n\tn := 0\n\n\tfor range 2 {\n\t\twg.Go(func() { n++ })\n\t}\n\n\twg.Wait()\n\tt.Log(n)\n}\n"},
 	}
@@ -285,7 +346,7 @@ func TestCheckRunsTheProject(t *testing.T) {
 func TestCheckSkipsWhatIsNotThere(t *testing.T) {
 	files := passing()
 	for _, name := range []string{
-		".github/workflows/ci.yml", "build.sh", "Dockerfile", "Makefile",
+		".github/workflows/ci.yml", ".github/dependabot.yml", "build.sh", "Dockerfile", "Makefile",
 		"README.md", ".rumdl.toml", "skills/demo/SKILL.md", "migrations/001_init.sql", "sqlc.yaml", "proto/buf.yaml",
 	} {
 		delete(files, name)
@@ -300,7 +361,7 @@ func TestCheckSkipsWhatIsNotThere(t *testing.T) {
 		t.Fatalf("kit check -fast: %v\n%s", err, out.String())
 	}
 
-	for _, step := range []string{"lychee", "rumdl", "skills", "hidden text", "actionlint", "zizmor", "shellcheck", "shfmt", "hadolint", "checkmake", "squawk", "migrations", "sqlc", "buf"} {
+	for _, step := range []string{"lychee", "rumdl", "skills", "hidden text", "actionlint", "zizmor", "shellcheck", "shfmt", "hadolint", "checkmake", "squawk", "migration history", "sqlc", "buf"} {
 		if !strings.Contains(out.String(), "skip  "+step+": ") {
 			t.Errorf("%s was not skipped:\n%s", step, out.String())
 		}
@@ -800,6 +861,70 @@ func TestValidateCommitMessage(t *testing.T) {
 			}
 
 			wantError(t, err, tc.want)
+		})
+	}
+}
+
+// TestSquawkReadsMigrationsAsGooseRuns checks the Up section alone, inside a
+// transaction unless the file says NO TRANSACTION, and reports lines from 1.
+func TestSquawkReadsMigrationsAsGooseRuns(t *testing.T) {
+	t.Parallel()
+
+	const timeouts = "SET lock_timeout = '1s';\nSET statement_timeout = '5s';\n"
+
+	const vacuum = "-- +goose NO TRANSACTION\n-- +goose Up\n" + timeouts + "VACUUM FULL users;\n"
+
+	tests := []struct {
+		name, config, content, want, file string
+	}{
+		// squawk v2.75.0 lints for PostgreSQL 15 unless told otherwise
+		// (crates/squawk_linter/src/version.rs), and prefer-repack starts at 19.
+		{"a full vacuum on the newest PostgreSQL", "", vacuum, "migrations/002.sql:5:1: prefer-repack", ""},
+		{"a full vacuum where .squawk.toml names an older server", "pg_version = \"18.0\"\n", vacuum, "", ""},
+		{"a down section that drops", "", "-- +goose Up\nCREATE TABLE IF NOT EXISTS items (id bigint PRIMARY KEY);\n\n-- +goose Down\nDROP TABLE items;\n", "", ""},
+		{"a concurrent index outside a transaction", "", "-- +goose NO TRANSACTION\n-- +goose Up\n" + timeouts +
+			"CREATE INDEX CONCURRENTLY IF NOT EXISTS idx_users_email ON users (email);\n", "", ""},
+		{"a concurrent index in a transaction", "", "-- +goose Up\n" + timeouts +
+			"CREATE INDEX CONCURRENTLY IF NOT EXISTS idx_users_email ON users (email);\n", "migrations/002.sql:4:14: ban-concurrent-index-creation-in-transaction", ""},
+		{"a drop in the up section", "", "-- +goose Up\n" + timeouts + "DROP TABLE IF EXISTS users;\n\n-- +goose Down\n", "migrations/002.sql:4:1: ban-drop-table", ""},
+		// squawk reads a name as a glob: unescaped, this one matches nothing.
+		{"a drop in a file whose name is a glob", "", "-- +goose Up\n" + timeouts + "DROP TABLE IF EXISTS users;\n", "migrations/002_[wip].sql:4:1: ban-drop-table", "migrations/002_[wip].sql"},
+		{"a comment that turns the transaction off", "", "-- +goose Up\n-- squawk-disable-assume-in-transaction\n" + timeouts +
+			"CREATE INDEX CONCURRENTLY IF NOT EXISTS idx_users_email ON users (email);\n", "migrations/002.sql:2: squawk-disable-assume-in-transaction", ""},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+
+			files := passing()
+			files[cmp.Or(tt.file, "migrations/002.sql")] = tt.content
+
+			if tt.config != "" {
+				files[".squawk.toml"] = tt.config
+			}
+
+			dir := repository(t, ".", files)
+
+			c, err := newChecker(t.Context(), dir, true, false)
+			if err != nil {
+				t.Fatalf("read the repository: %v", err)
+			}
+
+			var out bytes.Buffer
+
+			err = c.run(t.Context(), only("squawk"), &out)
+			if tt.want == "" {
+				if err != nil {
+					t.Fatalf("squawk: %v, want a pass\n%s", err, out.String())
+				}
+
+				return
+			}
+
+			if err == nil || !strings.Contains(out.String(), tt.want) {
+				t.Errorf("squawk: %v, want a failure with %q\n%s", err, tt.want, out.String())
+			}
 		})
 	}
 }

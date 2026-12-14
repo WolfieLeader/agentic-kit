@@ -53,7 +53,7 @@ func steps() []step {
 		{"hadolint", true, (*checker).dockerfiles},
 		{"checkmake", true, (*checker).makefiles},
 		{"squawk", true, (*checker).migrations},
-		{"migrations", true, (*checker).migrationSafety},
+		{"migration history", true, (*checker).migrationHistory},
 		{"sqlc", true, (*checker).sqlQueries},
 		{"buf", true, (*checker).protos},
 		{"go mod tidy", false, (*checker).tidy},
@@ -483,8 +483,23 @@ func output(ctx context.Context, dir, name string, args ...string) (string, erro
 
 // outputFrom is output for a command that reads its input.
 func outputFrom(ctx context.Context, dir, input, name string, args ...string) (string, error) {
+	stdout, stderr, err := command(ctx, dir, input, name, args...)
+	if err != nil {
+		said := strings.TrimSpace(strings.TrimSpace(stdout) + "\n" + strings.TrimSpace(stderr))
+		if said != "" {
+			return "", errors.New(said)
+		}
+
+		return "", fmt.Errorf("%s: %w", name, err)
+	}
+
+	return stdout, nil
+}
+
+// command runs a tool and returns what it wrote to each stream.
+func command(ctx context.Context, dir, input, name string, args ...string) (string, string, error) {
 	if _, err := exec.LookPath(name); err != nil {
-		return "", fmt.Errorf("%s is not installed: tools/README.md in the kit's repository lists the tools and how to install them", name)
+		return "", "", fmt.Errorf("%s is not installed: tools/README.md in the kit's repository lists the tools and how to install them", name)
 	}
 
 	// One buffer each: the two are written at the same time.
@@ -499,16 +514,12 @@ func outputFrom(ctx context.Context, dir, input, name string, args ...string) (s
 	// output open: the command has ended, and its verdict stands.
 	cmd.WaitDelay = leftRunning
 
-	if err := cmd.Run(); err != nil && !errors.Is(err, exec.ErrWaitDelay) {
-		said := strings.TrimSpace(strings.TrimSpace(stdout.String()) + "\n" + strings.TrimSpace(stderr.String()))
-		if said != "" {
-			return "", errors.New(said)
-		}
-
-		return "", fmt.Errorf("%s: %w", name, err)
+	err := cmd.Run()
+	if errors.Is(err, exec.ErrWaitDelay) {
+		err = nil
 	}
 
-	return stdout.String(), nil
+	return stdout.String(), stderr.String(), err
 }
 
 // tool runs a command in dir for its verdict alone.
@@ -662,7 +673,8 @@ func (c *checker) hasGoModTool(name string) bool {
 // secrets scans what is about to be committed in the fast run, and every
 // commit the repository holds in the full one.
 func (c *checker) secrets(ctx context.Context) error {
-	args := []string{"git", "--no-banner", "--no-color", "--redact", "--verbose"}
+	// A gitleaks:allow comment is not read: a false positive goes to .gitleaksignore.
+	args := []string{"git", "--no-banner", "--no-color", "--redact", "--verbose", "--ignore-gitleaks-allow"}
 	if c.fast {
 		args = append(args, "--pre-commit", "--staged")
 	}
@@ -695,57 +707,14 @@ func githubAction(file string) bool {
 	return strings.HasPrefix(file, ".github/actions/") && (base == "action.yml" || base == "action.yaml")
 }
 
+// zizmorInput is a file zizmor audits: a workflow, a composite action, or the
+// Dependabot configuration, whose updates need a cooldown.
+func zizmorInput(file string) bool {
+	return githubAction(file) || file == ".github/dependabot.yml" || file == ".github/dependabot.yaml"
+}
+
 func (c *checker) workflows(ctx context.Context) error {
 	return c.over(ctx, "workflow", workflow, "actionlint", "-no-color")
-}
-
-// zizmorIgnore matches inline zizmor suppression comments, which bypass the
-// reviewed zizmor.yml configuration file.
-var zizmorIgnore = regexp.MustCompile(`(?i)#\s*zizmor:\s*ignore\b`)
-
-// workflowAudit runs zizmor over workflows and composite actions without the
-// audits that ask GitHub, with strict input collection, and refuses inline
-// zizmor ignore comments.
-func (c *checker) workflowAudit(ctx context.Context) error {
-	files := c.matched(githubAction)
-	if len(files) == 0 {
-		return inapplicable("the repository has no workflow or GitHub action")
-	}
-
-	inlineErr := c.checkZizmorIgnores(files)
-	auditErr := c.over(ctx, "workflow or GitHub action", githubAction,
-		"zizmor", "--offline", "--strict-collection", "--no-progress", "--color", "never")
-
-	return errors.Join(inlineErr, auditErr)
-}
-
-func (c *checker) checkZizmorIgnores(files []string) error {
-	root, err := os.OpenRoot(c.repo)
-	if err != nil {
-		return fmt.Errorf("open the repository: %w", err)
-	}
-
-	var found []string
-
-	for _, file := range files {
-		data, readErr := root.ReadFile(file)
-		if readErr != nil {
-			return errors.Join(fmt.Errorf("read %s: %w", file, readErr), root.Close())
-		}
-
-		for i, line := range strings.Split(string(data), "\n") {
-			if zizmorIgnore.MatchString(line) {
-				found = append(found, fmt.Sprintf("%s:%d: inline zizmor ignore comment: move the exception to zizmor.yml", file, i+1))
-			}
-		}
-	}
-
-	closeErr := root.Close()
-	if len(found) > 0 {
-		return errors.Join(errors.New(strings.Join(found, "\n")), closeErr)
-	}
-
-	return closeErr
 }
 
 // shfmtBatch bounds each shfmt -f invocation so large repositories do not hit
@@ -793,7 +762,7 @@ func (c *checker) shell(ctx context.Context) error {
 		return err
 	}
 
-	return c.over(ctx, "shell script", script, "shellcheck", "--color=never")
+	return c.overJudged(ctx, "shell script", script, shellcheckIgnore, "shellcheck", "--color=never")
 }
 
 func (c *checker) shellFormat(ctx context.Context) error {
@@ -821,8 +790,10 @@ func (c *checker) dockerfiles(ctx context.Context) error {
 		return name == "Dockerfile" || strings.HasPrefix(name, "Dockerfile.") || strings.HasSuffix(name, ".Dockerfile")
 	}
 
-	// hadolint passes a file with findings of the levels info and style unless it is told not to.
-	return c.over(ctx, "Dockerfile", dockerfile, "hadolint", "--no-color", "--failure-threshold", "style")
+	// hadolint passes a file with findings of the levels info and style unless
+	// it is told not to. Its ignore comments are not read: an exception goes to
+	// .hadolint.yaml.
+	return c.overJudged(ctx, "Dockerfile", dockerfile, hadolintComment, "hadolint", "--no-color", "--failure-threshold", "style", "--disable-ignore-pragma")
 }
 
 func (c *checker) makefiles(ctx context.Context) error {
@@ -856,7 +827,7 @@ func (c *checker) markdown(ctx context.Context) error {
 		return inapplicable("the repository has no .rumdl.toml")
 	}
 
-	return c.over(ctx, "Markdown file", markdownFile, "rumdl", "check", "--no-cache")
+	return c.overJudged(ctx, "Markdown file", markdownFile, markdownIgnore, "rumdl", "check", "--no-cache")
 }
 
 func (c *checker) markdownFix(ctx context.Context) error {
@@ -917,19 +888,6 @@ func (c *checker) squawkConfig() string {
 	return os.DevNull
 }
 
-func (c *checker) migrations(ctx context.Context) error {
-	return c.over(ctx, "SQL migration", sqlMigration, "squawk", "--config", c.squawkConfig(), "--reporter", "gcc")
-}
-
-func (c *checker) migrationSafety(context.Context) error {
-	files := c.matched(sqlMigration)
-	if len(files) == 0 {
-		return inapplicable("the repository has no SQL migration")
-	}
-
-	return checkMigrations(c.repo, files)
-}
-
 func sqlcConfig(file string) bool {
 	base := path.Base(file)
 
@@ -954,6 +912,10 @@ func (c *checker) sqlQueries(ctx context.Context) error {
 	return errors.Join(problems...)
 }
 
+func protoFile(file string) bool {
+	return path.Ext(file) == ".proto"
+}
+
 func bufConfig(file string) bool {
 	return path.Base(file) == "buf.yaml"
 }
@@ -964,7 +926,7 @@ func (c *checker) protos(ctx context.Context) error {
 		return inapplicable("the repository has no buf.yaml")
 	}
 
-	var problems []error
+	problems := []error{c.judgeLines(c.matched(protoFile), bufIgnore)}
 
 	for _, file := range configs {
 		dir := filepath.Join(c.repo, filepath.FromSlash(path.Dir(file)))
@@ -1095,8 +1057,13 @@ func (c *checker) snapshot(ctx context.Context) (map[string]content, error) {
 	return files, root.Close()
 }
 
+// testZone is the local time zone the tests run in: 12:45 or 13:45 ahead of
+// UTC, so a test that reads local time as UTC, or as whole hours, fails on
+// every machine and not only on one abroad.
+const testZone = "Pacific/Chatham"
+
 func (c *checker) tests(ctx context.Context) error {
-	return tool(ctx, c.module, "go", "test", "-race", "-count=1", "-shuffle=on", "./...")
+	return tool(ctx, c.module, "go", "test", "-race", "-count=1", "-shuffle=on", "-exec", "env TZ="+testZone, "./...")
 }
 
 func (c *checker) dependencies(ctx context.Context) error {

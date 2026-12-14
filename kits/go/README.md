@@ -93,7 +93,7 @@ The class comes from a closed list, so a count means something: `go tool kit fin
 | `kit sync` | What `kit sync -check` catches, listed further down. | yes |
 | `golangci-lint` | A finding, or a golangci-lint that is not the release the kit pins. It waits for another golangci-lint that is running, such as an editor's. | yes |
 | `kit-vet` | A finding from the custom Go analyzers and upstream `x/tools` passes (`scannererr`, `sqlrowserr`, `timeequal`, `txscope`, `boundedio`, `httpclienttimeout`, `jsonduration`, `jsonv2omitempty`, `mainrootctx`, `pgxrowsaffected`, `shutdown`, `slogsafe`, `testclock`). It runs the project's `go.mod` tool, or else the `kit-vet` on `PATH`, and fails when there is neither (`go get -tool github.com/WolfieLeader/agentic-kit/kits/go/analyzers/cmd/kit-vet`). | yes |
-| `gitleaks` | A secret: in what is staged (fast), or in any commit of the repository. | yes |
+| `gitleaks` | A secret: in what is staged (fast), or in any commit `HEAD` holds, a removed one included. Other branches are left to their own runs, so the answer does not depend on which branches a clone has. | yes |
 | `typos` | A misspelled word, in any file, the ones whose name begins with a dot included. | yes |
 | `lychee` | A broken local Markdown link or heading anchor (runs offline). | yes |
 | `rumdl` | A Markdown lint issue (runs when the repository has `.rumdl.toml` or `rumdl.toml`). | yes |

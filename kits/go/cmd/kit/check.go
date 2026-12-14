@@ -671,12 +671,17 @@ func (c *checker) hasGoModTool(name string) bool {
 }
 
 // secrets scans what is about to be committed in the fast run, and every
-// commit the repository holds in the full one.
+// commit HEAD holds in the full one.
 func (c *checker) secrets(ctx context.Context) error {
 	// A gitleaks:allow comment is not read: a false positive goes to .gitleaksignore.
 	args := []string{"git", "--no-banner", "--no-color", "--redact", "--verbose", "--ignore-gitleaks-allow"}
 	if c.fast {
 		args = append(args, "--pre-commit", "--staged")
+	} else {
+		// gitleaks v8.30.1 reads every ref by default (--all, sources/git.go),
+		// so the answer would depend on which branches the clone has. Each
+		// branch's own run reads its commits.
+		args = append(args, "--log-opts=--full-history --diff-filter=tuxdb HEAD")
 	}
 
 	return tool(ctx, c.repo, "gitleaks", args...)

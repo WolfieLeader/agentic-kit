@@ -35,7 +35,8 @@ var (
 //   - //nolint comments that golangci-lint stretches over nodes beginning on
 //     the line below the comment group in its column;
 //   - //exhaustive:ignore and revive:disable comments, which bypass nolintlint;
-//   - //go:debug directives, which change runtime defaults that go.mod forbids.
+//   - //go:debug directives, which change runtime defaults that go.mod forbids;
+//   - //line directives, after which golangci-lint drops what it finds.
 func inspectFile(name string, source []byte, modulePath string) (comments, hidden []string) {
 	files := token.NewFileSet()
 
@@ -65,7 +66,7 @@ func inspectFile(name string, source []byte, modulePath string) (comments, hidde
 		below, stretched := ends[place{last + 1, start.Column}]
 
 		for _, comment := range group.List {
-			if msg := refuseComment(name, comment, files.Position(comment.Pos()).Line, last, below, stretched); msg != "" {
+			if msg := refuseComment(name, comment, files.Position(comment.Pos()), last, below, stretched); msg != "" {
 				comments = append(comments, msg)
 			}
 		}
@@ -75,11 +76,19 @@ func inspectFile(name string, source []byte, modulePath string) (comments, hidde
 }
 
 // refuseComment returns why a comment is refused, or "".
-func refuseComment(name string, comment *ast.Comment, line, last, below int, stretched bool) string {
-	raw := comment.Text
+func refuseComment(name string, comment *ast.Comment, at token.Position, last, below int, stretched bool) string {
+	raw, line := comment.Text, at.Line
 	if reviveDirective.MatchString(commentBody(raw)) {
 		return fmt.Sprintf("%s:%d: revive:disable skips revive without a reason: use //nolint:revive // <reason> on its line, or an exception in %s",
 			name, line, kit.ProjectFile)
+	}
+
+	// A line directive is a //line comment at the start of a line, or a
+	// /*line comment anywhere (go/scanner). golangci-lint v2.16.0 drops the
+	// findings it places outside a .go file (pkg/result/processors/invalid_issue.go).
+	if strings.HasPrefix(raw, "/*line ") || strings.HasPrefix(raw, "//line ") && at.Column == 1 {
+		return fmt.Sprintf("%s:%d: a line directive places the code below it in another file, and golangci-lint drops "+
+			"the findings outside a .go file: remove it", name, line)
 	}
 
 	if !strings.HasPrefix(raw, "//") {

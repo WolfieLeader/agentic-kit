@@ -2,6 +2,7 @@ package main
 
 import (
 	"bytes"
+	"cmp"
 	"context"
 	"crypto/sha256"
 	"encoding/json/v2"
@@ -614,6 +615,24 @@ func (c *checker) over(ctx context.Context, what string, match func(string) bool
 	return tool(ctx, c.repo, name, append(args, files...)...)
 }
 
+// noSettings is what a step names as a tool's settings file when the
+// repository has none: the step writes settings that set nothing on the
+// tool's standard input. A tool that finds no file of the project goes on to
+// one of the user's, outside the repository.
+const noSettings = "/dev/stdin"
+
+// topFile returns the first of the names that is a file at the top of the
+// repository, with ./ before it, or "".
+func (c *checker) topFile(names ...string) string {
+	for _, name := range names {
+		if slices.Contains(c.files, name) {
+			return "./" + name
+		}
+	}
+
+	return ""
+}
+
 func (c *checker) synced(context.Context) error {
 	return c.runSync(true)
 }
@@ -849,8 +868,20 @@ func (c *checker) secrets(ctx context.Context) error {
 // spelling hands typos the list of files: by itself it walks the folder and
 // leaves out every file and folder whose name begins with a dot. With
 // --force-exclude the project's typos.toml still takes files out.
+//
+// For each file, typos v1.53.0 reads the settings of the nearest folder above
+// it with a typos.toml, _typos.toml or .typos.toml, or a Cargo.toml or
+// pyproject.toml that has a typos section, even above the repository
+// (crates/typos-cli/src/config.rs, policy.rs): settings in a folder below
+// replace the repository's for its files. With --isolated it reads none of
+// them, and the step names the file at the top.
 func (c *checker) spelling(ctx context.Context) error {
-	_, err := outputFrom(ctx, c.repo, strings.Join(c.files, "\n"), "typos", "--format", "brief", "--force-exclude", "--file-list", "-")
+	args := []string{"--format", "brief", "--force-exclude", "--isolated", "--file-list", "-"}
+	if config := c.topFile("typos.toml", "_typos.toml", ".typos.toml", "Cargo.toml", "pyproject.toml"); config != "" {
+		args = append(args, "--config", config)
+	}
+
+	_, err := outputFrom(ctx, c.repo, strings.Join(c.files, "\n"), "typos", args...)
 
 	return err
 }
@@ -1218,35 +1249,152 @@ func (s actionStep) check(ctx context.Context, dir string) error {
 	return errors.New(strings.Join(problems, "\n"))
 }
 
-func (c *checker) dockerfiles(ctx context.Context) error {
-	dockerfile := func(file string) bool {
-		name := path.Base(file)
+// dockerfile matches the names hadolint is given to lint: every name that
+// begins with Dockerfile (docs/INTEGRATION.md, v2.16.1) or Containerfile,
+// which its pre-commit hook lints too, up to a dot, a dash or an underscore,
+// and one that ends in .Dockerfile, the name Docker's documentation gives a
+// second Dockerfile, or .containerfile, in any letter case.
+// <name>.dockerignore is the ignore file of a Dockerfile.
+func dockerfile(file string) bool {
+	name := path.Base(file)
+	lower := strings.ToLower(name)
 
-		return name == "Dockerfile" || strings.HasPrefix(name, "Dockerfile.") || strings.HasSuffix(name, ".Dockerfile")
+	if strings.HasSuffix(lower, ".dockerignore") {
+		return false
 	}
+
+	for _, prefix := range []string{"Dockerfile", "Containerfile"} {
+		if rest, found := strings.CutPrefix(name, prefix); found && (rest == "" || strings.IndexByte(".-_", rest[0]) >= 0) {
+			return true
+		}
+	}
+
+	return strings.HasSuffix(lower, ".dockerfile") || strings.HasSuffix(lower, ".containerfile")
+}
+
+// dockerfiles runs hadolint with the settings file at the top of the
+// repository alone. Without -c it reads one in the folder it runs in, and
+// then the user's own (src/Hadolint/Config/Configfile.hs, v2.16.1).
+func (c *checker) dockerfiles(ctx context.Context) error {
+	files := c.matched(dockerfile)
+	if len(files) == 0 {
+		return inapplicable("the repository has no Dockerfile")
+	}
+
+	config := c.topFile(".hadolint.yaml", ".hadolint.yml")
+	if config != "" {
+		if err := c.hadolintSettings(config); err != nil {
+			return err
+		}
+	}
+
+	judged := c.judgeLines(files, hadolintComment)
 
 	// hadolint passes a file with findings of the levels info and style unless
 	// it is told not to. Its ignore comments are not read: an exception goes to
 	// .hadolint.yaml.
-	return c.overJudged(ctx, "Dockerfile", dockerfile, hadolintComment, "hadolint", "--no-color", "--failure-threshold", "style", "--disable-ignore-pragma")
-}
-
-func (c *checker) makefiles(ctx context.Context) error {
-	makefile := func(file string) bool {
-		name := path.Base(file)
-
-		return name == "Makefile" || name == "GNUmakefile" || path.Ext(name) == ".mk"
+	args := []string{"--no-color", "--failure-threshold", "style", "--disable-ignore-pragma", "--config", cmp.Or(config, noSettings)}
+	for _, file := range files {
+		args = append(args, "./"+file)
 	}
 
-	return c.over(ctx, "Makefile", makefile, "checkmake")
+	// An empty file is no YAML to hadolint: settings that set nothing are {}.
+	found, warned, err := execute(ctx, c.repo, "{}", nil, "hadolint", args...)
+	if err != nil {
+		return errors.Join(judged, failure(found, warned, err))
+	}
+
+	// hadolint prints a settings file it cannot parse, and lints without it (app/Main.hs).
+	if strings.Contains(warned, "Error parsing your config file") {
+		return errors.Join(judged, fmt.Errorf("hadolint cannot parse %s and ran without it: fix the file\n%s", config, strings.TrimSpace(warned)))
+	}
+
+	return judged
+}
+
+// hadolintSettings refuses the settings with which hadolint can pass a
+// Dockerfile that breaks a rule: no-fail, and a format, since the codeclimate
+// and codacy ones exit 0 (app/Main.hs, v2.16.1) and the formats of the file
+// add to the one on the command line (src/Hadolint/Config/Configuration.hs).
+func (c *checker) hadolintSettings(config string) error {
+	data, err := c.read(config)
+	if err != nil {
+		return err
+	}
+
+	var settings map[string]any
+	if err = yaml.Unmarshal(data, &settings); err != nil {
+		return fmt.Errorf("parse %s: %w", config, err)
+	}
+
+	var refused []string
+
+	for _, key := range []string{"no-fail", "format", "formats"} {
+		if _, is := settings[key]; is {
+			refused = append(refused, fmt.Sprintf("%s: %s can make hadolint pass a Dockerfile that breaks a rule: remove it", config, key))
+		}
+	}
+
+	if len(refused) > 0 {
+		return errors.New(strings.Join(refused, "\n"))
+	}
+
+	return nil
+}
+
+// read reads a file of the repository.
+func (c *checker) read(name string) ([]byte, error) {
+	root, err := os.OpenRoot(c.repo)
+	if err != nil {
+		return nil, fmt.Errorf("open the repository: %w", err)
+	}
+
+	data, err := root.ReadFile(name)
+	if err != nil {
+		return nil, errors.Join(fmt.Errorf("read %s: %w", name, err), root.Close())
+	}
+
+	return data, root.Close()
+}
+
+// makefile matches the names checkmake's documentation lints (README.md,
+// v0.3.2): the three GNU make reads by itself, and included .mk and .make files.
+func makefile(file string) bool {
+	name := path.Base(file)
+
+	return name == "Makefile" || name == "makefile" || name == "GNUmakefile" || path.Ext(name) == ".mk" || path.Ext(name) == ".make"
+}
+
+// makefiles runs checkmake with checkmake.ini at the top of the repository
+// alone: without one it reads $HOME/checkmake.ini (cmd/checkmake/main.go,
+// v0.3.2).
+func (c *checker) makefiles(ctx context.Context) error {
+	return c.over(ctx, "Makefile", makefile, "checkmake", "--config", cmp.Or(c.topFile("checkmake.ini"), noSettings))
 }
 
 func markdownFile(file string) bool {
 	return path.Ext(file) == ".md"
 }
 
+// links runs lychee with lychee.toml at the top of the repository alone:
+// without --config it reads the first of lychee.toml, Cargo.toml,
+// pyproject.toml and package.json that holds its settings
+// (lychee-bin/src/main.rs, config/loaders/mod.rs, v0.24.2). lychee reads a
+// path with a glob character as a pattern, and one that matches nothing is
+// only a warning (lychee-lib/src/types/input/source.rs), so each path is
+// escaped.
 func (c *checker) links(ctx context.Context) error {
-	return c.over(ctx, "Markdown file", markdownFile, "lychee", "--offline", "--no-progress", "--mode", "plain", "--include-fragments")
+	files := c.matched(markdownFile)
+	if len(files) == 0 {
+		return inapplicable("the repository has no Markdown file")
+	}
+
+	args := []string{"--config", cmp.Or(c.topFile("lychee.toml"), noSettings), "--offline", "--no-progress", "--mode", "plain", "--include-fragments"}
+	for _, file := range files {
+		args = append(args, "./"+globEscaper.Replace(file))
+	}
+
+	return tool(ctx, c.repo, "lychee", args...)
 }
 
 func (c *checker) hasRumdlConfig() bool {
@@ -1262,7 +1410,9 @@ func (c *checker) markdown(ctx context.Context) error {
 		return inapplicable("the repository has no .rumdl.toml")
 	}
 
-	return c.overJudged(ctx, "Markdown file", markdownFile, markdownIgnore, "rumdl", "check", "--no-cache")
+	// rumdl drops a rule it does not know, such as an unknown name under
+	// enable, with a warning and passes (src/cli_types.rs, v0.4.1).
+	return c.overJudged(ctx, "Markdown file", markdownFile, markdownIgnore, "rumdl", "check", "--no-cache", "--deny-config-warnings")
 }
 
 func (c *checker) markdownFix(ctx context.Context) error {
@@ -1323,16 +1473,18 @@ func (c *checker) squawkConfig() string {
 	return os.DevNull
 }
 
+// sqlcConfig matches the files sqlc reads its settings from
+// (internal/cmd/generate.go, v1.31.1).
 func sqlcConfig(file string) bool {
 	base := path.Base(file)
 
-	return base == "sqlc.yaml" || base == "sqlc.yml"
+	return base == "sqlc.yaml" || base == "sqlc.yml" || base == "sqlc.json"
 }
 
 func (c *checker) sqlQueries(ctx context.Context) error {
 	configs := c.matched(sqlcConfig)
 	if len(configs) == 0 {
-		return inapplicable("the repository has no sqlc.yaml")
+		return inapplicable("the repository has no sqlc.yaml, sqlc.yml or sqlc.json")
 	}
 
 	var problems []error
@@ -1363,12 +1515,28 @@ func (c *checker) protos(ctx context.Context) error {
 
 	problems := []error{c.judgeLines(c.matched(protoFile), bufIgnore)}
 
+	// buf reads only the files of a module of its buf.yaml.
+	listed := map[string]bool{}
+
 	for _, file := range configs {
 		dir := filepath.Join(c.repo, filepath.FromSlash(path.Dir(file)))
 		problems = append(problems,
 			tool(ctx, dir, "buf", "lint"),
 			tool(ctx, dir, "buf", "format", "-d", "--exit-code"),
 		)
+
+		files, err := output(ctx, dir, "buf", "ls-files")
+		problems = append(problems, err)
+
+		for line := range strings.Lines(files) {
+			listed[path.Join(path.Dir(file), filepath.ToSlash(strings.TrimSpace(line)))] = true
+		}
+	}
+
+	for _, file := range c.matched(protoFile) {
+		if !listed[file] {
+			problems = append(problems, fmt.Errorf("%s: is in no module of a buf.yaml, so buf neither lints nor formats it: add its folder to a module", file))
+		}
 	}
 
 	return errors.Join(problems...)

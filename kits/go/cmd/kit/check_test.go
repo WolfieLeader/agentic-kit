@@ -289,6 +289,109 @@ func TestCheckAllowsReasonedExceptions(t *testing.T) {
 	}
 }
 
+// TestCheckReadsWhatTheToolsRead plants, one at a time, an input that a tool
+// reads and the step used to pass over: a file under a name the step did not
+// match, or settings from outside the files the project reviews. Each step
+// must fail on it, and pass on the project's own settings.
+func TestCheckReadsWhatTheToolsRead(t *testing.T) {
+	const (
+		// latest breaks DL3007.
+		latest = "FROM ubuntu:latest\nCOPY app /app\nENTRYPOINT [\"/app\"]\n"
+		// targetless has no all, clean or test target, and declares no phony one.
+		targetless = "build:\n\tgo build ./...\n"
+		makeQuiet  = "[minphony]\ndisabled = true\n[phonydeclared]\ndisabled = true\n"
+		brokenLink = "# app\n\nSee [missing](./nope.md).\n"
+		// The word is misspelled here in two halves, so that this file has no misspelling.
+		misspelled = "rec" + "ieves"
+	)
+
+	tests := []struct {
+		name, step string
+		// files are written into the repository, home into the user's
+		// folder, and above into the folder that holds the repository.
+		files, home, above map[string]string
+		fails              bool
+	}{
+		{name: "a Containerfile", step: "hadolint", files: map[string]string{"Containerfile": latest}, fails: true},
+		{name: "a Dockerfile with a suffix", step: "hadolint", files: map[string]string{"deploy/Dockerfile-prod": latest}, fails: true},
+		{name: "a .dockerfile", step: "hadolint", files: map[string]string{"deploy/api.dockerfile": latest}, fails: true},
+		{name: "the ignore file of a Dockerfile", step: "hadolint", files: map[string]string{"Dockerfile.dockerignore": "*\n!app\n"}},
+		{name: "a source file named for Dockerfiles", step: "hadolint", files: map[string]string{"src/DockerfileBuilder.java": "class DockerfileBuilder {}\n"}},
+		{name: "the user's hadolint settings", step: "hadolint", home: map[string]string{".hadolint.yaml": "ignored: [DL3007]\n"}, files: map[string]string{"Dockerfile": latest}, fails: true},
+		{name: "hadolint told not to fail", step: "hadolint", files: map[string]string{".hadolint.yaml": "no-fail: true\n", "Dockerfile": latest}, fails: true},
+		{name: "a hadolint format that passes", step: "hadolint", files: map[string]string{".hadolint.yaml": "format: codeclimate\n", "Dockerfile": latest}, fails: true},
+		{
+			name: "hadolint settings it cannot parse", step: "hadolint", fails: true,
+			files: map[string]string{
+				".hadolint.yaml": "trustedRegistries: docker.io\n",
+				"Dockerfile":     "FROM example.com/app:1.0\nCOPY app /app\nENTRYPOINT [\"/app\"]\n",
+			},
+		},
+		{name: "the project's hadolint settings", step: "hadolint", files: map[string]string{".hadolint.yaml": "ignored: [DL3007]\n", "Dockerfile": latest}},
+		{name: "a makefile", step: "checkmake", files: map[string]string{"tools/makefile": targetless}, fails: true},
+		{name: "a .make file", step: "checkmake", files: map[string]string{"tools/rules.make": targetless}, fails: true},
+		{name: "the user's checkmake settings", step: "checkmake", home: map[string]string{"checkmake.ini": makeQuiet}, files: map[string]string{"Makefile": targetless}, fails: true},
+		{name: "the project's checkmake settings", step: "checkmake", files: map[string]string{"checkmake.ini": makeQuiet, "Makefile": targetless}},
+		{
+			name: "a sqlc.json", step: "sqlc", fails: true,
+			files: map[string]string{
+				"db/sqlc.json":  `{"version": "2", "sql": [{"engine": "postgresql", "schema": "schema.sql", "queries": "query.sql", "gen": {"go": {"package": "db", "out": "gen"}}}]}`,
+				"db/schema.sql": "CREATE TABLE users (id bigserial PRIMARY KEY);\n",
+				"db/query.sql":  "-- name: GetUser :one\nSELECT missing_col FROM users;\n",
+			},
+		},
+		{name: "a path lychee reads as a pattern", step: "lychee", files: map[string]string{"app/[locale]/README.md": brokenLink}, fails: true},
+		{name: "lychee settings in package.json", step: "lychee", files: map[string]string{"package.json": `{"lychee": {"exclude_path": ["README.md"]}}`, "README.md": brokenLink}, fails: true},
+		{name: "the project's lychee settings", step: "lychee", files: map[string]string{"lychee.toml": "exclude_path = [\"README.md\"]\n", "README.md": brokenLink}},
+		{name: "a rule rumdl does not know", step: "rumdl", files: map[string]string{".rumdl.toml": "[global]\nenable = [\"MD999\"]\n", "README.md": "# app\n\n### Skipped heading level\n"}, fails: true},
+		{name: "a proto file outside every module", step: "buf", files: map[string]string{"api/legacy/b.proto": "syntax = \"proto3\";\n\npackage legacy;\n\nmessage bad_name {\n  string Foo = 1;\n}\n"}, fails: true},
+		{name: "typos settings in a folder below", step: "typos", files: map[string]string{"sub/pyproject.toml": "[tool.typos.default]\ncheck-file = false\n", "sub/a.txt": misspelled + "\n"}, fails: true},
+		{name: "typos settings above the repository", step: "typos", above: map[string]string{"_typos.toml": "[default]\ncheck-file = false\n"}, files: map[string]string{"a.txt": misspelled + "\n"}, fails: true},
+		{name: "the project's typos settings", step: "typos", files: map[string]string{"_typos.toml": "[default.extend-words]\n" + misspelled + " = \"" + misspelled + "\"\n", "a.txt": misspelled + "\n"}},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			alone(t)
+
+			// hadolint looks in the user's folder and its .config folder.
+			home := t.TempDir()
+			t.Setenv("HOME", home)
+			t.Setenv("XDG_CONFIG_HOME", filepath.Join(home, ".config"))
+
+			dir := repository(t, ".", passing())
+
+			for name, content := range tt.home {
+				write(t, home, name, content)
+			}
+
+			for name, content := range tt.above {
+				write(t, filepath.Dir(dir), name, content)
+			}
+
+			for name, content := range tt.files {
+				write(t, dir, name, content)
+			}
+
+			c, err := newChecker(t.Context(), dir, true, false)
+			if err != nil {
+				t.Fatalf("read the repository: %v", err)
+			}
+
+			var out bytes.Buffer
+
+			err = c.run(t.Context(), only(tt.step), &out)
+
+			switch got := failures(out.String()); {
+			case tt.fails && (err == nil || !slices.Equal(got, []string{tt.step})):
+				t.Errorf("the step passed: %v\n%s", err, out.String())
+			case !tt.fails && (err != nil || !strings.Contains(out.String(), "ok    "+tt.step)):
+				t.Errorf("the step did not pass: %v\n%s", err, out.String())
+			}
+		})
+	}
+}
+
 // only returns the steps with the given names.
 func only(names ...string) []step {
 	return slices.DeleteFunc(steps(), func(s step) bool { return !slices.Contains(names, s.name) })

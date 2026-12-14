@@ -147,7 +147,8 @@ var squawkIncluded = []string{
 const newestPostgres = "19.0"
 
 // globEscaper escapes what the glob crate reads as a pattern, the way its
-// Pattern::escape does (src/lib.rs at v0.3.3, the release squawk locks).
+// Pattern::escape does (src/lib.rs at v0.3.3, the release squawk and lychee
+// lock).
 var globEscaper = strings.NewReplacer("?", "[?]", "*", "[*]", "[", "[[]", "]", "[]]")
 
 // setsPostgres is a pg_version line in .squawk.toml: the release of the

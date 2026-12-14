@@ -84,7 +84,7 @@ A kit is opinionated about every job a project hires a dependency or a provider 
 
 Two rules shape every pick:
 
-- **The platform first.** The language's standard library or the platform's built-in when it does the job (Go `log/slog`, Web APIs on Workers). On a platform, its own SDK, binding and CLI, not a compatibility layer: the R2 binding on Cloudflare, not the AWS S3 SDK pointed at R2; the `cf` CLI where it covers the job, not wrangler.
+- **The platform first.** The language's standard library or the platform's built-in when it does the job (Go `log/slog`, Web APIs on Workers). On a platform, its own SDK, binding and CLI, not a compatibility layer: the R2 binding on Cloudflare, not the AWS S3 SDK pointed at R2 (the binding "cannot generate presigned URLs", so presigning alone takes an S3 signer: [R2 docs](https://developers.cloudflare.com/r2/api/s3/presigned-urls/)); the `cf` CLI where it covers the job, not wrangler. Both CLIs send telemetry unless told not to, so the kit sets `DO_NOT_TRACK=1` for `cf` and `WRANGLER_SEND_METRICS=false` for wrangler ([cf](https://developers.cloudflare.com/cf/environment-variables/), [wrangler](https://developers.cloudflare.com/workers/wrangler/system-environment-variables/)).
 - **No layer that is not needed.** OpenTelemetry only where a project needs it: one vendor with a native SDK, or the standard library writing JSON logs a backend ingests, needs no OpenTelemetry.
 
 This holds for every kit, not only TypeScript. The Go kit's picks and bans are in [its README](kits/go/README.md) (the stack, and choices such as valkey-go or go-redis by server). Docker, Kubernetes, Terraform, SQL, CI and the rest each get a picks table from their atlas. A job with no pick is a gap to settle, not a free choice.

@@ -68,7 +68,7 @@ type call struct {
 	// command; input is that text when the command holds it.
 	stdin bool
 	input string
-	// quiet reports that standard output goes to a pipe or a file.
+	// quiet reports that standard output goes to a pipe, a file, or a $( ).
 	quiet bool
 }
 
@@ -155,7 +155,11 @@ func (c *checker) walk(node syntax.Node) {
 
 			return false
 		case *syntax.CmdSubst:
+			// $( ) captures what it prints, unless echo or printf prints that.
+			quiet := c.quiet
+			c.quiet = !c.printing
 			c.scoped(n.Stmts...)
+			c.quiet = quiet
 
 			return false
 		case *syntax.ProcSubst:
@@ -241,6 +245,12 @@ func (c *checker) stmt(s *syntax.Stmt) {
 		defer func() { c.st = saved }()
 	}
 
+	// The statements in a { } or ( ) whose output goes to a pipe or a file
+	// are quiet too.
+	quiet, printing := c.quiet, c.printing
+	defer func() { c.quiet, c.printing = quiet, printing }()
+
+	c.quiet, c.printing = quiet || c.feeds[s] || slices.ContainsFunc(s.Redirs, toFile), false
 	for _, r := range s.Redirs {
 		c.walkWords(r.Word, r.Hdoc)
 	}
@@ -251,7 +261,12 @@ func (c *checker) stmt(s *syntax.Stmt) {
 			c.walkAssign(a)
 		}
 
+		// echo or printf, run alone or by a wrapper such as sudo, prints its words.
+		c.printing = !c.quiet && slices.ContainsFunc(cmd.Args, func(w *syntax.Word) bool {
+			return slices.Contains([]string{"echo", "printf"}, filepath.Base(w.Lit()))
+		})
 		c.walkWords(cmd.Args...)
+		c.printing = false
 
 		if c.err == nil {
 			c.fail(c.call(s, cmd))
@@ -305,7 +320,7 @@ func (c *checker) call(s *syntax.Stmt, ce *syntax.CallExpr) error {
 	}
 
 	input, piped := c.piped[s]
-	k := &call{vars: vars, dir: c.st.dir, stdin: piped, input: input, quiet: c.feeds[s]}
+	k := &call{vars: vars, dir: c.st.dir, stdin: piped, input: input, quiet: c.quiet}
 	for _, w := range ce.Args {
 		k.argv = append(k.argv, c.fields(w)...)
 	}
@@ -575,7 +590,6 @@ func (c *checker) redirects(s *syntax.Stmt, k *call) error {
 		}
 
 		if slices.Contains(writeOps, r.Op) {
-			k.quiet = k.quiet || r.N == nil || r.N.Value == "1"
 			p, ok := c.literal(r.Word)
 			if err := c.wrote("a redirect", k.dir, []word{{s: p, known: ok}}); err != nil {
 				return err
@@ -595,6 +609,11 @@ var (
 	}
 	inputOps = []syntax.RedirOperator{syntax.RdrIn, syntax.RdrInOut, syntax.Hdoc, syntax.DashHdoc, syntax.WordHdoc}
 )
+
+// toFile reports whether r sends standard output to a file.
+func toFile(r *syntax.Redirect) bool {
+	return slices.Contains(writeOps, r.Op) && (r.N == nil || r.N.Value == "1")
+}
 
 // hdoc returns the text of a here-document, without expanding it.
 func hdoc(w *syntax.Word) string {

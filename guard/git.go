@@ -257,6 +257,8 @@ func (c *checker) gitSub(dir, sub string, a []word) error {
 		return gitConfig(a)
 	case sub == "add":
 		return c.gitAdd(dir, a)
+	case sub == "rm" && flag(a, "r", "") && !hasWord(a, "--cached") && slices.ContainsFunc(ops, agentDir):
+		return deny(famSelf, "git rm -r of a .claude or .codex folder deletes the settings that run the guard; ask the user to change it")
 	}
 
 	return nil

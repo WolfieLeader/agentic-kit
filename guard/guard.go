@@ -145,6 +145,10 @@ type checker struct {
 	// text an echo writes to it; feeds holds those that write to a pipe.
 	piped map[*syntax.Stmt]string
 	feeds map[*syntax.Stmt]bool
+	// quiet reports that the output of the statement being walked goes to
+	// a pipe, a file, or a $( ) instead of the terminal; printing, that the
+	// words being walked are ones echo or printf prints there.
+	quiet, printing bool
 }
 
 func newChecker(ctx context.Context, opts Options) *checker {

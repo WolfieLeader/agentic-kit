@@ -282,8 +282,9 @@ func copies(k *call) (srcs, dsts []word) {
 const everyVar = "prints every variable, tokens included; print a variable that holds no secret by name, as in printenv HOME"
 
 var (
-	// secretVar matches the names of variables that hold secrets.
-	secretVar = regexp.MustCompile(`(?i)(TOKEN|SECRET|PASSWORD|PASSWD|API_?KEY|PRIVATE_KEY|CREDENTIAL|DATABASE_URL)`)
+	// secretVar matches the names of variables that hold secrets: a word
+	// that ends the name or comes before an _, so not MAX_TOKENS.
+	secretVar = regexp.MustCompile(`(?i)(TOKEN|SECRET|PASSWORD|PASSWD|API_?KEY|PRIVATE_KEY|CREDENTIALS?|DATABASE_URL)(_|$)`)
 	// paramRef finds $NAME and ${NAME…} in a word's source. ${NAME:+x}
 	// and ${NAME+x} print x, and ${#NAME} a length.
 	paramRef = regexp.MustCompile(`\$(?:(\w+)|\{(\w+)(:?\+)?)`)

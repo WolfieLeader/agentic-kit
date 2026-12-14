@@ -154,7 +154,8 @@ func (c *checker) tree(dir, p string) (why string, local bool) {
 	case ".git":
 		return "the repository's history", false
 	case ".claude", ".codex":
-		return "the agent's settings", false
+		// A narrowed find, as find .claude -name '*.tmp' -delete, passes.
+		return "the agent's settings", true
 	}
 
 	full := abs(dir, p)
@@ -184,6 +185,14 @@ func (c *checker) tree(dir, p string) (why string, local bool) {
 	}
 
 	return "", false
+}
+
+// agentDir reports whether w names a .claude or .codex folder, which
+// holds the settings that run the guard.
+func agentDir(w word) bool {
+	b := filepath.Base(w.s)
+
+	return w.known && (b == ".claude" || b == ".codex")
 }
 
 // writes checks the files a program writes or deletes: rm, mv, cp, ln,

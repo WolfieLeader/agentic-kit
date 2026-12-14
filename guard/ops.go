@@ -52,9 +52,10 @@ var credRules = []opRule{
 	{"docker-compose", "config", "", composeNames, whyCred},
 }
 
-// composeNames are the docker compose config options that print names
-// instead of the resolved file (docker compose config --help).
-const composeNames = "--services|--volumes|--images|--profiles|--networks|--models|-q|--quiet"
+// composeNames are the docker compose config options that print names,
+// or write a file, instead of printing the resolved file (docker compose
+// config --help).
+const composeNames = "--services|--volumes|--images|--profiles|--networks|--models|-q|--quiet|-o|--output"
 
 var opRules = []opRule{
 	{"terraform tofu terragrunt", "apply|destroy|import|taint|force-unlock|state rm|state mv|state push|workspace delete|" +
@@ -95,7 +96,7 @@ var opRules = []opRule{
 	{"cargo gem", "yank", "", "", whyRelease},
 	{"changeset lerna", "publish", "", "", whyPublish},
 	{"mvn mvnw", "deploy", "", "", whyPublish},
-	{"gradle gradlew", "publish", "", "-m|--dry-run", whyPublish},
+	{"gradle gradlew", "publish|*:publish", "", "-m|--dry-run", whyPublish},
 	{"dotnet", "nuget push", "", "", whyPublish},
 	{"helm", "push", "", "", whyPublish},
 	{"twine", "upload", "", "", whyPublish},
@@ -138,7 +139,7 @@ const (
 	cloudValues = "--profile --region --output --endpoint-url --query --project --format --subscription -g --resource-group " +
 		"--account --zone"
 	mvnValues    = "-P -pl -f -s -gs -T -rf -D -l"
-	gradleValues = "-p --project-dir -x --exclude-task -I --init-script -g --gradle-user-home -F -M --console --include-build"
+	gradleValues = "-p --project-dir -x --exclude-task -I --init-script -g --gradle-user-home -F -M --console --include-build --task"
 )
 
 // toolValues are the global options of a tool whose value is the next word.
@@ -154,6 +155,7 @@ var toolValues = map[string]string{
 	"redis-cli": "-h -p -s -a -u -n --user --pass", "dropdb": "-h --host -p --port -U --username", "gsutil": "-h -i -o -u",
 	"alembic": "-c --config -n --name -x", "helmfile": "-e --environment -f --file -l --selector", "wrangler": "-c --config -e --env",
 	"mvn": mvnValues, "mvnw": mvnValues, "gradle": gradleValues, "gradlew": gradleValues,
+	"dbmate": "-e --env -u --url -d --migrations-dir -s --schema-file",
 }
 
 // opsRule returns the rule for an infrastructure, deploy, publish,
@@ -180,7 +182,9 @@ func opsRule(name string) func(*checker, *call) error {
 }
 
 // table checks a tool against the rule tables. A subcommand counts at
-// the first operand, or goose's third, or any of mvn's and gradle's.
+// the first operand, or goose's third, or any of mvn's, gradle's, and
+// yarn's, as in yarn workspace app npm publish. A credential printed to a
+// pipe, a file, or a $( ) passes.
 func (c *checker) table(k *call) error {
 	name, a := k.name(), k.args()
 	if isHelp(k) {
@@ -196,13 +200,14 @@ func (c *checker) table(k *call) error {
 		}
 	case "goose":
 		n = 3 // goose DRIVER DBSTRING down
-	case "mvn", "mvnw", "gradle", "gradlew":
+	case "mvn", "mvnw", "gradle", "gradlew", "yarn":
 		n = len(ops) // mvn clean deploy runs each phase
 	}
 
 	for _, t := range opTables {
 		for _, r := range t.rules {
-			if !slices.Contains(strings.Fields(r.tools), name) || r.need != "" && !hasOpt(a, r.need) || r.unless != "" && hasOpt(a, r.unless) {
+			if !slices.Contains(strings.Fields(r.tools), name) || r.need != "" && !hasOpt(a, r.need) || r.unless != "" && hasOpt(a, r.unless) ||
+				t.family == famSecrets && k.quiet {
 				continue
 			}
 
@@ -329,8 +334,10 @@ func (c *checker) cloud(k *call) error {
 		return err
 	}
 
+	// aws runs help for a command that ends in help (docs.aws.amazon.com
+	// /cli/latest/userguide/cli-usage-help.html).
 	name, ops := k.name(), toolOps(k)
-	if len(ops) < 2 || slices.Contains(localGroups[name], ops[0]) {
+	if len(ops) < 2 || slices.Contains(localGroups[name], ops[0]) || name == "aws" && ops[len(ops)-1] == "help" {
 		return nil
 	}
 
@@ -348,9 +355,9 @@ func (c *checker) cloud(k *call) error {
 	}
 
 	for i, w := range ops[1:end] {
-		// An operation that runs a query reads, as athena start-query-execution does.
+		// An operation that starts a query reads, as athena start-query-execution does.
 		verb, _, _ := strings.Cut(w, "-")
-		if slices.Contains(reading, verb) || strings.Contains(w, "query") {
+		if slices.Contains(reading, verb) || verb == "start" && strings.Contains(w, "query") {
 			return nil
 		}
 

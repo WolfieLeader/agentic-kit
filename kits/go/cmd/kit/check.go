@@ -87,13 +87,15 @@ type checker struct {
 	repo string
 	// files are the files of the repository that git does not ignore, with
 	// forward slashes, relative to repo. symlinks are its symbolic links, which
-	// files leaves out, folders the folders git lists as one entry, submodules
-	// and repositories of their own, and linked the names files and links take
-	// in the folders links point to.
+	// files leaves out, folders its submodules and repositories of their own,
+	// which git lists as one entry, linked the names files, links and folders
+	// take in the folders links point to, and loops the links among those that
+	// point at a folder that holds them, which are not followed.
 	files    []string
 	symlinks []string
 	folders  []string
 	linked   []string
+	loops    []string
 	// shellScripts caches the repository's shell scripts once discovered.
 	shellScripts []string
 	scriptsFound bool
@@ -195,7 +197,12 @@ func newChecker(ctx context.Context, dir string, fast, quiet bool) (*checker, er
 // through linked folders. A file that is tracked and deleted from the folder is
 // left out.
 func (c *checker) list(ctx context.Context) error {
-	listed, err := output(ctx, c.repo, "git", "ls-files", "-z", "--cached", "--others", "--exclude-standard")
+	tracked, err := output(ctx, c.repo, "git", "ls-files", "-z", "--stage")
+	if err != nil {
+		return fmt.Errorf("list the repository's files: %w", err)
+	}
+
+	untracked, err := output(ctx, c.repo, "git", "ls-files", "-z", "--others", "--exclude-standard")
 	if err != nil {
 		return fmt.Errorf("list the repository's files: %w", err)
 	}
@@ -207,17 +214,23 @@ func (c *checker) list(ctx context.Context) error {
 
 	c.files, c.symlinks, c.folders = c.files[:0], c.symlinks[:0], c.folders[:0]
 
-	for name := range strings.SplitSeq(strings.TrimRight(listed, "\x00"), "\x00") {
-		info, err := root.Lstat(name)
+	// A submodule is an entry of mode 160000, whether its folder is checked
+	// out, empty or missing.
+	for entry := range strings.SplitSeq(strings.TrimRight(tracked, "\x00"), "\x00") {
+		if mode, name, ok := strings.Cut(entry, "\t"); ok && strings.HasPrefix(mode, "160000 ") {
+			c.folders = append(c.folders, name)
+		} else if ok {
+			c.sort(root, name)
+		}
+	}
 
-		switch {
-		case err != nil:
-		case info.Mode().IsRegular():
-			c.files = append(c.files, name)
-		case info.Mode()&fs.ModeSymlink != 0:
-			c.symlinks = append(c.symlinks, name)
-		case info.IsDir():
-			c.folders = append(c.folders, strings.TrimSuffix(name, "/"))
+	// git lists a repository of its own inside the folder as one entry that
+	// ends in a slash.
+	for name := range strings.SplitSeq(strings.TrimRight(untracked, "\x00"), "\x00") {
+		if folder, ok := strings.CutSuffix(name, "/"); !ok {
+			c.sort(root, name)
+		} else if !c.worktree(ctx, root, folder) {
+			c.folders = append(c.folders, folder)
 		}
 	}
 
@@ -226,24 +239,73 @@ func (c *checker) list(ctx context.Context) error {
 		*list = slices.Compact(*list)
 	}
 
-	c.linked = c.throughLinks(root)
+	c.linked, c.loops, err = c.throughLinks(root)
 
-	return root.Close()
+	return errors.Join(err, root.Close())
 }
 
-// throughLinks returns the names the repository's files and links take in the
-// folders its links point to: .claude/skills/x/SKILL.md for tools/x/SKILL.md,
-// through .claude/skills/x -> ../../../tools/x. A link in a linked folder is
-// followed too. A folder is expanded once for each context of the names it
-// takes, which says all the checks read in a name: folders linked into each
-// other give every path through them a name, and there are more of those than
-// any check can read.
-func (c *checker) throughLinks(root *os.Root) []string {
+// sort adds a name git lists to the files or the links.
+func (c *checker) sort(root *os.Root, name string) {
+	info, err := root.Lstat(name)
+
+	switch {
+	case err != nil:
+	case info.Mode().IsRegular():
+		c.files = append(c.files, name)
+	case info.Mode()&fs.ModeSymlink != 0:
+		c.symlinks = append(c.symlinks, name)
+	}
+}
+
+// worktree says whether a folder is a worktree of the repository itself, as
+// claude --worktree makes in .claude/worktrees (code.claude.com/docs/en/worktrees):
+// its .git file names a folder in the repository's .git/worktrees.
+func (c *checker) worktree(ctx context.Context, root *os.Root, folder string) bool {
+	data, err := root.ReadFile(path.Join(folder, ".git"))
+	if err != nil {
+		return false
+	}
+
+	gitdir, ok := strings.CutPrefix(strings.TrimSpace(string(data)), "gitdir: ")
+	if !ok {
+		return false
+	}
+
+	if !filepath.IsAbs(gitdir) {
+		gitdir = filepath.Join(c.repo, folder, gitdir)
+	}
+
+	common, err := output(ctx, c.repo, "git", "rev-parse", "--path-format=absolute", "--git-common-dir")
+	if err != nil {
+		return false
+	}
+
+	worktrees, err := filepath.EvalSymlinks(filepath.Join(strings.TrimSpace(common), "worktrees"))
+	if err == nil {
+		gitdir, err = filepath.EvalSymlinks(filepath.Dir(gitdir))
+	}
+
+	return err == nil && gitdir == worktrees
+}
+
+// maxLinkedNames is how many names linked folders may give the repository's
+// files before listing them fails.
+const maxLinkedNames = 100_000
+
+// throughLinks returns the names the repository's files, links and folders
+// take in the folders its links point to: .claude/skills/x/SKILL.md for
+// tools/x/SKILL.md, through .claude/skills/x -> ../../../tools/x, and the
+// links that point at a folder that holds them, which it does not follow. A
+// link in a linked folder is followed too. A folder is expanded once for each
+// context of the names it takes, which says all the checks read in a name:
+// folders linked into each other give every path through them a name, and
+// there are more of those than any check can read.
+func (c *checker) throughLinks(root *os.Root) ([]string, []string, error) {
 	var (
-		names    []string
-		queue    = slices.Clone(c.symlinks)
-		expanded = map[string]bool{}
-		contexts = linkContexts{repo: c.repo, plugin: map[string]bool{}, skill: map[string]bool{}}
+		names, loops []string
+		queue        = slices.Clone(c.symlinks)
+		expanded     = map[string]bool{}
+		contexts     = linkContexts{repo: c.repo, plugin: map[string]bool{}, skill: map[string]bool{}}
 	)
 
 	for len(queue) > 0 {
@@ -259,30 +321,59 @@ func (c *checker) throughLinks(root *os.Root) []string {
 			continue
 		}
 
+		if holder, ok := resolve(c.repo, path.Dir(name)); ok && (holder == folder || under(folder, holder)) {
+			loops = append(loops, name)
+
+			continue
+		}
+
 		key := folder + "\x00" + contexts.of(name)
 		if expanded[key] {
 			continue
 		}
 
 		expanded[key] = true
+		more, links := c.expand(name, folder)
+		names, queue = append(names, more...), append(queue, links...)
 
-		for _, file := range c.files {
-			if rel, in := within(folder, file); in {
-				names = append(names, name+"/"+rel)
-			}
-		}
-
-		for _, link := range c.symlinks {
-			if rel, in := within(folder, link); in {
-				names = append(names, name+"/"+rel)
-				queue = append(queue, name+"/"+rel)
-			}
+		if len(names) > maxLinkedNames {
+			return nil, nil, fmt.Errorf("the links in the repository give its files more than %d names, as folders linked into each other do: "+
+				"link fewer folders into each other", maxLinkedNames)
 		}
 	}
 
 	slices.Sort(names)
 
-	return slices.Compact(names)
+	return slices.Compact(names), loops, nil
+}
+
+// expand returns the names a folder's files, submodules and links take under
+// a link's name, and the names of the links among them.
+func (c *checker) expand(name, folder string) ([]string, []string) {
+	var names, links []string
+
+	for _, list := range [][]string{c.files, c.folders, c.symlinks} {
+		for _, entry := range list {
+			if rel, in := within(folder, entry); in {
+				names = append(names, name+"/"+rel)
+			}
+		}
+	}
+
+	for _, link := range c.symlinks {
+		if rel, in := within(folder, link); in {
+			links = append(links, name+"/"+rel)
+		}
+	}
+
+	return names, links
+}
+
+// under says whether a repository name is inside a folder of it.
+func under(folder, name string) bool {
+	_, in := within(folder, name)
+
+	return in
 }
 
 // meaningful are the folder names the checks give a meaning to in a name.
@@ -295,15 +386,19 @@ type linkContexts struct {
 	plugin, skill map[string]bool
 }
 
-// of returns the context of a name: its folders in lower case, each without a
-// meaning to the checks as *, marked + when it is a plugin and ! when it holds
-// a SKILL.md; the last three as they are, the others once each, in order, and
-// each .claude or plugin folder with the folder after it. The names below two
-// names of the same context are skills, commands, subagents, plugin parts and
-// files agents read alike.
+// of returns the context of a name: its last three folders in lower case,
+// each without a meaning to the checks as *, marked + when it is a plugin and
+// ! when it holds a SKILL.md, and the set of what its folders say, in any
+// order: each name of meaningful among them, a plugin, a skill, and the
+// skills, commands, agents or .claude-plugin folder right in a .claude
+// folder or a plugin. The names below two names of the same context are
+// skills, commands, subagents, plugin parts and files agents read alike, and
+// there are few contexts however folders link into each other.
 func (l linkContexts) of(name string) string {
 	parts := strings.Split(name, "/")
 	marked := make([]string, len(parts))
+
+	var flags []string
 
 	for i, part := range parts {
 		prefix := strings.Join(parts[:i+1], "/")
@@ -311,36 +406,29 @@ func (l linkContexts) of(name string) string {
 			marked[i] = "*"
 		}
 
+		base := marked[i]
+		if base != "*" {
+			flags = append(flags, base)
+		}
+
+		if i > 0 && base != "*" && (strings.TrimRight(marked[i-1], "+!") == ".claude" || strings.Contains(marked[i-1], "+")) {
+			flags = append(flags, marked[i-1]+"/"+base)
+		}
+
 		if l.holds(l.plugin, prefix, ".claude-plugin") {
 			marked[i] += "+"
+			flags = append(flags, "+")
 		}
 
 		if l.holds(l.skill, prefix, "SKILL.md") {
 			marked[i] += "!"
+			flags = append(flags, "!")
 		}
 	}
 
-	var tokens []string
+	slices.Sort(flags)
 
-	for i, part := range marked {
-		if i < len(marked)-3 && part != "*" {
-			tokens = append(tokens, part)
-		}
-
-		if i > 0 && (strings.TrimRight(marked[i-1], "+!") == ".claude" || strings.Contains(marked[i-1], "+")) {
-			tokens = append(tokens, marked[i-1]+"/"+part)
-		}
-	}
-
-	var seen []string
-
-	for _, token := range tokens {
-		if !slices.Contains(seen, token) {
-			seen = append(seen, token)
-		}
-	}
-
-	return strings.Join(seen, " ") + " | " + strings.Join(marked[max(0, len(marked)-3):], "/")
+	return strings.Join(slices.Compact(flags), " ") + " | " + strings.Join(marked[max(0, len(marked)-3):], "/")
 }
 
 // holds says, once for each folder, whether it holds an entry of the name.
@@ -771,19 +859,19 @@ func (c *checker) skills(context.Context) error {
 
 	names := c.names()
 
-	unread, err := c.unread(root, agentReads(names))
-	if err = errors.Join(err, root.Close()); err != nil {
+	unlisted := c.unlisted(root, agentReads(names))
+	if err = root.Close(); err != nil {
 		return err
 	}
 
-	if len(unread) == 0 && !slices.ContainsFunc(names, func(name string) bool {
+	if len(unlisted) == 0 && !slices.ContainsFunc(names, func(name string) bool {
 		return skillFile(name) || claudeKind(c.repo, name) != "" || pluginManifest(name)
 	}) {
 		return inapplicable("the repository has no SKILL.md, command, subagent or plugin")
 	}
 
-	if len(unread) > 0 {
-		err = errors.New(strings.Join(unread, "\n"))
+	if len(unlisted) > 0 {
+		err = errors.New(strings.Join(unlisted, "\n"))
 	}
 
 	return errors.Join(err, checkSkills(c.repo, names))

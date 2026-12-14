@@ -23,12 +23,11 @@ var agentFileNames = []string{"AGENTS.md", "CLAUDE.md", "CLAUDE.local.md", "GEMI
 // agentFolders hold what agents load as settings, rules, skills and subagents.
 var agentFolders = []string{".claude", ".agents", ".cursor"}
 
-// importers are the instruction files whose @path imports Claude Code loads
-// with them, and the imports' imports, up to four hops
-// (code.claude.com/docs/en/memory#import-additional-files).
-var importers = []string{"CLAUDE.md", "CLAUDE.local.md", "AGENTS.md"}
-
-const importHops = 4
+// importers are the instruction files whose @path imports agents load with
+// them, and how many hops of the imports' imports they follow: four for
+// Claude Code (code.claude.com/docs/en/memory#import-additional-files), five
+// for Gemini CLI (github.com/google-gemini/gemini-cli, docs/reference/memport.md).
+var importers = map[string]int{"claude.md": 4, "claude.local.md": 4, "agents.md": 4, "gemini.md": 5}
 
 // importPath is an @path import: @ at the start, after white space or a
 // bracket, and the path to the next white space, a backslash keeping a space
@@ -51,14 +50,17 @@ func (c *checker) hiddenText(context.Context) error {
 		return fmt.Errorf("open the repository: %w", err)
 	}
 
-	found, err := c.unread(root, files)
-	if err == nil {
-		r := hiddenReader{repo: c.repo, root: root, names: names, scanned: map[string]bool{}, decoded: map[string]bool{}, followed: map[string]bool{}, manifests: map[string]bool{}, hops: map[string]int{}}
-		err = r.readAll(files)
+	r := hiddenReader{
+		repo: c.repo, root: root, names: names, submodule: func(name string) string { return c.submodule(root, name) },
+		scanned: map[string]bool{}, decoded: map[string]bool{}, followed: map[string]bool{}, granted: map[string]bool{}, manifests: map[string]bool{},
+		scripts: map[string]bool{}, left: map[string]int{},
+	}
+	found := c.unlisted(root, files)
+	err = r.readAll(files)
+	found = append(found, r.refused...)
 
-		if len(r.problems) > 0 {
-			found = append(found, strings.Join(r.problems, "\n")+"\nagents read these characters and people reviewing the file do not see them: delete them")
-		}
+	if len(r.problems) > 0 {
+		found = append(found, strings.Join(r.problems, "\n")+"\nagents read these characters and people reviewing the file do not see them: delete them")
 	}
 
 	if err = errors.Join(err, root.Close()); err != nil || len(found) == 0 {
@@ -73,19 +75,27 @@ type hiddenReader struct {
 	repo  string
 	root  *os.Root
 	names []string
-	// scanned, decoded and followed are the files read for invisible
-	// characters, for those in their JSON strings and for imports, manifests
-	// the names of the plugin manifests read for what they point at, and hops
-	// how many imports away from an instruction file each import is.
-	scanned, decoded, followed, manifests map[string]bool
-	hops                                  map[string]int
-	problems                              []string
+	// submodule says which submodule or repository of its own a name goes
+	// into, if any.
+	submodule func(name string) string
+	// scanned and decoded are the files read for invisible characters and for
+	// those in their JSON strings; followed and granted the files, each with
+	// the folder of the name it is read by, read for imports and for the
+	// scripts allowed-tools grants; manifests the names of the plugin
+	// manifests read for what they point at; scripts the names of the scripts
+	// skills grant; and left how many hops of imports a file imported from an
+	// instruction file may still follow.
+	scanned, decoded, followed, granted, manifests, scripts map[string]bool
+	left                                                    map[string]int
+	// problems are the invisible characters found, and refused the names
+	// that read nothing a check can read.
+	problems, refused []string
 }
 
-// readAll reads files, and what plugin manifests and imports among them name,
-// as it is found. A link, or a file in a linked folder, is read where it
-// points, once, under the first of its names: the file's own, when agents
-// read it too. A linked folder is read through the names of its files.
+// readAll reads files, and what plugin manifests, imports and grants among
+// them name, as it is found. A link, or a file in a linked folder, is read
+// where it points, once, under the first of its names: the file's own, when
+// agents read it too. A linked folder is read through the names of its files.
 func (r *hiddenReader) readAll(files []string) error {
 	for i := 0; i < len(files); i++ {
 		more, err := r.read(files[i])
@@ -101,23 +111,18 @@ func (r *hiddenReader) readAll(files []string) error {
 
 // read reads one file and returns what else it makes agents read.
 func (r *hiddenReader) read(file string) ([]string, error) {
-	hop, imported := r.hops[file]
-
-	target, inside := resolve(r.repo, file)
-	if !inside {
-		// An import of nothing loads nothing.
-		if !imported {
-			r.problems = append(r.problems, file+": "+brokenLink)
-		}
-
+	left, imported := r.left[file]
+	if !r.found(file, imported) {
 		return nil, nil
 	}
 
-	importer := (imported || slices.ContainsFunc(importers, func(name string) bool { return strings.EqualFold(path.Base(file), name) })) &&
-		hop < importHops && !r.followed[target]
+	target, _ := resolve(r.repo, file)
+	key := target + "\x00" + path.Dir(file)
+	importer := max(left, importers[strings.ToLower(path.Base(file))]) > 0 && !r.followed[key]
+	granting := strings.EqualFold(path.Ext(file), ".md") && !r.granted[key]
 	manifest := pluginManifest(file) && !r.manifests[file]
 
-	if info, err := r.root.Stat(target); err == nil && info.IsDir() || r.scanned[target] && !importer && !manifest {
+	if info, err := r.root.Stat(target); err == nil && info.IsDir() || r.scanned[target] && !importer && !granting && !manifest {
 		return nil, nil
 	}
 
@@ -133,11 +138,45 @@ func (r *hiddenReader) read(file string) ([]string, error) {
 		more = r.plugin(file, target, data)
 	}
 
+	if granting {
+		r.granted[key] = true
+
+		for _, script := range grantedScripts(r.repo, file, string(data)) {
+			r.scripts[script] = true
+			more = append(more, script)
+		}
+	}
+
 	if importer {
-		more = append(more, r.follow(file, target, hop, data)...)
+		more = append(more, r.follow(file, key, max(left, importers[strings.ToLower(path.Base(file))]), data)...)
 	}
 
 	return more, nil
+}
+
+// found says whether a file to read is in the repository, and refuses an
+// import or a granted script that goes into a submodule, a granted script
+// that is no file of the repository, and a link that points out of it. An
+// import of nothing loads nothing.
+func (r *hiddenReader) found(file string, imported bool) bool {
+	if folder := r.submodule(file); folder != "" && (imported || r.scripts[file]) {
+		r.refused = append(r.refused, submoduleProblem(file, folder))
+
+		return false
+	}
+
+	_, inside := resolve(r.repo, file)
+
+	switch {
+	case inside:
+	case r.scripts[file]:
+		r.refused = append(r.refused, file+": allowed-tools lets a skill run it without a prompt, and it is no file of the repository, "+
+			"so nobody reviews what it runs: grant a script the repository holds")
+	case !imported:
+		r.refused = append(r.refused, file+": "+brokenLink)
+	}
+
+	return inside
 }
 
 // plugin returns the names a plugin manifest points at, and reports the
@@ -153,15 +192,16 @@ func (r *hiddenReader) plugin(manifest, target string, data []byte) []string {
 	return pluginReads(r.repo, r.names, manifest, data)
 }
 
-// follow returns the imports of a file not imported before, one hop further.
-func (r *hiddenReader) follow(file, target string, hop int, data []byte) []string {
-	r.followed[target] = true
+// follow returns the imports of a file, read from its folder, that may follow
+// more hops than before: left is how many the file may.
+func (r *hiddenReader) follow(file, key string, left int, data []byte) []string {
+	r.followed[key] = true
 
 	var more []string
 
 	for _, name := range imports(file, data) {
-		if _, seen := r.hops[name]; !seen {
-			r.hops[name] = hop + 1
+		if had, seen := r.left[name]; !seen || had < left-1 {
+			r.left[name] = left - 1
 			more = append(more, name)
 		}
 	}
@@ -182,58 +222,123 @@ func (r *hiddenReader) scan(file, target string, data []byte) {
 	}
 }
 
-// unread reports the names agents read that are folders holding files git
-// does not list, other than a .git folder or file: a submodule, a repository
-// of its own, or a linked folder git ignores some of. No check reads those
-// files, and agents do.
-func (c *checker) unread(root *os.Root, names []string) ([]string, error) {
-	listed := map[string]bool{}
-	for _, name := range slices.Concat(c.files, c.symlinks) {
-		listed[name] = true
-	}
-
-	walked := map[string]bool{}
-
+// unlisted reports the names agents read that go into a submodule or a
+// repository of its own, which git lists as one entry, so no check reads what
+// it holds once it is checked out; the links among them that point at a
+// folder that holds them; and the links that point at what git ignores: a
+// file it does not list, or a folder of files none of which it lists.
+// Ignored files in a folder git lists other files of are left alone.
+func (c *checker) unlisted(root *os.Root, names []string) []string {
 	var problems []string
 
 	for _, name := range names {
-		folder, inside := resolve(c.repo, name)
-		if !inside || walked[folder] {
+		if folder := c.submodule(root, name); folder != "" {
+			problems = append(problems, submoduleProblem(name, folder))
+
 			continue
 		}
 
-		if info, err := root.Stat(folder); err != nil || !info.IsDir() {
+		if slices.Contains(c.loops, name) {
+			problems = append(problems, name+": points at a folder that holds it, which gives the files there endless names: "+
+				"point it at a folder that does not hold it")
+
 			continue
 		}
 
-		walked[folder] = true
-		unlisted := ""
-
-		err := fs.WalkDir(root.FS(), folder, func(file string, entry fs.DirEntry, err error) error {
-			switch {
-			case err != nil:
-				return err
-			case path.Base(file) == ".git" && entry.IsDir():
-				return fs.SkipDir
-			case entry.IsDir() || path.Base(file) == ".git" || listed[file]:
-				return nil
-			}
-
-			unlisted = file
-
-			return fs.SkipAll
-		})
-		if err != nil {
-			return nil, fmt.Errorf("read %s: %w", name, err)
+		info, err := root.Lstat(name)
+		if err != nil || info.Mode()&fs.ModeSymlink == 0 {
+			continue
 		}
 
-		if unlisted != "" {
-			problems = append(problems, fmt.Sprintf("%s: holds %s, a file git does not list, as in a submodule or a folder git ignores, "+
-				"and no check reads what agents read there: put the files in the repository", name, unlisted))
+		if target, inside := resolve(c.repo, name); inside && c.ignored(root, target) {
+			problems = append(problems, fmt.Sprintf("%s: points at %s, which git ignores, so no check reads what agents read there: "+
+				"put the files in the repository", name, target))
 		}
 	}
 
-	return problems, nil
+	return problems
+}
+
+// submoduleProblem says that a name goes into a submodule or a repository of
+// its own.
+func submoduleProblem(name, folder string) string {
+	what := "goes into " + folder + ", a submodule or a repository of its own"
+	if name == folder {
+		what = "is a submodule or a repository of its own"
+	}
+
+	return name + ": " + what + ", which git lists as one entry, so no check reads what agents read there once it is checked out: " +
+		"put the files in the repository"
+}
+
+// submodule returns the folder of c.folders a name goes into, through links
+// too, or "".
+func (c *checker) submodule(root *os.Root, name string) string {
+	if len(c.folders) == 0 {
+		return ""
+	}
+
+	parts, done := strings.Split(name, "/"), ""
+
+	for jumps := 0; len(parts) > 0; {
+		done, parts = path.Join(done, parts[0]), parts[1:]
+		if _, found := slices.BinarySearch(c.folders, done); found {
+			return done
+		}
+
+		info, err := root.Lstat(done)
+		if err != nil || info.Mode()&fs.ModeSymlink == 0 {
+			continue
+		}
+
+		link, err := root.Readlink(done)
+		target := path.Join(path.Dir(done), filepath.ToSlash(link))
+
+		if jumps++; err != nil || path.IsAbs(link) || !filepath.IsLocal(target) || jumps > 40 {
+			return ""
+		}
+
+		parts, done = append(strings.Split(target, "/"), parts...), ""
+	}
+
+	return ""
+}
+
+// ignored says whether a name a link points at is a file git does not list,
+// or a folder that holds files and none git lists.
+func (c *checker) ignored(root *os.Root, target string) bool {
+	info, err := root.Stat(target)
+
+	switch {
+	case err != nil:
+		return false
+	case !info.IsDir():
+		_, found := slices.BinarySearch(c.files, target)
+
+		return !found
+	case slices.ContainsFunc(slices.Concat(c.files, c.symlinks, c.folders), func(name string) bool { return under(target, name) }):
+		return false
+	}
+
+	holds := false
+
+	// A folder that cannot be read is taken for one that holds files.
+	err = fs.WalkDir(root.FS(), target, func(_ string, entry fs.DirEntry, err error) error {
+		switch {
+		case err != nil:
+			return err
+		case entry.IsDir() && entry.Name() == ".git":
+			return fs.SkipDir
+		case entry.IsDir():
+			return nil
+		}
+
+		holds = true
+
+		return fs.SkipAll
+	})
+
+	return holds || err != nil
 }
 
 // resolve returns the repository path a name of the repository points to,
@@ -273,9 +378,18 @@ func agentReads(files []string) []string {
 		return !inFolder(file, agentFolders...) &&
 			!slices.ContainsFunc(skills, func(dir string) bool { return strings.HasPrefix(file, dir) }) &&
 			!slices.ContainsFunc(agentFileNames, func(name string) bool { return strings.EqualFold(path.Base(file), name) }) &&
-			!strings.EqualFold(file, ".github/copilot-instructions.md") &&
+			!strings.EqualFold(file, ".github/copilot-instructions.md") && !copilotInstructions(file) &&
 			!slices.ContainsFunc(plugins, func(plugin string) bool { return pluginPart(plugin, file) })
 	})
+}
+
+// copilotInstructions says whether a file is one of GitHub Copilot's
+// path-specific instruction files: .github/instructions/**/NAME.instructions.md
+// (docs.github.com/en/copilot/how-tos/configure-custom-instructions/add-repository-instructions).
+func copilotInstructions(file string) bool {
+	lower := strings.ToLower(file)
+
+	return strings.HasPrefix(lower, ".github/instructions/") && strings.HasSuffix(lower, ".instructions.md")
 }
 
 // pluginPart says whether a file is a plugin's manifest, one of its commands
@@ -379,7 +493,9 @@ func fenceRun(line string) string {
 }
 
 // withoutCodeSpans returns a line with its code spans, a run of backticks
-// and the next run of as many, made a space. A run with no match is text.
+// and the next run of as many, made a space. A run with no match is text, and
+// so is a backtick a backslash escapes, outside a code span
+// (spec.commonmark.org/0.31.2/#backslash-escapes).
 func withoutCodeSpans(line string) string {
 	var kept strings.Builder
 
@@ -387,6 +503,13 @@ func withoutCodeSpans(line string) string {
 		start := strings.Index(line, "`")
 		if start < 0 {
 			break
+		}
+
+		if escaped := len(line[:start]) - len(strings.TrimRight(line[:start], `\`)); escaped%2 == 1 {
+			kept.WriteString(line[:start+1])
+			line = line[start+1:]
+
+			continue
 		}
 
 		run := len(line[start:]) - len(strings.TrimLeft(line[start:], "`"))

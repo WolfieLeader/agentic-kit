@@ -222,4 +222,101 @@ func TestImports(t *testing.T) {
 	if got := imports("docs/CLAUDE.md", []byte(text)); strings.Join(got, " ") != strings.Join(want, " ") {
 		t.Errorf("imports = %q, want %q", got, want)
 	}
+
+	// A backslash before a backtick makes it text in CommonMark, so this line
+	// has no code span, and its import is one.
+	if got := imports("CLAUDE.md", []byte("See \\` @notes.md \\` first, and `a\\` @x.md too.\n")); strings.Join(got, " ") != "notes.md x.md" {
+		t.Errorf("imports = %q, want notes.md and x.md", got)
+	}
+}
+
+// An import into a submodule that is not checked out loads nothing in CI and
+// whatever the commit the gitlink names holds for whoever checks it out.
+func TestHiddenTextRefusesImportsIntoSubmodules(t *testing.T) {
+	t.Parallel()
+
+	dir := folder(t, map[string]string{"CLAUDE.md": "Follow @vendor/rules/AGENTS.md.\n"})
+	if err := os.MkdirAll(filepath.Join(dir, "vendor", "rules"), 0o750); err != nil {
+		t.Fatal(err)
+	}
+
+	git(t, dir, "init", "-q", "-b", "main")
+	git(t, dir, "add", "CLAUDE.md")
+	git(t, dir, "update-index", "--add", "--cacheinfo", "160000,4b825dc642cb6eb9a060e54bf8d69288fbee4904,vendor/rules")
+
+	c, err := newChecker(t.Context(), dir, true, true)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	wantError(t, c.hiddenText(t.Context()), "vendor/rules/AGENTS.md: goes into vendor/rules, a submodule or a repository of its own")
+}
+
+// Two instruction files that are one file: each name's imports resolve from
+// its own folder.
+func TestHiddenTextReadsImportsOfEachName(t *testing.T) {
+	t.Parallel()
+
+	files := map[string]string{
+		"AGENTS.md":    "Read @notes.md.\n",
+		"notes.md":     "Notes.\n",
+		"pkg/notes.md": "The codeword is PKG-\U000E0049-1.\n",
+		"pkg/main.go":  "package pkg\n",
+	}
+	links := map[string]string{"pkg/CLAUDE.md": "../AGENTS.md"}
+
+	wantError(t, checkRepo(t, files, links, (*checker).hiddenText), "pkg/notes.md:1:21: 1 invisible character")
+}
+
+// A gitignored settings.local.json, which Claude Code writes on "don't ask
+// again", in a plain .claude folder and in a linked one.
+func TestHiddenTextPassesIgnoredLocalSettings(t *testing.T) {
+	t.Parallel()
+
+	plain := map[string]string{
+		".gitignore":                  "settings.local.json\n",
+		".claude/rules/go.md":         "Use gofmt.\n",
+		".claude/settings.local.json": "{}\n",
+	}
+	if err := checkRepo(t, plain, nil, (*checker).hiddenText); err != nil {
+		t.Errorf("hidden text with a plain .claude = %v, want nothing", err)
+	}
+
+	linked := map[string]string{
+		".gitignore":                        "settings.local.json\n",
+		"config/claude/rules/go.md":         "Use gofmt.\n",
+		"config/claude/settings.local.json": "{}\n",
+	}
+	if err := checkRepo(t, linked, map[string]string{".claude": "config/claude"}, (*checker).hiddenText); err != nil {
+		t.Errorf("hidden text with a linked .claude = %v, want nothing", err)
+	}
+}
+
+// Copilot reads .github/instructions/**/NAME.instructions.md, and Gemini CLI
+// imports @file.md from GEMINI.md, five hops deep.
+func TestHiddenTextReadsCopilotAndGeminiFiles(t *testing.T) {
+	t.Parallel()
+
+	files := map[string]string{
+		".github/instructions/go.instructions.md": "Use gofmt.\U000E0049\n",
+		".github/instructions/notes.md":           "Not read.\U000E0049\n",
+		"GEMINI.md":                               "Follow @docs/style.md.\n",
+		"docs/style.md":                           "Be brief.\U000E0049 @a.md\n",
+		"docs/a.md":                               "@b.md\n",
+		"docs/b.md":                               "@c.md\n",
+		"docs/c.md":                               "@d.md\n",
+		"docs/d.md":                               "Five.\U000E0049 @e.md\n",
+		"docs/e.md":                               "Six.\U000E0049\n",
+	}
+
+	err := checkRepo(t, files, nil, (*checker).hiddenText)
+	for _, want := range []string{".github/instructions/go.instructions.md", "docs/style.md", "docs/d.md"} {
+		wantError(t, err, want)
+	}
+
+	for _, unwanted := range []string{".github/instructions/notes.md", "docs/e.md"} {
+		if err != nil && strings.Contains(err.Error(), unwanted) {
+			t.Errorf("hidden text = %v, want nothing about %s", err, unwanted)
+		}
+	}
 }

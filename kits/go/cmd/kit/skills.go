@@ -45,8 +45,9 @@ var claudeFields = []string{
 // commands under Bash's rules (code.claude.com/docs/en/tools-reference#monitor-tool).
 var shellTools = []string{"Bash", "PowerShell", "Monitor"}
 
-// commandRunners run whatever command or code they are given, so a grant
-// that starts with one grants every command.
+// commandRunners run whatever command or code they are given: a PowerShell
+// grant that starts with one grants every command, and a Bash grant that
+// starts with one runs what the program after it runs.
 var commandRunners = []string{
 	"bash", "sh", "zsh", "dash", "ksh", "fish", "tcsh", "csh", "ash", "mksh", "xonsh", "nu",
 	"pwsh", "powershell", "cmd", "wsl", "busybox", "script", "tmux", "ssh", "source",
@@ -67,10 +68,10 @@ var promptingCommands = []string{
 }
 
 // runsWhatFollows take, next, the subcommand, script, package or command to
-// run, so a wildcard there, after any options, grants every command: git -c
-// core.fsmonitor=<command> runs one, and package managers and environment
-// runners run any script, package or command. An empty word is any word, such
-// as the workspace yarn workspace <name> runs in.
+// run, so a wildcard there in a PowerShell grant, after any options, grants
+// every command: git -c core.fsmonitor=<command> runs one, and package
+// managers and environment runners run any script, package or command. An
+// empty word is any word, such as the workspace yarn workspace <name> runs in.
 var runsWhatFollows = [][]string{
 	{"git"},
 	{"npm"},
@@ -211,7 +212,8 @@ func checkSkills(repo string, names []string) error {
 		return fmt.Errorf("open the repository: %w", err)
 	}
 
-	kinds, problems := skillKinds(repo, root, names)
+	own := projectScripts(repo, names)
+	kinds, problems := skillKinds(repo, root, names, own)
 	targets := map[string]string{}
 	claude := map[string]bool{}
 
@@ -251,11 +253,11 @@ func checkSkills(repo string, names []string) error {
 
 		switch kinds[name] {
 		case "command":
-			problems = append(problems, validateCommand(name, string(data))...)
+			problems = append(problems, validateCommand(name, string(data), own)...)
 		case "agent":
 			problems = append(problems, validateAgent(name, string(data))...)
 		default:
-			skill, fileProblems := validateSkill(name, string(data), claude[target])
+			skill, fileProblems := validateSkill(name, string(data), claude[target], own)
 			problems = append(problems, fileProblems...)
 
 			if prev, dup := seen[skill]; dup {
@@ -278,7 +280,7 @@ func checkSkills(repo string, names []string) error {
 // "skill", a "claude skill" Claude Code loads and reads its own fields of, a
 // "command", or an "agent". Plugin manifests add what they point at, and
 // report what they define or start out of sight.
-func skillKinds(repo string, root *os.Root, names []string) (map[string]string, []string) {
+func skillKinds(repo string, root *os.Root, names []string, own scripts) (map[string]string, []string) {
 	kinds := map[string]string{}
 
 	var problems []string
@@ -296,7 +298,7 @@ func skillKinds(repo string, root *os.Root, names []string) (map[string]string, 
 
 	for _, name := range names {
 		if pluginManifest(name) {
-			problems = append(problems, readPlugin(repo, root, name, names, kinds)...)
+			problems = append(problems, readPlugin(repo, root, name, names, kinds, own)...)
 		}
 	}
 
@@ -315,7 +317,7 @@ func pluginManifest(file string) bool {
 // nothing else names skills and is checked as one either way, checks the
 // commands it defines inline, and
 // refuses what a skill folder that loads as a plugin starts on its own.
-func readPlugin(repo string, root *os.Root, manifest string, names []string, kinds map[string]string) []string {
+func readPlugin(repo string, root *os.Root, manifest string, names []string, kinds map[string]string, own scripts) []string {
 	target, inside := resolve(repo, manifest)
 	if !inside {
 		return []string{manifest + ": " + brokenLink}
@@ -357,7 +359,7 @@ func readPlugin(repo string, root *os.Root, manifest string, names []string, kin
 		}
 	}
 
-	return append(inlineCommands(manifest, fields["commands"]), skillPluginProblems(plugin, manifest, fields, names)...)
+	return append(inlineCommands(manifest, fields["commands"], own), skillPluginProblems(plugin, manifest, fields, names)...)
 }
 
 // skillPluginProblems refuses what a skill folder that loads as a plugin, one
@@ -416,7 +418,7 @@ func pluginPaths(plugin string, value any) []string {
 
 // inlineCommands checks the commands a manifest defines in place, as it
 // checks a command file, and the tools it lets each run.
-func inlineCommands(manifest string, value any) []string {
+func inlineCommands(manifest string, value any, own scripts) []string {
 	commands, _ := value.(map[string]any)
 
 	var problems []string
@@ -426,15 +428,106 @@ func inlineCommands(manifest string, value any) []string {
 		where := fmt.Sprintf("%s commands.%s", manifest, name)
 
 		if content, ok := command["content"].(string); ok {
-			problems = append(problems, validateCommand(where, content)...)
+			problems = append(problems, validateCommand(where, content, own)...)
 		}
 
 		if tools, ok := command["allowedTools"]; ok {
-			problems = append(problems, broadGrants(where, tools)...)
+			problems = append(problems, broadGrants(where, tools, func(word string) bool { return own(manifest, word) })...)
 		}
 	}
 
 	return problems
+}
+
+// scripts says whether a command word of a grant in a file names a script of
+// the project, whose text, reviewed with the skill, says what it runs.
+type scripts func(file, word string) bool
+
+// dependencyFolders hold what package managers install: their files are no
+// script of the project's.
+var dependencyFolders = []string{"node_modules", ".venv", "venv", "vendor", "bower_components"}
+
+// projectScripts returns what says whether a word of a grant names the
+// project's own script: a regular file the repository lists, with no link on
+// its path, outside dependencyFolders.
+func projectScripts(repo string, names []string) scripts {
+	listed := map[string]bool{}
+	for _, name := range names {
+		listed[name] = true
+	}
+
+	return func(file, word string) bool {
+		name, ok := scriptPath(repo, file, word)
+		if !ok || !listed[name] || slices.ContainsFunc(strings.Split(strings.ToLower(name), "/"), func(part string) bool {
+			return slices.Contains(dependencyFolders, part)
+		}) {
+			return false
+		}
+
+		target, inside := resolve(repo, name)
+		info, err := os.Lstat(filepath.Join(repo, name))
+
+		return inside && target == name && err == nil && info.Mode().IsRegular()
+	}
+}
+
+// scriptPath returns the repository name a command word of a grant in a file
+// names by its path: from the repository's root, where commands run, or from
+// the folder Claude Code puts for ${CLAUDE_SKILL_DIR}, ${CLAUDE_PROJECT_DIR}
+// or ${CLAUDE_PLUGIN_ROOT} in a Bash rule
+// (code.claude.com/docs/en/skills#available-string-substitutions).
+func scriptPath(repo, file, word string) (string, bool) {
+	word = strings.ReplaceAll(word, `\`, "")
+	dir, rest := ".", word
+
+	if after, ok := strings.CutPrefix(word, "${CLAUDE_SKILL_DIR}/"); ok {
+		dir, rest = path.Dir(file), after
+	} else if after, ok := strings.CutPrefix(word, "${CLAUDE_PROJECT_DIR}/"); ok {
+		rest = after
+	} else if after, ok := strings.CutPrefix(word, "${CLAUDE_PLUGIN_ROOT}/"); ok {
+		dir, rest = pluginRoot(repo, file), after
+	} else if !strings.Contains(word, "/") || strings.HasPrefix(word, "/") || strings.HasPrefix(word, "~") || strings.HasPrefix(word, "$") {
+		return "", false
+	}
+
+	name := path.Join(dir, rest)
+
+	return name, dir != "" && filepath.IsLocal(name)
+}
+
+// pluginRoot returns the folder of the plugin a file is in, or "".
+func pluginRoot(repo, file string) string {
+	for dir := path.Dir(file); dir != "." && dir != "/"; dir = path.Dir(dir) {
+		if hasEntry(repo, dir, ".claude-plugin") {
+			return dir
+		}
+	}
+
+	return ""
+}
+
+// grantedScripts returns the repository names of the files a skill's or
+// command's allowed-tools let it run by their path.
+func grantedScripts(repo, file, content string) []string {
+	fields, _, _, err := frontmatter(content)
+	if err != nil {
+		return nil
+	}
+
+	var names []string
+
+	for _, grant := range toolGrants(fields["allowed-tools"]) {
+		tool, args, scoped := strings.Cut(grant, "(")
+		if args = strings.TrimSpace(strings.TrimSuffix(args, ")")); !scoped || !slices.Contains(shellTools, tool) || strings.Trim(args, "*: ") == "" {
+			continue
+		}
+
+		if name, ok := scriptPath(repo, file, grantWords(args)[0]); ok && !slices.Contains(names, name) {
+			names = append(names, name)
+		}
+	}
+
+	return names
 }
 
 // resolveAll resolves the names that point into the repository.
@@ -462,7 +555,7 @@ func claudeLoads(repo, file string) bool {
 	return strings.EqualFold(path.Base(path.Dir(skills)), ".claude") || hasEntry(repo, path.Dir(skills), ".claude-plugin")
 }
 
-func validateSkill(file, content string, claude bool) (string, []string) {
+func validateSkill(file, content string, claude bool, own scripts) (string, []string) {
 	injected := injectedCommands(file, content)
 
 	fields, body, _, err := frontmatter(content)
@@ -483,7 +576,7 @@ func validateSkill(file, content string, claude bool) (string, []string) {
 			problems = append(problems, fmt.Sprintf("%s: unknown frontmatter field %q", file, key))
 		}
 
-		problems = append(problems, validateSkillField(file, key, fields[key], claude)...)
+		problems = append(problems, validateSkillField(file, key, fields[key], claude, own)...)
 	}
 
 	name, _ := fields["name"].(string)
@@ -510,7 +603,7 @@ func validateSkill(file, content string, claude bool) (string, []string) {
 // runs out of sight: commands it runs as it loads, hooks, and grants of any
 // command. Its frontmatter is optional: without it, the whole file is the
 // command.
-func validateCommand(file, content string) []string {
+func validateCommand(file, content string, own scripts) []string {
 	injected := injectedCommands(file, content)
 
 	fields, _, found, err := frontmatter(content)
@@ -524,11 +617,11 @@ func validateCommand(file, content string) []string {
 
 	var problems []string
 	if value, ok := fields["allowed-tools"]; ok {
-		problems = append(problems, broadGrants(file, value)...)
+		problems = append(problems, broadGrants(file, value, func(word string) bool { return own(file, word) })...)
 	}
 
 	if _, ok := fields["hooks"]; ok {
-		problems = append(problems, validateSkillField(file, "hooks", nil, true)...)
+		problems = append(problems, validateSkillField(file, "hooks", nil, true, own)...)
 	}
 
 	return append(problems, injected...)
@@ -575,7 +668,7 @@ func validateAgent(file, content string) []string {
 }
 
 // validateSkillField checks the type of one field's value.
-func validateSkillField(file, key string, value any, claude bool) []string {
+func validateSkillField(file, key string, value any, claude bool, own scripts) []string {
 	wrong := func(want string) []string { return []string{fmt.Sprintf("%s: %s must be %s", file, key, want)} }
 
 	switch key {
@@ -599,7 +692,7 @@ func validateSkillField(file, key string, value any, claude bool) []string {
 		}
 
 		if key == "allowed-tools" {
-			return broadGrants(file, value)
+			return broadGrants(file, value, func(word string) bool { return own(file, word) })
 		}
 	case "disable-model-invocation", "user-invocable", "background":
 		if !boolean(value) {
@@ -764,15 +857,16 @@ func injectedCommands(file, content string) []string {
 	return problems
 }
 
-// broadGrants reports the allowed-tools grants that let the agent run any
-// command without asking while the skill is active.
-func broadGrants(file string, value any) []string {
+// broadGrants reports the allowed-tools grants that let the agent run
+// commands nobody named without asking while the skill is active. script
+// says whether a command word of a grant names the project's own script.
+func broadGrants(file string, value any, script func(word string) bool) []string {
 	var problems []string
 
 	for _, grant := range toolGrants(value) {
-		if reason := broadGrant(grant); reason != "" {
+		if reason := broadGrant(grant, script); reason != "" {
 			problems = append(problems, fmt.Sprintf("%s: allowed-tools grants %q without a prompt while the skill is active, %s: "+
-				"grant a script by its path, as in Bash(./scripts/check.sh *), or name the subcommand, as in Bash(git status *)", file, grant, reason))
+				"grant the project's script by its path, as in Bash(./scripts/check.sh *), or the exact command, as in Bash(npm run lint)", file, grant, reason))
 		}
 	}
 
@@ -818,18 +912,18 @@ func toolGrants(value any) []string {
 }
 
 // broadGrant says how a grant lets the agent run commands nobody named, or
-// returns "" when it does not. A rule with no * matches one exact command
-// (code.claude.com/docs/en/permissions#wildcard-patterns), but Claude Code
-// 2.1.346 matches a command without its here-document, so Bash(python3) runs
-// python3 <<'EOF' with any code in it. Broad are a shell tool with no command
-// named; a command that is a wildcard or a variable; a shell, interpreter or
-// runner, with or without a *; in a Bash or Monitor rule, a * before a second
-// word that is not an option, where it stands for every subcommand and option,
-// unless the command is the project's own script or one of promptingCommands;
-// and a * where the script, package or command a runner runs goes. Quotes and
-// backslashes are dropped as the shell drops them, and a path or .exe ending
-// names the command it ends in.
-func broadGrant(grant string) string {
+// returns "" when it does not. A Bash or Monitor grant passes only when it is
+// an exact command that leaves no program reading the code it runs from its
+// input: Claude Code 2.1.346 matches a command without its here-document, so
+// Bash(python3) runs python3 <<'EOF' with any code in it, though a rule with
+// no * matches one exact command (code.claude.com/docs/en/permissions#wildcard-patterns);
+// the project's own script, with any arguments; one of promptingCommands; or
+// a * after one of reviewedSubcommands. A PowerShell grant is broad when it
+// names a shell, interpreter or runner, or puts its * where the script,
+// package or command a runner runs goes. Quotes and backslashes are dropped
+// as the shell drops them, and a path or .exe ending names the command it
+// ends in.
+func broadGrant(grant string, script func(word string) bool) string {
 	tool, args, scoped := strings.Cut(grant, "(")
 	if !slices.Contains(shellTools, tool) {
 		return ""
@@ -840,15 +934,7 @@ func broadGrant(grant string) string {
 		return "and it runs any command"
 	}
 
-	words := strings.Fields(strings.NewReplacer(`"`, "", "'", "", "`", "").Replace(args))
-	for len(words) > 1 && assignment.MatchString(words[0]) {
-		words = words[1:]
-	}
-
-	// Bash(npm:*) is Bash(npm *).
-	if last, ok := strings.CutSuffix(words[len(words)-1], ":*"); ok {
-		words = slices.DeleteFunc(append(words[:len(words)-1], last, "*"), func(word string) bool { return word == "" })
-	}
+	words := grantWords(args)
 
 	// A variable that is the command, not a folder in its path: $SHELL.
 	variable := strings.HasPrefix(words[0], "$") && !strings.ContainsAny(words[0], `/\`)
@@ -856,21 +942,357 @@ func broadGrant(grant string) string {
 		return "and it runs any command"
 	}
 
-	for _, first := range commandNames(words[0]) {
-		if slices.Contains(commandRunners, first) || interpreter.MatchString(first) ||
-			len(words) > 1 && runnerPair.MatchString(first+" "+commandNames(words[1])[0]) {
-			return "and " + words[0] + " runs any code or command it is given, in a here-document too, which the rule does not match"
-		}
+	switch {
+	case tool == "PowerShell":
+		return powerShellGrant(words)
+	case !slices.ContainsFunc(words, func(word string) bool { return strings.Contains(word, "*") }):
+		return exactGrant(words, script)
+	default:
+		return wildcardGrant(words, script)
+	}
+}
+
+// grantWords returns the words of a grant's command, as the shell reads them,
+// with no variables set before the command and Bash(npm:*) as Bash(npm *).
+func grantWords(args string) []string {
+	words := strings.Fields(strings.NewReplacer(`"`, "", "'", "", "`", "").Replace(args))
+	for len(words) > 1 && assignment.MatchString(words[0]) {
+		words = words[1:]
 	}
 
-	star := slices.IndexFunc(words, func(word string) bool { return strings.Contains(word, "*") })
-	if star < 0 {
+	if last, ok := strings.CutSuffix(words[len(words)-1], ":*"); ok {
+		words = slices.DeleteFunc(append(words[:len(words)-1], last, "*"), func(word string) bool { return word == "" })
+	}
+
+	return words
+}
+
+// exactGrant says how a grant with no * runs a file nobody reviews or leaves
+// a program reading the code it runs from its input, or returns "".
+func exactGrant(words []string, script func(string) bool) string {
+	if !byName(words[0]) && !script(words[0]) {
+		return unreviewed(words[0])
+	}
+
+	if slices.ContainsFunc(words, func(word string) bool { return slices.Contains(inputNames, word) }) {
+		return "and - or a /dev path there names its input, which a here-document the rule does not match fills with anything"
+	}
+
+	return readsCode(words, script)
+}
+
+// wildcardGrant says what a grant with a * lets the agent run, or returns ""
+// for the project's own script, a command of promptingCommands and a * after
+// a subcommand of reviewedSubcommands.
+func wildcardGrant(words []string, script func(string) bool) string {
+	names := commandNames(words[0])
+
+	switch {
+	case !byName(words[0]) && !script(words[0]):
+		return unreviewed(words[0])
+	case slices.ContainsFunc(names, runsCode) || len(words) > 1 && runnerPair.MatchString(names[0]+" "+commandNames(words[1])[0]) ||
+		!byName(words[0]) && slices.Contains(frameworkRunners, names[0]):
+		return "and " + words[0] + " runs any code or command its arguments name"
+	case !byName(words[0]) || slices.ContainsFunc(names, func(name string) bool { return slices.Contains(promptingCommands, name) }) ||
+		reviewedSubcommand(words):
 		return ""
 	}
 
-	if tool != "PowerShell" && (star < 2 || strings.HasPrefix(words[1], "-")) && !ownScript(words[0]) &&
-		!slices.Contains(promptingCommands, commandNames(words[0])[0]) {
-		return "and its * stands for every subcommand and option of " + words[0] + ", and programs run any command through some, as git -c does"
+	return "and its * stands for any argument of " + words[0] + ", which the kit allows only after a subcommand it knows runs " +
+		"no program and writes no file its arguments name"
+}
+
+// systemFolders hold the programs a path names by their name: /usr/bin/git is
+// git.
+var systemFolders = []string{"/bin", "/sbin", "/usr/bin", "/usr/sbin", "/usr/local/bin", "/opt/homebrew/bin"}
+
+// byName says whether a command word names its program by name: a word with
+// no folder, or a path into a system folder. Any other path names a file.
+func byName(word string) bool {
+	word = strings.ReplaceAll(word, `\`, "")
+
+	return !strings.Contains(word, "/") || slices.Contains(systemFolders, path.Dir(word))
+}
+
+// unreviewed says that a grant names a file that is not the project's script.
+func unreviewed(word string) string {
+	return "and " + word + " is no regular file the repository lists, or one in a dependency's folder, so nobody reviews what it runs"
+}
+
+// inputNames are the words that name a program's input.
+var inputNames = []string{"-", "/dev/stdin", "/dev/fd/0", "/proc/self/fd/0"}
+
+// inputReader is a program that runs the code or commands it reads from its
+// input when nothing else names them.
+type inputReader struct {
+	// code are the options whose value is the code it runs, files those
+	// whose value is a file of it, done those after which it reads no code,
+	// as a listing, and live those that make it read its input all the same.
+	code, files, done, live []string
+	// operands is how many words, right after the program and none an
+	// option, name what it runs: a script, or a database and its SQL. With 0,
+	// none do.
+	operands int
+	// shell says that its code is a command line, which is checked as one,
+	// and anyCase that its options match in any letter case.
+	shell, anyCase bool
+}
+
+var (
+	shellReader = inputReader{code: []string{"-c"}, operands: 1, shell: true}
+	codeReader  = inputReader{
+		code: []string{"-c", "-e", "-E", "-r", "-p", "-m", "--eval", "--print"}, files: []string{"-f", "--file"},
+		done: []string{"-V", "-h"}, live: []string{"-i", "--interactive", "-a"}, operands: 1,
+	}
+	powerShellReader = inputReader{code: []string{"-c", "-command"}, files: []string{"-f", "-file"}, operands: 1, shell: true, anyCase: true}
+	textReader       = inputReader{files: []string{"-f"}, operands: 1}
+	sqlReader        = inputReader{code: []string{"-e", "--execute"}, done: []string{"-V"}}
+	mongoReader      = inputReader{code: []string{"--eval"}, operands: 1}
+)
+
+// inputReaders are the programs that run the code or commands they read from
+// their input, which a here-document fills, unless an option or operand
+// names them: shells, interpreters, REPLs, database clients, editors,
+// debuggers and schedulers. interpreter names more, as codeReader.
+var inputReaders = map[string]inputReader{
+	"bash": shellReader, "sh": shellReader, "zsh": shellReader, "dash": shellReader, "ksh": shellReader, "fish": shellReader,
+	"tcsh": shellReader, "csh": shellReader, "ash": shellReader, "mksh": shellReader, "xonsh": shellReader, "nu": shellReader,
+	"pwsh": powerShellReader, "powershell": powerShellReader,
+	"cmd": {code: []string{"/c", "/k"}, shell: true, anyCase: true}, "wsl": {code: []string{"-e", "--exec", "--"}, shell: true},
+	"su": {code: []string{"-c", "--command"}, shell: true}, "script": {code: []string{"-c", "--command"}, shell: true},
+	"source": {operands: 1}, ".": {operands: 1},
+	"awk": textReader, "gawk": textReader, "mawk": textReader, "nawk": textReader, "expect": {code: []string{"-c"}, files: []string{"-f"}, operands: 1},
+	"osascript": {code: []string{"-e"}, operands: 1}, "tsx": codeReader, "ts-node": codeReader,
+	"r": {code: []string{"-e"}, files: []string{"-f", "--file"}}, "irb": {}, "jshell": {}, "ghci": {code: []string{"-e"}},
+	"sqlite3": {operands: 2}, "duckdb": {code: []string{"-c"}, operands: 2},
+	"psql":  {code: []string{"-c", "--command"}, files: []string{"-f", "--file"}, done: []string{"-l", "--list", "-V"}},
+	"mysql": sqlReader, "mariadb": sqlReader, "mongosh": mongoReader, "mongo": mongoReader, "redis-cli": {operands: 1},
+	"sqlcmd": {code: []string{"-q", "-Q"}, files: []string{"-i"}}, "clickhouse-client": {code: []string{"-q", "--query"}, files: []string{"--queries-file"}},
+	"cqlsh": {code: []string{"-e", "--execute"}, files: []string{"-f", "--file"}},
+	"at":    {files: []string{"-f"}, done: []string{"-l", "-r", "-d", "-c"}}, "batch": {files: []string{"-f"}}, "crontab": {done: []string{"-l"}},
+	"ed": {}, "ex": {}, "vi": {}, "vim": {}, "nvim": {}, "view": {}, "gdb": {}, "lldb": {}, "ftp": {}, "sftp": {}, "parallel": {},
+}
+
+// infoOptions print a program's version or help, and it runs nothing.
+var infoOptions = []string{"--version", "--help", "-version", "-help"}
+
+// replOperands and replModules start a REPL that reads its input: deno repl,
+// node inspect, python3 -m code.
+var (
+	replOperands = []string{"repl", "inspect", "debug"}
+	replModules  = []string{"code", "pdb", "asyncio", "sqlite3", "idlelib", "IPython", "ptpython", "bpython"}
+)
+
+// frameworkRunners are the project scripts of frameworks that run any code
+// their arguments name: manage.py shell -c
+// (docs.djangoproject.com/en/stable/ref/django-admin/#shell), bin/rails
+// runner (guides.rubyonrails.org/command_line.html), rake --execute,
+// mvnw exec:exec, gradlew --init-script, artisan tinker.
+var frameworkRunners = []string{"manage.py", "rails", "rake", "mvnw", "gradlew", "artisan"}
+
+// reviewedSubcommands are the subcommands a * may follow: no option of theirs
+// runs a program or writes a file the caller names
+// (git-scm.com/docs/git-status, git-scm.com/docs/git-ls-files). git log, diff
+// and show are not: --output=<file> writes the file, with --format's text.
+// harmlessOptions are the options that may come before the subcommand.
+var (
+	reviewedSubcommands = map[string][]string{"git": {"status", "ls-files"}}
+	harmlessOptions     = map[string][]string{"git": {"--no-pager", "-P"}}
+)
+
+// reviewedSubcommand says whether a grant's * follows a subcommand of
+// reviewedSubcommands.
+func reviewedSubcommand(words []string) bool {
+	name := commandNames(words[0])[0]
+	star := slices.IndexFunc(words, func(word string) bool { return strings.Contains(word, "*") })
+
+	i := 1
+	for i < len(words) && slices.Contains(harmlessOptions[name], words[i]) {
+		i++
+	}
+
+	return i < star && slices.Contains(reviewedSubcommands[name], words[i])
+}
+
+// reader returns how a program reads the code it runs, and whether it does.
+func reader(name string) (inputReader, bool) {
+	if found, ok := inputReaders[name]; ok {
+		return found, true
+	}
+
+	return codeReader, interpreter.MatchString(name)
+}
+
+// runsCode says whether a program runs code or commands it is given: a
+// reader, a runner, or xargs.
+func runsCode(name string) bool {
+	_, reads := reader(name)
+
+	return reads || slices.Contains(commandRunners, name)
+}
+
+// readsCode says how a command leaves a program reading the code it runs
+// from its input, or returns "": a reader given no code or script, or one a
+// runner, an ssh host or a shell's command line runs that way.
+func readsCode(words []string, script func(string) bool) string {
+	for len(words) > 1 && assignment.MatchString(words[0]) {
+		words = words[1:]
+	}
+
+	names, args := commandNames(words[0]), words[1:]
+
+	if found, ok := reader(names[0]); ok {
+		return found.reads(names[0], args, script)
+	}
+
+	switch {
+	case names[0] == "ssh":
+		return remoteCommand(args, script)
+	case names[0] == "xargs":
+		return appended(args, script)
+	case slices.ContainsFunc(names, func(name string) bool { return slices.Contains(commandRunners, name) }) ||
+		len(args) > 0 && runnerPair.MatchString(names[0]+" "+commandNames(args[0])[0]):
+		// A runner runs the program after its options and their values.
+		for i, word := range args {
+			if slices.ContainsFunc(commandNames(word), runsCode) || commandNames(word)[0] == "ssh" {
+				return readsCode(args[i:], script)
+			}
+		}
+	}
+
+	return ""
+}
+
+// reads says how a reader given args reads the code it runs from its input,
+// or returns "".
+func (r inputReader) reads(name string, args []string, script func(string) bool) string {
+	reason := "and " + name + " reads the code it runs from its input, which a here-document the rule does not match fills with anything"
+
+	for i, arg := range args {
+		option, value, attached := strings.Cut(arg, "=")
+		after := args[i+1:]
+
+		if attached {
+			after = []string{value}
+		}
+
+		if r.anyCase {
+			option = strings.ToLower(option)
+		}
+
+		switch {
+		case slices.Contains(r.live, option), option == "-m" && len(after) > 0 && slices.Contains(replModules, after[0]):
+			return reason
+		case slices.Contains(r.code, option) && r.shell:
+			if len(after) == 0 {
+				return reason
+			}
+
+			return commandLine(after, script)
+		case slices.Contains(r.code, option), slices.Contains(r.done, option), slices.Contains(infoOptions, option):
+			return ""
+		case slices.Contains(r.files, option):
+			if len(after) == 0 {
+				return reason
+			}
+
+			return ""
+		}
+	}
+
+	operands := slices.IndexFunc(args, func(arg string) bool { return strings.HasPrefix(arg, "-") })
+	if operands < 0 {
+		operands = len(args)
+	}
+
+	if r.operands > 0 && operands >= r.operands && !slices.Contains(replOperands, args[0]) {
+		return ""
+	}
+
+	return reason
+}
+
+// commandLine says how a shell's command line leaves a program reading code
+// from its input, or returns "".
+func commandLine(words []string, script func(string) bool) string {
+	for part := range strings.FieldsFuncSeq(strings.Join(words, " "), func(r rune) bool { return strings.ContainsRune("|;&\n()", r) }) {
+		if fields := strings.Fields(part); len(fields) > 0 {
+			if reason := readsCode(fields, script); reason != "" {
+				return reason
+			}
+		}
+	}
+
+	return ""
+}
+
+// sshValues and xargsValues are the options of ssh and xargs whose value is
+// the next word.
+var (
+	sshValues   = strings.Fields("-B -b -c -D -E -e -F -I -i -J -L -l -m -O -o -P -p -Q -R -S -W -w")
+	xargsValues = strings.Fields("-a -E -d -L -n -P -s")
+)
+
+// remoteCommand says how ssh runs what its input says: with no command, the
+// host's shell reads it.
+func remoteCommand(args []string, script func(string) bool) string {
+	i := 0
+	for i < len(args) && strings.HasPrefix(args[i], "-") {
+		if slices.Contains(sshValues, args[i]) {
+			i++
+		}
+
+		i++
+	}
+
+	if i+1 >= len(args) {
+		return "and with no command ssh runs the host's shell, which reads what a here-document the rule does not match fills its input with"
+	}
+
+	return commandLine(args[i+1:], script)
+}
+
+// appended says how xargs runs what its input says: in place of a replace
+// string, or as words after its command's, which is a * there. With no
+// command it runs echo.
+func appended(args []string, script func(string) bool) string {
+	i := 0
+	for i < len(args) && strings.HasPrefix(args[i], "-") {
+		if slices.ContainsFunc([]string{"-I", "-i", "-J", "--replace"}, func(option string) bool { return strings.HasPrefix(args[i], option) }) {
+			return "and xargs puts the words of its input, which a here-document the rule does not match fills, in its command"
+		}
+
+		if slices.Contains(xargsValues, args[i]) {
+			i++
+		}
+
+		i++
+	}
+
+	if i >= len(args) {
+		return ""
+	}
+
+	if reason := wildcardGrant(append(slices.Clone(args[i:]), "*"), script); reason != "" {
+		return "and xargs adds the words of its input, which a here-document the rule does not match fills, to " + args[i] + "'s"
+	}
+
+	return ""
+}
+
+// powerShellGrant says how a PowerShell grant runs any command: it names a
+// shell, interpreter or runner, or puts its * where the script, package or
+// command a runner runs goes.
+func powerShellGrant(words []string) string {
+	for _, first := range commandNames(words[0]) {
+		if slices.Contains(commandRunners, first) || interpreter.MatchString(first) ||
+			len(words) > 1 && runnerPair.MatchString(first+" "+commandNames(words[1])[0]) {
+			return "and " + words[0] + " runs any code or command it is given"
+		}
+	}
+
+	if !slices.ContainsFunc(words, func(word string) bool { return strings.Contains(word, "*") }) {
+		return ""
 	}
 
 	if runner := wildcardFollows(words); runner != "" {
@@ -878,22 +1300,6 @@ func broadGrant(grant string) string {
 	}
 
 	return ""
-}
-
-// ownScript says whether a command is a script of the project or the skill,
-// named by a path inside it: scripts/check.sh, ./check.sh or
-// ${CLAUDE_SKILL_DIR}/check.sh. Its options are what its text, which is
-// reviewed with the skill, makes them.
-func ownScript(word string) bool {
-	if slices.Contains(strings.Split(word, "/"), "..") || !strings.Contains(word, "/") {
-		return false
-	}
-
-	if strings.HasPrefix(word, "$") {
-		return strings.HasPrefix(word, "${CLAUDE_") || strings.HasPrefix(word, "$CLAUDE_")
-	}
-
-	return !strings.HasPrefix(word, "/") && !strings.HasPrefix(word, "~")
 }
 
 // commandNames returns the names a word of a grant runs: the name its path

@@ -38,6 +38,10 @@ var importPath = regexp.MustCompile("(?:^|" + jsSpace + `|[\[\]])@((?:[^\s\v\p{Z
 // file do not see, in every file agents read as instructions: the way to hide
 // an instruction in a rules file or a skill.
 func (c *checker) hiddenText(context.Context) error {
+	if c.tooManyNames != nil {
+		return c.tooManyNames
+	}
+
 	names := c.names()
 
 	files := agentReads(names)
@@ -209,9 +213,10 @@ func (r *hiddenReader) follow(file, key string, left int, data []byte) []string 
 	return more
 }
 
-// scan reports the invisible characters of a file, once.
+// scan reports the invisible characters of a file, once: a picture, sound or
+// archive too when a skill runs it.
 func (r *hiddenReader) scan(file, target string, data []byte) {
-	if r.scanned[target] || binaryFormat(file) {
+	if r.scanned[target] || binaryFormat(file) && !r.scripts[file] {
 		return
 	}
 

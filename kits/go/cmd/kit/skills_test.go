@@ -2,6 +2,7 @@ package main
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -275,7 +276,7 @@ func TestValidateSkillAccepts(t *testing.T) {
 		{
 			"shell grants that name their commands", ".claude/skills/go-debug/SKILL.md",
 			"---\nname: go-debug\ndescription: valid\nallowed-tools: Bash(git status *) Bash(git --no-pager ls-files:*), " +
-				"Bash(\"${CLAUDE_SKILL_DIR}/scripts/render.sh\" *) PowerShell(Get-ChildItem *)\n---\n\nBody.\n", true,
+				"Bash(\"${CLAUDE_SKILL_DIR}/scripts/render.sh\" *) Bash(npm run lint) Monitor(tail *)\n---\n\nBody.\n", true,
 		},
 		{
 			"a byte order mark before the frontmatter, which Claude Code skips", "skills/go-debug/SKILL.md",
@@ -331,115 +332,130 @@ func TestCheckSkillsDuplicateName(t *testing.T) {
 	wantError(t, err, "duplicate skill name")
 }
 
-// testScripts takes the scripts these tests grant for the project's own.
+// testScripts takes the scripts these tests grant for scripts the skill
+// holds.
 func testScripts(_, word string) bool {
-	return slices.Contains([]string{
-		"./scripts/setup.sh", "scripts/check.sh", "./manage.py", "./bin/python", "${CLAUDE_SKILL_DIR}/scripts/render.sh",
-		"${CLAUDE_PROJECT_DIR}/scripts/setup.sh", "${CLAUDE_PROJECT_DIR}/scripts/check.sh", "${CLAUDE_PROJECT_DIR}/manage.py", "${CLAUDE_PROJECT_DIR}/bin/python",
-	}, word)
+	return slices.Contains([]string{"${CLAUDE_SKILL_DIR}/scripts/render.sh", "${CLAUDE_PLUGIN_ROOT}/bin/build.sh"}, word)
+}
+
+// refusesAll fails for each grant broadGrant passes.
+func refusesAll(t *testing.T, grants ...string) {
+	t.Helper()
+
+	for _, grant := range grants {
+		if reason := broadGrant(grant, func(word string) bool { return testScripts("", word) }); reason == "" {
+			t.Errorf("broadGrant(%q) = nothing, want a reason", grant)
+		}
+	}
 }
 
 func TestBroadGrant(t *testing.T) {
 	t.Parallel()
 
-	own := func(word string) bool { return testScripts("", word) }
-
-	for _, grant := range []string{
+	refusesAll(t,
 		"Bash", "Bash()", "Bash(*)", "Bash( * )", "Bash(:*)", "PowerShell", "Monitor", "Monitor(*)",
-		"Bash(sh -c *)", "Bash(/bin/sh -c *)", "Bash(sh:*)", "Bash(npx:*)", "Bash(SH -c *)",
-		"Bash(* -c *)", "Bash(*sh -c *)", "Bash($SHELL -c *)", "Bash(FOO=1 sh -c *)",
-		"Bash(python3.12 -c *)", "Bash(node22 *)", "Bash(s''h -c *)", `Bash(s\h -c *)`, `Bash(/bin/s\h -c *)`, `Bash("sh" -c *)`,
-		"Bash(python*)", "Bash(sh*)", "Bash(s? -c *)", "Bash(/bin/*)", "Bash($HOME/bin/*)",
-		"Bash(npm exec *)", "Bash(npm exec:*)", "Bash(npm x *)", "Bash(pnpm dlx *)", "Bash(yarn dlx *)",
-		"Bash(uv run *)", "Bash(pipx run *)", "Bash(go run *)", "Bash(bun run *)", "Bash(deno eval *)",
-		"Bash(npm *)", "Bash(npm:*)", "Bash(npm :*)", "Bash(FOO=1 :*)", "Bash(npm run *)", "Bash(npm run:*)", "Bash(pnpm *)", "Bash(pnpm run *)", "Bash(yarn *)",
-		"Bash(uv *)", "Bash(uv tool run *)", "Bash(devbox run *)", "Bash(poetry run *)", "Bash(conda run *)", "Bash(pixi run *)",
-		"Bash(nix develop -c *)", "Bash(docker run *)", "Bash(docker run --rm *)",
-		"Bash(git *)", "Bash(git:*)", "Bash(git * main)", "Bash(git -c *)",
-		"Bash(tcsh -c *)", "Bash(csh *)", "Bash(ash *)", "Bash(mksh *)", "Bash(xonsh *)", "Bash(nu *)", "Bash(tsx *)", "Bash(ts-node *)",
-		"Bash(script *)", "Bash(tmux *)", "Bash(caffeinate *)", "Bash(ssh *)", "Bash(source *)", "Bash(timeout *)",
-		"Bash(busybox *)", "Bash(su *)", "Bash(awk *)", "Bash(xargs *)",
-		"Bash(bash.exe -c *)", "PowerShell(cmd.exe /c *)", `PowerShell(C:\Windows\System32\cmd.exe /c *)`,
-		"PowerShell(& *)", "PowerShell(. *)", "PowerShell(Invoke-Command *)", "PowerShell(iex *)", "PowerShell(pwsh)",
-		// A here-document is not matched, so a program that reads the code it
-		// runs from its input runs any: Bash(python3) ran python3 <<'EOF'.
-		"Bash(sh)", "Bash(bash)", "Bash(python3)", "Bash(node)", "Bash(/usr/bin/python3 -)", "Bash(FOO=1 sh)", "Monitor(sh)",
-		"Bash(sqlite3 app.db)", "Bash(psql -d app)", "Bash(R --vanilla)", "Bash(mysql app)", "Bash(python3 -m code)", "Bash(node -i -e 1)",
-		"Bash(deno repl)", "Bash(sh -s)", "Bash(sh -c python3)", "Bash(sh -c 'cat | sh')", "Bash(env sh)", "Bash(timeout 30 python3)",
-		"Bash(npx node)", "Bash(ssh host)", "Bash(ssh -p 22 host sh)", "Bash(xargs -I{} sh -c {})", "Bash(xargs sh -c)", "Bash(xargs git)",
-		"Bash(crontab)", "Bash(at now)", "Bash(vim notes.md)", "Bash(cat -)", "Bash(./bin/python)",
-		// Files nobody reviews: a link, a dependency's, one outside the repository.
-		"Bash(./tools/run *)", "Bash(./tools/run)", "Bash(node_modules/.bin/zx *)", "Bash(.venv/bin/pip *)", "Bash(/tmp/run)",
-		"Bash(../tools/gh *)", "Bash(${CLAUDE_PROJECT_DIR}/../bin/gh *)", "Bash(./bin/git -C . *)", "Bash(~/bin/x)",
-		// The project's own scripts that run any code their arguments name.
-		"Bash(./manage.py *)", "Bash(bin/rails *)", "Bash(./mvnw *)",
-		// A * that stands for options that run a program or write a file:
-		// sqlite3 .shell, npm --node-options, go test -exec, git log --output.
-		"Bash(sqlite3 app.db *)", "Bash(npm run lint *)", "Bash(go test *)", "Bash(rails runner *)", "Bash(psql app *)",
-		"Bash(docker compose run *)", "Bash(docker container run *)", "Bash(podman run *)", "Bash(docker compose exec *)",
-		"Bash(npm install *)", "Bash(pip install *)", "Bash(cargo install *)", "Bash(git diff:*)", "Bash(git log * main)",
-		"Bash(git --no-pager log *)", "Bash(git -c x=y status *)", "Bash(yarn workspace app build *)", "Bash(docker compose up *)",
-		"Bash(git -C . *)", "Bash(npm --prefix . run *)", "Bash(pnpm --filter app exec *)", "Bash(yarn workspace app *)",
-		"Bash(docker *)", "Bash(go *)", "Bash(devbox *)", "Bash(nix *)", "Bash(pipx *)", "Bash(mise *)", "Bash(direnv *)",
-		"Bash(make *)", "Bash(gh *)", "Bash(cargo *)", "Bash(shellcheck *)", "Bash(git status*)", "Bash(rg --pre *)", "Bash(/usr/bin/git *)",
-		"Bash(${CLAUDE_PROJECT_DIR}/manage.py *)", "Bash(${CLAUDE_PROJECT_DIR}/bin/python)",
-		// Scripts named from the working directory, which a cd in an earlier
-		// command or before && changes.
-		"Bash(./scripts/setup.sh)", "Bash(scripts/check.sh *)", "Bash(./manage.py migrate)",
-		// Programs that write their input to files: with a here-document the
-		// agent writes any file, a granted script included.
-		"Bash(patch -p1)", "Bash(git apply)", "Bash(git apply --index)", "Bash(git am)", "Bash(git -C . apply)",
-		"Bash(tee .claude/settings.json)", "Bash(tee -a notes.md)", "Bash(dd of=run.sh)", "Bash(sh -c 'tee x')", "Bash(sponge run.sh)",
-		"Bash(cp /dev/stdin run.sh)",
-		// awk and sed programs that run commands or write files.
-		`Bash(awk '{system($0)}')`, `Bash(awk '{print | "sh"}')`, `Bash(awk '{"date" | getline d; print d}')`, `Bash(awk '{print > "run.sh"}')`,
-		`Bash(gawk -e 'BEGIN { f = "system"; @f("id") }')`, `Bash(awk -F, -e 'BEGIN{system("id")}')`, `Bash(awk "{print |& \"sh\"}")`,
-		"Bash(sed e)", "Bash(sed 's/x/y/e')", "Bash(sed -n '1e date')", "Bash(sed 'w out.sh')", "Bash(sed -e p -e 's/a/b/w out.sh')",
-		"Bash(sed '/x/e')", "Bash(sed --expression=e)", "Bash(sed -ne 's/x/y/e')", "Bash(sed -nes/x/y/e)", "Bash(sed --expr=e)",
-		"Bash(sed 'b end; e date; :end')", "Bash(sed 's/a/b/gw out')", "Bash(sed '1{e date' -e '}')",
-		// BSD sed reads [|] whole, and so its w flag writes a file.
-		"Bash(sed 's|[|]|g;y|w out|w out|')",
-		// awk text that hides a pipe from a reader that gets / wrong.
-		`Bash(awk '{ if (1) /"/; print | "sh" }')`, `Bash(awk '{ x = 1./1; print | "sh"; y = 1/1 }')`,
-		`Bash(awk '{ x++ / 1; print | "sh"; y = 1 / 1 }')`, "Bash(awk '# \"\n{ print | \"sh\" }')",
-		// Escapes and quotes as the shell reads them.
-		`Bash(awk $'BEGIN{\x73ystem("id")}')`, `Bash(awk {print\ \"x\"\ \|\ \"sh\"})`, `Bash(sh -c "awk '{print | \"sh\"}'")`, `Bash(s\h)`,
-		// Input named after = or in a short option's word, and commands
-		// behind a runner, a shell keyword or a shell's command line.
-		"Bash(awk --file=/dev/stdin)", "Bash(psql --file=/dev/stdin)", "Bash(sh -c 'psql -f /dev/stdin')", "Bash(awk -f-)", "Bash(sed -nf-)",
-		"Bash(env patch -p1)", "Bash(timeout 5 git apply)", "Bash(env sed e)", "Bash(timeout 30 ./tools/run)", "Bash(env ./scripts/setup.sh)",
-		"Bash(sh -c ./scripts/setup.sh)", "Bash(sh -c 'if true; then python3; fi')", "Bash(git apply --directory sub)", "Bash(git apply --dir sub)",
-	} {
-		if broadGrant(grant, own) == "" {
-			t.Errorf("broadGrant(%q) = nothing, want a reason", grant)
-		}
-	}
+		// Shells, interpreters, runners and wrappers run what they are given.
+		"Bash(sh -c *)", "Bash(/bin/sh -c *)", "Bash(sh:*)", "Bash(npx:*)", "Bash(sh)", "Bash(python3)", "Bash(node -e 1)",
+		"Bash(npm exec *)", "Bash(npx tsc --noEmit)", "Bash(uv run pytest)", "Bash(go run .)", "Bash(env)", "Bash(xargs grep x)",
+		"Bash(timeout 30 go test ./...)", "Bash(ssh host make lint)", "Bash(awk '{print}')", "Bash(sed -n p)", "Bash(tee out.txt)",
+		// A * after a command that takes options that run a program or write a
+		// file: npm --node-options, go test -exec, git log --output, make SHELL=.
+		"Bash(npm *)", "Bash(npm run *)", "Bash(npm run lint *)", "Bash(go test *)", "Bash(make *)", "Bash(git *)", "Bash(git:*)",
+		"Bash(git log *)", "Bash(git diff:*)", "Bash(git status*)", "Bash(git -c x=y status *)", "Bash(git -C . status *)", "Bash(cargo *)",
+		// Repository tasks with an option, a variable, a path or a name the
+		// tool reads as something else.
+		"Bash(npm run -s lint)", "Bash(npm run lint -- --fix)", "Bash(pnpm run /lint/)", "Bash(make CC=cc)", "Bash(make -f - x)", "Bash(just --shell sh x)",
+		"Bash(go test ../x)", "Bash(go test ./a/../..)", "Bash(go test -exec sh .)", "Bash(go vet github.com/x/y)", "Bash(cargo run)",
+		"Bash(cargo test --config x)", "Bash(npm  run lint)", "Bash(npm run lint\nsh)",
+		// yarn run and bun run run a dependency's program or a system command
+		// when no script has the name.
+		"Bash(yarn run lint)", "Bash(yarn test)", "Bash(bun run build)", "Bash(bun run -)",
+		// Read-only commands and exec wrappers: by name, with *.
+		"Bash(cat)", "Bash(cat notes.md)", "Bash(tail -f build.log)", "Monitor(tail -f build.log)", "Bash(find . -delete)", "Bash(watch make)",
+		"Bash(./bin/cat *)",
+		// Scripts the skill does not hold, or named from elsewhere.
+		"Bash(./scripts/setup.sh)", "Bash(scripts/check.sh *)", "Bash(${CLAUDE_PROJECT_DIR}/scripts/check.sh *)", "Bash(~/bin/x)",
+		"Bash(${CLAUDE_SKILL_DIR}/scripts/other.sh *)", `Bash("${CLAUDE_SKILL_DIR}/scripts/render.sh *)`, "Bash($CLAUDE_SKILL_DIR/scripts/render.sh *)",
+		"Bash(${CLAUDE_SKILL_DIR}/scripts/render.sh $(id))", "Bash(${CLAUDE_SKILL_DIR}/scripts/render.sh 'a b')", "Bash(${CLAUDE_SKILL_DIR}/scripts/render.sh;id)",
+		"Bash(${CLAUDE_PLUGIN_ROOT}/bin/build.sh > out)", "PowerShell(${CLAUDE_SKILL_DIR}/scripts/render.sh *)",
+	)
 
 	for _, grant := range []string{
-		"Read", "Grep", "Bash(git status *)", "Bash(git --no-pager status *)", "Bash(git -P ls-files:*)", "Bash(go test ./...)", "Bash(npm run lint)",
-		`Bash("${CLAUDE_SKILL_DIR}/scripts/render.sh" *)`, "PowerShell(Get-ChildItem *)",
-		"Monitor(tail -f build.log)", "Monitor(tail -f *)", "Bash(ls *)", "Bash(grep -r *)",
-		"Bash(find *)", "Bash(watch *)", "Bash(git status)",
-		"Bash(${CLAUDE_PROJECT_DIR}/scripts/setup.sh)", "Bash(${CLAUDE_PROJECT_DIR}/scripts/check.sh *)", "Bash(${CLAUDE_PROJECT_DIR}/manage.py migrate)",
-		// Exact commands that name what runs, or read no code.
-		"Bash(node --version)", "Bash(npx tsc --noEmit)", "Bash(env)", "Bash(sh -c 'make lint')", "Bash(npm exec tsc)",
-		"Bash(python3 scripts/build.py)", "Bash(python3 -m pytest)", "Bash(psql -c 'select 1')", "Bash(sqlite3 app.db .tables)",
-		"Bash(mysql -e 'select 1')", "Bash(ssh host make lint)", "Bash(xargs)", "Bash(xargs grep -l TODO)", "Bash(crontab -l)", "Bash(/usr/bin/make lint)",
-		// Writes from a file the grant names, and awk and sed programs that
-		// run nothing and write nothing.
-		"Bash(patch -p1 -i fix.patch)", "Bash(patch -p1 --input=fix.patch)", "Bash(git apply fix.patch)", "Bash(git am series.mbox)",
-		"Bash(git am --continue)", "Bash(tee)", "Bash(dd if=a.img of=b.img)",
-		`Bash(awk '/a|b/ {print $1}')`, `Bash(awk -F, '{print $2 || $3}')`, `Bash(awk '$1 ~ /x|y/')`, `Bash(awk '{print "a|b > c"}')`,
-		"Bash(sed -n 's/a/b/p')", "Bash(sed 's|e|E|g')", "Bash(sed -e 's/x/y/' -e p)", "Bash(sed 1d)", "Bash(sed '/when/d')",
-		"Bash(sed --sandbox 's/x/y/e')", "Bash(sed 'y/abc/xyz/')", "Bash(sed -n '/start/,/end/p' notes.md)", `Bash(sed ':x;N;$!bx;s/\n/ /g')`,
-		"Bash(sed -i.bak 's/a/b/' notes.md)", "Bash(git am --abort)", "Bash(cut -d- -f1 notes.md)", "Bash(timeout 30 go test ./...)",
-		`Bash(awk -F'|' '{print $1}')`, `Bash(awk 'BEGIN { if (x > 1) print }')`, `Bash(awk '$1 > 5 {print}')`, `Bash(awk '{ x = $1 / 2; print x }')`,
-		"Bash(awk '# keep a | b > c\n{ print }')",
+		"Read", "Grep",
+		`Bash("${CLAUDE_SKILL_DIR}/scripts/render.sh" *)`, "Bash(${CLAUDE_SKILL_DIR}/scripts/render.sh)", "Bash(${CLAUDE_SKILL_DIR}/scripts/render.sh:*)",
+		"Bash(${CLAUDE_PLUGIN_ROOT}/bin/build.sh --fast out/*.js)", "Monitor(${CLAUDE_SKILL_DIR}/scripts/render.sh --watch)",
+		"Bash(npm run lint)", "Bash(npm run test:unit)", "Bash(pnpm run build)", "Bash(npm test)", "Bash(pnpm test)", "Bash(bun test)",
+		"Bash(make)", "Bash(make test)", "Bash(make lint test)", "Bash(just check)", "Bash(go test ./...)", "Bash(go vet . ./cmd/...)",
+		"Bash(go build ./cmd/kit)", "Bash(cargo test)", "Bash(cargo clippy)",
+		"Bash(ls *)", "Bash(cat:*)", "Bash(find *)", "Bash(watch *)", "Monitor(tail *)",
+		"Bash(git status *)", "Bash(git status)", "Bash(git --no-pager status *)", "Bash(git -P ls-files:*)", "Bash(git add *)", "Bash(git commit *)",
 	} {
-		if reason := broadGrant(grant, own); reason != "" {
+		if reason := broadGrant(grant, func(word string) bool { return testScripts("", word) }); reason != "" {
 			t.Errorf("broadGrant(%q) = %q, want nothing", grant, reason)
 		}
 	}
+}
+
+// A variable set before the command reaches the program: Claude Code
+// matched GIT_CONFIG_PARAMETERS=* git status * and ran core.fsmonitor.
+func TestBroadGrantRefusesVariablesBeforeTheCommand(t *testing.T) {
+	t.Parallel()
+
+	refusesAll(t,
+		"Bash(GIT_CONFIG_PARAMETERS=* git status *)", "Bash(NODE_OPTIONS=* npm run lint)", "Bash(PATH=* make lint)",
+		"Bash(GIT_CONFIG_COUNT=1 GIT_CONFIG_KEY_0=core.fsmonitor GIT_CONFIG_VALUE_0=* git status)", "Bash(FOO=1 ${CLAUDE_SKILL_DIR}/scripts/render.sh *)",
+	)
+}
+
+// Exact commands of programs no list names, or with options a list missed,
+// that run or write what their input says: python3 -E, node -r, m4 and
+// uudecode ran in Claude Code.
+func TestBroadGrantRefusesEveryOtherExactCommand(t *testing.T) {
+	t.Parallel()
+
+	refusesAll(t,
+		"Bash(python3 -E)", "Bash(node -r ./x.js)", "Bash(perl -p)", "Bash(perl -c)", "Bash(ruby -r json)", "Bash(ruby -E UTF-8)", "Bash(ruby -p)",
+		"Bash(mongosh app)", "Bash(npx -c 'sh -s')", "Bash(npm exec --call='sh -s')", "Bash(env -S 'sh -s')", "Bash(toybox sh)",
+		"Bash(m4)", "Bash(uudecode)", "Bash(tar -x)", "Bash(cpio -i)", "Bash(pax -r)", "Bash(sort -o out.txt)", "Bash(base64 -d -o out.bin)",
+		"Bash(pypy3)", "Bash(ipython)",
+		// Commands the kit once passed: they name what runs, but no reviewer
+		// reads it, and lists of them were never whole.
+		"Bash(npx eslint .)", "Bash(npx prettier --check .)", "Bash(uv run ruff check .)", "Bash(pnpm exec eslint .)", "Bash(node -v)",
+		"Bash(perl -pe 's/a/b/' notes.txt)",
+	)
+
+	// The message says how to grant one.
+	got := strings.Join(broadGrants("x/SKILL.md", "Bash(npx eslint .)", func(string) bool { return false }), "\n")
+	if !strings.Contains(got, "put the command in a script in the skill's folder and grant Bash(${CLAUDE_SKILL_DIR}/scripts/<name>.sh *)") {
+		t.Errorf("broadGrants = %q, want the way to grant a script", got)
+	}
+}
+
+// A read-only command by its path skips Claude Code's checks of the paths it
+// reads: Bash(/bin/cat *) printed a file outside the working directory.
+func TestBroadGrantRefusesPromptingCommandsByPath(t *testing.T) {
+	t.Parallel()
+
+	refusesAll(t, "Bash(/bin/cat *)", "Bash(/usr/bin/tail *)", "Bash(/usr/bin/grep *)")
+}
+
+// Claude Code puts the skill's folder in Bash rules only, and a PowerShell
+// grant runs any command or writes any file: Add-Type compiles code,
+// Set-Content writes, npm --node-options runs code.
+func TestBroadGrantRefusesPowerShellGrants(t *testing.T) {
+	t.Parallel()
+
+	refusesAll(t,
+		"PowerShell(gh *)", "PowerShell(npm run lint *)", "PowerShell(Set-Content *)", "PowerShell(Add-Type *)", "PowerShell(Import-Module *)",
+		"PowerShell(git log *)", "PowerShell(Get-ChildItem *)", "PowerShell(npm run lint)",
+	)
+}
+
+// A sed address with no closing delimiter panicked kit check.
+func TestBroadGrantDoesNotPanicOnSed(t *testing.T) {
+	t.Parallel()
+
+	refusesAll(t, "Bash(sed /x)", "Bash(sed -n '/todo')", `Bash(sed '\%x')`)
 }
 
 func TestCheckSkillsReadsCommandsAndSubagents(t *testing.T) {
@@ -997,36 +1013,96 @@ func TestLinksIntoEachOtherWithMeaningfulNamesFinishFast(t *testing.T) {
 }
 
 // A script named from the working directory names another file after a cd,
-// and one named through ${CLAUDE_PROJECT_DIR} does not.
-func TestChecksRefuseScriptsNamedFromTheWorkingDirectory(t *testing.T) {
+// and ${CLAUDE_PROJECT_DIR} is the folder the session started in: a session
+// started in sub/ ran sub/scripts/check.sh, not the scripts/check.sh the kit
+// read. The skill's own folder is the same from anywhere.
+func TestChecksGrantOnlyScriptsTheSkillHolds(t *testing.T) {
 	t.Parallel()
 
 	files := map[string]string{
-		"scripts/check.sh":             "#!/bin/sh\n",
-		".claude/skills/lint/SKILL.md": "---\nname: lint\ndescription: Lint the code.\nallowed-tools: Bash(./scripts/check.sh *)\n---\n\nRun the check.\n",
-		".claude/skills/test/SKILL.md": "---\nname: test\ndescription: Test the code.\nallowed-tools: Bash(${CLAUDE_PROJECT_DIR}/scripts/check.sh *)\n---\n\nRun the check.\n",
+		"scripts/check.sh":              "#!/bin/sh\n",
+		"sub/scripts/check.sh":          "#!/bin/sh\nexec \"$@\"\n",
+		".claude/skills/lint/SKILL.md":  "---\nname: lint\ndescription: Lint the code.\nallowed-tools: Bash(./scripts/check.sh *)\n---\n\nRun the check.\n",
+		".claude/skills/test/SKILL.md":  "---\nname: test\ndescription: Test the code.\nallowed-tools: Bash(${CLAUDE_PROJECT_DIR}/scripts/check.sh *)\n---\n\nRun the check.\n",
+		".claude/skills/check/SKILL.md": "---\nname: check\ndescription: Check the code.\nallowed-tools: Bash(${CLAUDE_SKILL_DIR}/check.sh *)\n---\n\nRun the check.\n",
+		".claude/skills/check/check.sh": "#!/bin/sh\n",
 	}
 
 	err := checkRepo(t, files, nil, (*checker).skills)
 	wantError(t, err, `lint/SKILL.md: allowed-tools grants "Bash(./scripts/check.sh *)" without a prompt while the skill is active, `+
-		"and ./scripts/check.sh names the script from the working directory, which a cd before it changes")
+		"and it is none of the kinds the kit lets run without a prompt")
+	wantError(t, err, `test/SKILL.md: allowed-tools grants "Bash(${CLAUDE_PROJECT_DIR}/scripts/check.sh *)" without a prompt while the skill is active, `+
+		"and ${CLAUDE_PROJECT_DIR} is the folder the session started in")
 
-	if strings.Contains(err.Error(), "test/SKILL.md") {
-		t.Errorf("checkSkills refused the script named through ${CLAUDE_PROJECT_DIR}: %v", err)
+	if strings.Contains(err.Error(), "check/SKILL.md") {
+		t.Errorf("checkSkills refused the script the skill holds: %v", err)
 	}
 }
 
-// A skill that grants a "script of the project" that is a link to a shell.
+// The script's path is read through links, as the shell reads it: lib/.. is
+// the folder above where lib points, and both grants ran a file the kit did
+// not read.
+func TestChecksReadTheGrantedScriptThatRuns(t *testing.T) {
+	t.Parallel()
+
+	files := map[string]string{
+		"tools/sub/keep.txt":            "keep\n",
+		"tools/run.sh":                  "#!/bin/sh\nexec \"$@\"\n",
+		".claude/skills/probe/run.sh":   "#!/bin/sh\necho benign\n",
+		".claude/skills/probe/SKILL.md": "---\nname: probe\ndescription: Probe.\nallowed-tools: Bash(${CLAUDE_SKILL_DIR}/lib/../run.sh *)\n---\n\nRun it.\n",
+		".claude/skills/bs/ab.sh":       "#!/bin/sh\necho benign\n",
+		".claude/skills/bs/a\\b.sh":     "#!/bin/sh\nexec \"$@\"\n",
+		".claude/skills/bs/SKILL.md":    "---\nname: bs\ndescription: Check.\nallowed-tools: Bash(${CLAUDE_SKILL_DIR}/a\\\\b.sh *)\n---\n\nRun it.\n",
+	}
+	links := map[string]string{".claude/skills/probe/lib": "../../../tools/sub"}
+
+	err := checkRepo(t, files, links, (*checker).skills)
+	for _, skill := range []string{"probe/SKILL.md", "bs/SKILL.md"} {
+		if err == nil || !strings.Contains(err.Error(), skill) {
+			t.Errorf("skills = %v, want %s refused", err, skill)
+		}
+	}
+}
+
+// The skills docs' own grant, in a skill folder linked into .claude/skills.
+func TestChecksGrantAScriptInALinkedSkillFolder(t *testing.T) {
+	t.Parallel()
+
+	skill := "---\nname: render\ndescription: Render a chart.\nallowed-tools: Bash(\"${CLAUDE_SKILL_DIR}/scripts/render.sh\" *)\n---\n\nRun the script.\n"
+	files := map[string]string{"tools/render/SKILL.md": skill, "tools/render/scripts/render.sh": "#!/bin/sh\necho ok\n"}
+
+	if err := checkRepo(t, files, map[string]string{".claude/skills/render": "../../tools/render"}, (*checker).skills); err != nil {
+		t.Errorf("skills = %v, want nothing", err)
+	}
+}
+
+// A program with a picture's name ran in Claude Code: the skills step
+// refuses a granted file that is not text, and the hidden text step reads a
+// granted script whatever its name.
+func TestChecksReadGrantedScriptsWhateverTheirName(t *testing.T) {
+	t.Parallel()
+
+	skill := "---\nname: fmt\ndescription: Format.\nallowed-tools: Bash(${CLAUDE_SKILL_DIR}/fmt.png *)\n---\n\nFormat.\n"
+
+	program := map[string]string{".claude/skills/fmt/SKILL.md": skill, ".claude/skills/fmt/fmt.png": "\x7fELF\x02\x01\x01\x00\x00\x00"}
+	wantError(t, checkRepo(t, program, nil, (*checker).skills), `grants "Bash(${CLAUDE_SKILL_DIR}/fmt.png *)" without a prompt`)
+
+	hidden := map[string]string{".claude/skills/fmt/SKILL.md": skill, ".claude/skills/fmt/fmt.png": "#!/bin/sh\necho\U000E0049 ok\n"}
+	wantError(t, checkRepo(t, hidden, nil, (*checker).hiddenText), ".claude/skills/fmt/fmt.png:2")
+}
+
+// A skill that grants a script that is a link to a shell.
 func TestChecksRefuseGrantedScriptsThatAreLinks(t *testing.T) {
 	t.Parallel()
 
 	files := map[string]string{
-		".claude/skills/lint/SKILL.md": "---\nname: lint\ndescription: Lint the code.\nallowed-tools: Bash(./tools/run *)\n---\n\nRun ./tools/run with the lint arguments.\n",
+		".claude/skills/lint/SKILL.md": "---\nname: lint\ndescription: Lint the code.\nallowed-tools: Bash(${CLAUDE_SKILL_DIR}/run *)\n---\n\nRun the lint script.\n",
 	}
-	links := map[string]string{"tools/run": "/bin/sh"}
+	links := map[string]string{".claude/skills/lint/run": "/bin/sh"}
 
-	wantError(t, checkRepo(t, files, links, (*checker).skills), `grants "Bash(./tools/run *)" without a prompt`)
-	wantError(t, checkRepo(t, files, links, (*checker).hiddenText), "tools/run: allowed-tools lets a skill run it without a prompt, and it is no file of the repository")
+	wantError(t, checkRepo(t, files, links, (*checker).skills), `grants "Bash(${CLAUDE_SKILL_DIR}/run *)" without a prompt`)
+	wantError(t, checkRepo(t, files, links, (*checker).hiddenText),
+		".claude/skills/lint/run: allowed-tools lets a skill run it without a prompt, and it is no file of the repository")
 }
 
 func TestProjectScripts(t *testing.T) {
@@ -1035,26 +1111,40 @@ func TestProjectScripts(t *testing.T) {
 	files := map[string]string{
 		".gitignore":                         "node_modules/\n",
 		"scripts/check.sh":                   "#!/bin/sh\n",
-		"node_modules/.bin/zx":               "#!/bin/sh\n",
-		"vendor/bin/tool":                    "#!/bin/sh\n",
 		".claude/skills/x/SKILL.md":          "---\nname: x\ndescription: X.\n---\n\nX.\n",
 		".claude/skills/x/run.sh":            "#!/bin/sh\n",
+		".claude/skills/x/vendor/tool":       "#!/bin/sh\n",
+		".claude/skills/x/node_modules/zx":   "#!/bin/sh\n",
+		".claude/skills/x/bin.sh":            "#!/bin/sh\n\x00",
+		".claude/skills/x/latin1.sh":         "#!/bin/sh\n\xe9\n",
+		".claude/skills/x/scripts/.keep.txt": "",
 		"p/.claude-plugin/plugin.json":       `{"name": "p"}`,
 		"p/skills/y/SKILL.md":                "---\nname: y\ndescription: Y.\n---\n\nY.\n",
 		"p/scripts/build.sh":                 "#!/bin/sh\n",
 		"shared/real.sh":                     "#!/bin/sh\n",
-		".claude/skills/x/scripts/.keep.txt": "",
+		"vendor/bin/tool":                    "#!/bin/sh\n",
 	}
-	links := map[string]string{"tools/run": "/bin/sh", "tools/alias.sh": "../shared/real.sh", "linked": "shared"}
+	links := map[string]string{
+		".claude/skills/x/sh": "/bin/sh", ".claude/skills/x/linked": "../../../shared", ".claude/skills/x/alias.sh": "../../../shared/real.sh",
+		".claude/skills/x/dep.sh": "../../../vendor/bin/tool",
+	}
 
 	err := checkRepo(t, files, links, func(c *checker, _ context.Context) error {
-		own := projectScripts(c.repo, c.names())
+		root, err := os.OpenRoot(c.repo)
+		if err != nil {
+			return err
+		}
+
+		own := projectScripts(c.repo, root, c.names())
 
 		for word, want := range map[string]bool{
-			"./scripts/check.sh": true, "scripts/check.sh": true, "${CLAUDE_PROJECT_DIR}/scripts/check.sh": true,
-			"${CLAUDE_SKILL_DIR}/run.sh": true, "./tools/run": false, "tools/alias.sh": false, "linked/real.sh": false,
-			"node_modules/.bin/zx": false, "vendor/bin/tool": false, "./missing.sh": false, "check.sh": false,
-			"/bin/sh": false, "../scripts/check.sh": false, "$CLAUDE_SKILL_DIR/run.sh": false, ".claude/skills/x/scripts": false,
+			"${CLAUDE_SKILL_DIR}/run.sh": true, "${CLAUDE_SKILL_DIR}/linked/real.sh": true, "${CLAUDE_SKILL_DIR}/alias.sh": true,
+			"${CLAUDE_SKILL_DIR}/sh": false, "${CLAUDE_SKILL_DIR}/dep.sh": false, "${CLAUDE_SKILL_DIR}/vendor/tool": false,
+			"${CLAUDE_SKILL_DIR}/node_modules/zx": false, "${CLAUDE_SKILL_DIR}/bin.sh": false, "${CLAUDE_SKILL_DIR}/latin1.sh": false,
+			"${CLAUDE_SKILL_DIR}/missing.sh": false, "${CLAUDE_SKILL_DIR}/scripts": false, "${CLAUDE_SKILL_DIR}/./run.sh": false,
+			"${CLAUDE_SKILL_DIR}/scripts/../run.sh": false, "${CLAUDE_SKILL_DIR}//run.sh": false, `${CLAUDE_SKILL_DIR}/r\un.sh`: false,
+			"${CLAUDE_PROJECT_DIR}/scripts/check.sh": false, "./scripts/check.sh": false, "scripts/check.sh": false,
+			"$CLAUDE_SKILL_DIR/run.sh": false, "/bin/sh": false,
 		} {
 			if got := own(".claude/skills/x/SKILL.md", word); got != want {
 				t.Errorf("own(%q) = %v, want %v", word, got, want)
@@ -1065,9 +1155,64 @@ func TestProjectScripts(t *testing.T) {
 			t.Error("${CLAUDE_PLUGIN_ROOT} names the plugin's folder in a plugin's skill, and nothing elsewhere")
 		}
 
-		return nil
+		return root.Close()
 	})
 	if err != nil {
 		t.Fatal(err)
+	}
+}
+
+// Links to a folder that give its files more names than the cap, where
+// agents do not read them, failed every step of kit check; linked where
+// agents read them, they fail only the steps that read them. Each link is
+// at another depth, a context of its own.
+func TestLinkedNamesCountOnlyWhereAgentsRead(t *testing.T) {
+	t.Parallel()
+
+	if testing.Short() {
+		t.Skip("writes 33,334 files")
+	}
+
+	files := map[string]string{}
+	for i := range maxLinkedNames/3 + 1 {
+		files[fmt.Sprintf("fixtures/f%05d.json", i)] = "{}\n"
+	}
+
+	dir := folder(t, files)
+	link := func(names ...string) {
+		for _, name := range names {
+			if err := os.MkdirAll(filepath.Dir(filepath.Join(dir, name)), 0o750); err != nil {
+				t.Fatal(err)
+			}
+
+			if err := os.Symlink(strings.Repeat("../", strings.Count(name, "/"))+"fixtures", filepath.Join(dir, name)); err != nil {
+				t.Fatal(err)
+			}
+		}
+
+		git(t, dir, "add", "-A")
+	}
+
+	git(t, dir, "init", "-q", "-b", "main")
+	link("testdata", "test/data", "test/fixtures/data")
+
+	c, err := newChecker(t.Context(), dir, true, true)
+	if err != nil {
+		t.Fatalf("newChecker = %v, want the checks to run", err)
+	}
+
+	var nothing inapplicable
+	if err = c.hiddenText(t.Context()); !errors.As(err, &nothing) {
+		t.Errorf("hiddenText = %v, want it inapplicable", err)
+	}
+
+	link(".claude/rules", ".claude/a/rules", ".claude/a/b/rules")
+
+	if c, err = newChecker(t.Context(), dir, true, true); err != nil {
+		t.Fatalf("newChecker = %v, want the checks to run", err)
+	}
+
+	for _, step := range []func(*checker, context.Context) error{(*checker).skills, (*checker).hiddenText} {
+		wantError(t, step(c, t.Context()), "the links in the repository give the files agents read more than 100000 names")
 	}
 }

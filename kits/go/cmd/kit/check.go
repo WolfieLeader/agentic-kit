@@ -96,6 +96,9 @@ type checker struct {
 	folders  []string
 	linked   []string
 	loops    []string
+	// tooManyNames says that links give the files agents read more names
+	// than the skills and hidden text steps read.
+	tooManyNames error
 	// shellScripts caches the repository's shell scripts once discovered.
 	shellScripts []string
 	scriptsFound bool
@@ -239,9 +242,9 @@ func (c *checker) list(ctx context.Context) error {
 		*list = slices.Compact(*list)
 	}
 
-	c.linked, c.loops, err = c.throughLinks(root)
+	c.linked, c.loops, c.tooManyNames = c.throughLinks(root)
 
-	return errors.Join(err, root.Close())
+	return root.Close()
 }
 
 // sort adds a name git lists to the files or the links.
@@ -288,18 +291,19 @@ func (c *checker) worktree(ctx context.Context, root *os.Root, folder string) bo
 	return err == nil && gitdir == worktrees
 }
 
-// maxLinkedNames is how many names linked folders may give the repository's
-// files before listing them fails.
+// maxLinkedNames is how many names linked folders may give the files agents
+// read before the steps that read them fail.
 const maxLinkedNames = 100_000
 
 // throughLinks returns the names the repository's files, links and folders
-// take in the folders its links point to: .claude/skills/x/SKILL.md for
-// tools/x/SKILL.md, through .claude/skills/x -> ../../../tools/x, and the
-// links that point at a folder that holds them, which it does not follow. A
-// link in a linked folder is followed too. A folder is expanded once for each
-// context of the names it takes, which says all the checks read in a name:
-// folders linked into each other give every path through them a name, and
-// there are more of those than any check can read.
+// take in the folders its links point to that the skills and hidden text
+// steps may read, agentsRead: .claude/skills/x/SKILL.md for tools/x/SKILL.md,
+// through .claude/skills/x -> ../../../tools/x, and the links that point at a
+// folder that holds them, which it does not follow. A link in a linked folder
+// is followed too. A folder is expanded once for each context of the names
+// it takes, which says all the checks read in a name: folders linked into
+// each other give every path through them a name, and there are more of
+// those than any check can read.
 func (c *checker) throughLinks(root *os.Root) ([]string, []string, error) {
 	var (
 		names, loops []string
@@ -334,10 +338,10 @@ func (c *checker) throughLinks(root *os.Root) ([]string, []string, error) {
 
 		expanded[key] = true
 		more, links := c.expand(name, folder)
-		names, queue = append(names, more...), append(queue, links...)
+		names, queue = append(names, slices.DeleteFunc(more, func(name string) bool { return !agentsRead(name) })...), append(queue, links...)
 
 		if len(names) > maxLinkedNames {
-			return nil, nil, fmt.Errorf("the links in the repository give its files more than %d names, as folders linked into each other do: "+
+			return nil, nil, fmt.Errorf("the links in the repository give the files agents read more than %d names, as folders linked into each other do: "+
 				"link fewer folders into each other", maxLinkedNames)
 		}
 	}
@@ -367,6 +371,15 @@ func (c *checker) expand(name, folder string) ([]string, []string) {
 	}
 
 	return names, links
+}
+
+// agentsRead says whether the skills or hidden text step may read a name: it
+// is in a folder of meaningful, or is a SKILL.md or an instruction file. A
+// plugin's other parts are found by where their names point, which a file
+// of the repository's own name points at too.
+func agentsRead(name string) bool {
+	return inFolder(name, meaningful...) ||
+		slices.ContainsFunc(append([]string{"SKILL.md"}, agentFileNames...), func(file string) bool { return strings.EqualFold(path.Base(name), file) })
 }
 
 // under says whether a repository name is inside a folder of it.
@@ -852,6 +865,10 @@ func (c *checker) markdownFix(ctx context.Context) error {
 }
 
 func (c *checker) skills(context.Context) error {
+	if c.tooManyNames != nil {
+		return c.tooManyNames
+	}
+
 	root, err := os.OpenRoot(c.repo)
 	if err != nil {
 		return fmt.Errorf("open the repository: %w", err)

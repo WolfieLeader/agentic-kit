@@ -4,10 +4,10 @@ agentic-kit gives coding agents what they need to build a project to a high stan
 
 ## How it is built
 
-- **Start slim.** The list below is a map, not a promise to build everything at once. One kit is finished, tested and useful before the next one starts.
+- **Shared core first, then kits in parallel.** The list below is a map, not a promise to build everything at once. What every kit uses lands first and alone: one `kit` binary, the language-neutral steps, the agent guard and the agent harness. After it, kits are built side by side, each in its own folder, and each is finished, tested and useful before it is marked done.
 - **Atlas first.** An [atlas](atlases/README.md) records what public projects and companies do, with sources. A [kit](kits/README.md) makes decisions and cites the atlas for each one. No kit is written before its atlas.
-- **Newest release only.** A kit targets the newest stable release of its language, runtime and frameworks, and uses everything that release has. Older releases are not supported.
-- **Opinionated.** One pick per job: a library, a tool, a way to do it. What the pick replaces is banned, and the ban's message names the pick. An agent with two ways to do something uses both. Where the pick depends on what a project runs, the project chooses one, and the other is banned.
+- **Newest release only.** A kit targets the newest stable release of its language, runtime and frameworks, and uses everything that release has. Older releases are not supported. A release candidate is used only where the owner names it, and the picks below say where: Drizzle ORM 1.0.0-rc.6, and tsrs for a project that opts in.
+- **Opinionated.** One pick per job: a library, a tool, a way to do it. What the pick replaces is banned, and the ban's message names the pick. An agent with two ways to do something uses both. Where the pick depends on what a project runs, the project chooses one, and the other is banned. An exception to one pick per job is named in the picks table with its reason; the only one is Effect Schema next to Zod in the Effect style.
 - **Every kit has the same parts**: an atlas, decisions for every rule of every linter, a stack of picks, layers, fixtures, security checks (SAST and SCA), and the same check commands. [kits/README.md](kits/README.md) describes them and how a kit decides.
 - **Layers, not presets.** A project picks one layer per axis (for example a runtime, a UI library and a role). A later layer may tighten an earlier one. It may loosen one only with a written reason.
 - **Upgrades are decided.** When a linter gains a rule, the kit's tests fail until that rule is on or off with a reason.
@@ -20,12 +20,14 @@ Targets were the newest stable releases on 2026-12-10.
 | Kit | Targets | Axes and layers | Atlas |
 | --- | --- | --- | --- |
 | [Go](kits/go/README.md) | Go 1.27 (`go1.27.5`), golangci-lint 2.16 | Role: service, library, CLI. One stack for every role. | [go-lint](atlases/go-lint/README.md) |
-| TypeScript | Node 26, TypeScript 7, React 19, Astro 7, Effect 4.2, Zod 4.6 | Runtime: Node, Cloudflare Workers, Convex, Bun, browser, Expo (React Native), NitroUI (experimental). UI: React, Vue, Svelte, SolidJS, Effect UI (experimental). Framework: Astro, Next.js, TanStack Start, SvelteKit, Nuxt. Role: service, web app, mobile app, library, CLI. Style: Effect. | not started |
-| HTML | HTML, HTMX 2 | Documents and templates; HTMX attributes. | not started |
+| TypeScript | Node 26, TypeScript 7, React 19, Astro 7, Effect 4.2, Zod 4.6 | Runtime: Node, Cloudflare Workers, Convex, Bun, browser, Expo (React Native), NitroUI (experimental). UI: React, Vue, Svelte, SolidJS, Effect UI (experimental). Framework: Astro, Next.js, TanStack Start, SvelteKit, Nuxt. Role: service, web app, mobile app, library, CLI. Style: Effect (recommended) or plain. | in progress |
+| HTML and CSS | HTML, HTMX 2, CSS, Tailwind 4 | Documents and templates; HTMX attributes; stylesheets. | in progress |
+| Markdown | Markdown, MDX | Docs, agent instruction files and skills. | in progress |
 | SQL | PostgreSQL first | Dialect: PostgreSQL, MySQL, SQLite. Kind: migrations, queries. | not started |
-| Docker | Set by the atlas. | Dockerfiles, Compose files. | not started |
-| Kubernetes | Set by the atlas. | Manifests, Helm charts. | not started |
-| Terraform | Set by the atlas. | Modules, providers, plans. | not started |
+| Docker | Set by the atlas. | Dockerfiles, Compose files. | in progress |
+| Kubernetes | Set by the atlas. | Manifests, Helm charts. | in progress |
+| Terraform | Set by the atlas. | Modules, providers, plans. | in progress |
+| GitHub Actions | Set by the atlas. | Workflows, composite actions, Dependabot and Renovate configuration. | in progress |
 | Rust, Python, Swift, Kotlin | Set by each atlas. | Set by each atlas. | not started |
 
 SQL appears twice: as its own kit for migration and query files, and inside each language kit as rules for how code uses a database.
@@ -54,18 +56,76 @@ A project picks one layer per axis. Every layer below is planned; the slice says
 | Framework | SvelteKit | second |
 | Framework | Nuxt | second |
 | Server | Hono or Effect's HTTP server (open pick) | first |
-| Style | Effect 4.2 | first |
+| Style | Effect 4.2 (recommended), or plain TypeScript (supported for teams that do not want Effect) | first |
 | Schema | Zod 4.6 | first |
 | Role | service, web app, mobile app, library, CLI | with the runtime it needs |
 
 Another runtime or platform joins this table when a project needs it.
 
-## Picks still open
+Open before the second slice: whether the Astro, Vue, Svelte and MDX type checkers run on TypeScript 7, the checker the toolchain below picks. The TypeScript atlas settles it before those layers are built.
 
-A kit has one pick per job. These are known choices the TypeScript atlas has to settle with evidence, per layer where the answer differs:
+### TypeScript toolchain
+
+Decided, one tool per job. `kit check` fails when a refused tool's configuration file, dependency or lockfile is in the project, and the kit's agent file names the paved command for each job.
+
+| Job | Pick | Refused |
+| --- | --- | --- |
+| Lint | oxlint, with type-aware rules on (oxlint-tsgolint, or tsrs once it is installed) | ESLint, typescript-eslint, Biome, XO, TSLint |
+| Format | oxfmt; for Markdown, rumdl (the Markdown kit's formatter), and oxfmt leaves `.md` alone | Prettier, Biome, dprint |
+| Type check | TypeScript 7 (`tsc`); tsrs where a project opts in for speed | TypeScript 6 and older as the checker |
+| Packages | pnpm, with release age, trust policy and reviewed build scripts on | npm, Yarn and Bun lockfiles |
+| Monorepo tasks | pnpm workspaces with Turborepo | Nx, Lerna, Rush |
+
+Open: Tailwind class order and browser-compatibility lint, which ship today as a Prettier plugin and an ESLint plugin, both refused above. The HTML and CSS atlas settles where they run.
+
+## Picks
+
+A kit is opinionated about every job a project hires a dependency or a provider for: one pick per job, and the alternatives refused. The kit tells agents the pick in its agent file and enforces it where a check can: a refused dependency, import, configuration file or lockfile fails `kit check`. A project's dependency list is the picks and nothing that duplicates one.
+
+Two rules shape every pick:
+
+- **The platform first.** The language's standard library or the platform's built-in when it does the job (Go `log/slog`, Web APIs on Workers). On a platform, its own SDK, binding and CLI, not a compatibility layer: the R2 binding on Cloudflare, not the AWS S3 SDK pointed at R2 (the binding "cannot generate presigned URLs", so presigning alone takes an S3 signer: [R2 docs](https://developers.cloudflare.com/r2/api/s3/presigned-urls/)); the `cf` CLI where it covers the job, not wrangler. Both CLIs send telemetry unless told not to, so the kit sets `DO_NOT_TRACK=1` for `cf` and `WRANGLER_SEND_METRICS=false` for wrangler ([cf](https://developers.cloudflare.com/cf/environment-variables/), [wrangler](https://developers.cloudflare.com/workers/wrangler/system-environment-variables/)).
+- **No layer that is not needed.** OpenTelemetry only where a project needs it: one vendor with a native SDK, or the standard library writing JSON logs a backend ingests, needs no OpenTelemetry.
+
+This holds for every kit, not only TypeScript. The Go kit's picks and bans are in [its README](kits/go/README.md) (the stack, and choices such as valkey-go or go-redis by server). Docker, Kubernetes, Terraform, SQL, CI and the rest each get a picks table from their atlas. A job with no pick is a gap to settle, not a free choice.
+
+Decided:
+
+Every kit, for the shell (pinned by checksum in [tools/tools.tsv](tools/tools.tsv), named in each kit's agent file):
+
+| Job | Pick | Instead of |
+| --- | --- | --- |
+| Search text | `rg` (ripgrep) | `grep -r` |
+| Find files | `fd` | `find` |
+| Read and edit JSON | `jq` | `sed`, `awk` or `grep` on JSON |
+| Read and edit YAML | `yq` | `sed`, `awk` or `grep` on YAML |
+| Search and rewrite code by syntax | `ast-grep` | regular expressions over code |
+| GitHub | `gh` | `curl` against the API |
+| Secrets in the repository | `gitleaks` | hand-rolled patterns |
+| Known-vulnerable dependencies | `osv-scanner` (and `govulncheck` for Go) | none |
+| Code size | `scc` | `wc -l` |
+
+Every kit, for the repository:
+
+| Job | Pick | Instead of |
+| --- | --- | --- |
+| Dependency update pull requests | Renovate, self-hosted, run by the project's CI | Dependabot version updates (Dependabot security alerts stay on) |
+
+Where the pick depends on the TypeScript style, the table gives both: a project is Effect or plain, and gets the picks of its style only.
+
+| Job | Plain TypeScript | Effect style | Notes |
+| --- | --- | --- | --- |
+| SQL | Drizzle ORM 1.0 (`drizzle-orm` 1.0.0-rc.6; drizzle-kit writes the migrations) | same | Approved by the owner on the release candidate. Which tool applies the migrations is open (below). |
+| PostgreSQL driver | Drizzle's own client, `drizzle-orm/postgres` (`connect`, `drizzle`) | same: plain Drizzle on its own driver, not Drizzle's Effect driver | Decided by the owner. Shipped in `drizzle-orm` 1.0.0-rc.6 (`postgres/index.d.ts`) from a package whose README says "Not supported for outside use"; its pool keeps idle connections and leaves TLS off unless told otherwise, so the kit sets both ([picks atlas](atlases/picks/data-and-infra.md#1-postgresql-driver)). Refused: `pg`, `postgres`, `@neondatabase/serverless`, and the `drizzle-orm/node-postgres`, `drizzle-orm/postgres-js` and `drizzle-orm/effect-postgres` adapters. |
+| Schema | Zod 4.6: `zod` on the server, `zod/mini` in browser bundles where size counts | Zod, as in plain; Effect Schema is allowed too | The owner prefers Zod in both styles. Effect's HTTP API takes its endpoint schemas as Effect `Schema` values (TypeScript atlas, `layers.md`), so an Effect project may use Effect Schema there. No third validator. Floor `zod` 4.6.6: every earlier release can exhaust memory while validating oversized constrained collections ([GHSA-mrhx-c7xc-m3w5](https://github.com/advisories/GHSA-mrhx-c7xc-m3w5), high, fixed in 4.6.6). |
+
+Open, for TypeScript and every kit after it, each settled by an atlas with evidence ([picks](atlases/picks/README.md) holds the facts), per layer and language where the answer differs. The Go kit has settled the same jobs where its stack names a pick (Valkey and Redis, Kafka, migrations, logging, IDs, JSON):
 
 - HTTP server: Hono, or Effect's HTTP server.
 - HTTP client: `fetch`, axios, or Effect's HTTP client; on React Native, Expo's `fetch` or Nitro Fetch.
+- Data and infrastructure clients: Valkey and Redis clients; document (MongoDB), edge-SQL, search, analytics, vector and graph stores; brokers (Kafka, NATS, RabbitMQ, cloud queues), job queues and durable workflows; object storage. The migration runner: one per database, whatever language its services are in. Drizzle's migrator runs every pending migration in one transaction, so it cannot create an index concurrently, as squawk requires; goose runs a migration outside a transaction when the file says so.
+- Service providers: hosting and cloud, managed databases, caches and brokers, secrets management, authentication, email, payments, logs, traces, metrics and errors, product analytics and feature flags, LLM APIs, object storage and CDN, DNS and container registries, backups and restore; per platform, its SDKs and CLI.
+- Application libraries: logging, dates and time, IDs, configuration, password hashing, tokens, money, retries, CLIs, testing, internationalization.
 
 ## Beyond linting
 
@@ -82,31 +142,38 @@ A kit has one pick per job. These are known choices the TypeScript atlas has to 
 
 ## Order
 
-Now:
+Done:
 
 1. Go kit: decisions for all 115 golangci-lint linters, the stack, a profile per role, fixtures and CI.
 2. Tools for agents: the Brewfile and the Ubuntu installer.
 3. Kit sync for Go: a project's own exceptions, and a drift check.
 4. Check entrypoint and git hooks, with the dependency scan, the secret scan, the build-file linters and a spelling check over every file.
 
-Next:
+Also done: the agent guard, the Go custom analyzers, and the external skills catalog with its `SKILL.md` validator.
 
-5. Agent guard.
-6. Go custom analyzers, and rules for how Go code uses SQL.
-7. TypeScript atlas, which settles the open picks.
-8. TypeScript kit, one slice at a time: base, Node, Cloudflare Workers, React and Effect first.
+Now, in parallel (research only, so nothing conflicts):
+
+5. Atlases: TypeScript (which settles the open picks), Docker, Kubernetes, Terraform, GitHub Actions, HTML and CSS, Markdown; then SQL and security (SAST and SCA).
+
+Now, alone (every kit builds on it):
+
+6. Shared core: one Go module and one `kit` binary (the analyzers and the guard fold in); the language-neutral steps run without a `go.mod`; `kit check` stays offline and gives the same answer every run, and `kit audit` runs what asks the network (vulnerability and licence databases, online workflow audits), so `govulncheck` moves there from `kit check`, and `osv-scanner` and zizmor's online audits join it; `kit sync` writes the agent harness (settings, hooks, MCP servers, `AGENTS.md`), a CI workflow and branch rules; pinned tools are checked by version on every platform.
+
+Then, in parallel, each after its atlas:
+
+7. TypeScript kit, one slice at a time: base, Node, Cloudflare Workers, React and Effect first.
+8. SQL kit: migrations (squawk with every rule decided, suppressions, immutability, ordering) and queries.
+9. Docker, Kubernetes and Terraform kits.
+10. HTML, CSS and Markdown kits.
 
 Later:
 
-9. The second TypeScript slice: Convex, Bun, the browser, Expo, Astro, Next.js, TanStack Start, Vue with Nuxt, Svelte with SvelteKit and SolidJS; then the experimental layers, NitroUI and Effect UI.
-10. SQL atlas and kit.
-11. HTML kit.
-12. Docker, Kubernetes and Terraform: an atlas and a kit each.
-13. Skills and reviewer agents.
-14. Validation rules for Go and TypeScript.
-15. Atlases for serverless and workers, cloud SDKs and data stores.
-16. Project structure and the wiki.
-17. The next languages: Rust, Python, Swift, Kotlin.
+11. The second TypeScript slice: Convex, Bun, the browser, Expo, Astro, Next.js, TanStack Start, Vue with Nuxt, Svelte with SvelteKit and SolidJS; then the experimental layers, NitroUI and Effect UI.
+12. Skills and reviewer agents.
+13. Validation rules for Go and TypeScript.
+14. Atlases for serverless and workers, cloud SDKs and data stores.
+15. Project structure and the wiki.
+16. The next languages: Rust, Python, Swift, Kotlin.
 
 Nothing on this page is dropped. The order only says what is built first.
 

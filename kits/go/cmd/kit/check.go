@@ -483,43 +483,53 @@ func output(ctx context.Context, dir, name string, args ...string) (string, erro
 
 // outputFrom is output for a command that reads its input.
 func outputFrom(ctx context.Context, dir, input, name string, args ...string) (string, error) {
-	stdout, stderr, err := command(ctx, dir, input, name, args...)
+	stdout, stderr, err := execute(ctx, dir, input, nil, name, args...)
 	if err != nil {
-		said := strings.TrimSpace(strings.TrimSpace(stdout) + "\n" + strings.TrimSpace(stderr))
-		if said != "" {
-			return "", errors.New(said)
-		}
-
-		return "", fmt.Errorf("%s: %w", name, err)
+		return "", failure(stdout, stderr, err)
 	}
 
 	return stdout, nil
 }
 
-// command runs a tool and returns what it wrote to each stream.
-func command(ctx context.Context, dir, input, name string, args ...string) (string, string, error) {
-	if _, err := exec.LookPath(name); err != nil {
+// execute runs a command in dir with input and the environment added to the
+// kit's own, and returns what it wrote to standard output and to standard
+// error, also when it fails.
+func execute(ctx context.Context, dir, input string, env []string, name string, args ...string) (stdout, stderr string, err error) {
+	if _, err = exec.LookPath(name); err != nil {
 		return "", "", fmt.Errorf("%s is not installed: tools/README.md in the kit's repository lists the tools and how to install them", name)
 	}
 
 	// One buffer each: the two are written at the same time.
-	var stdout, stderr bytes.Buffer
+	var out, said bytes.Buffer
 
 	cmd := exec.CommandContext(ctx, name, args...)
 	cmd.Dir = dir
 	cmd.Stdin = strings.NewReader(input)
-	cmd.Stdout = &stdout
-	cmd.Stderr = &stderr
+	cmd.Stdout = &out
+	cmd.Stderr = &said
+
+	if env != nil {
+		cmd.Env = append(os.Environ(), env...)
+	}
 	// A generator or a test may leave a process running that holds the
 	// output open: the command has ended, and its verdict stands.
 	cmd.WaitDelay = leftRunning
 
-	err := cmd.Run()
-	if errors.Is(err, exec.ErrWaitDelay) {
-		err = nil
+	if err = cmd.Run(); err != nil && !errors.Is(err, exec.ErrWaitDelay) {
+		return out.String(), said.String(), fmt.Errorf("%s: %w", name, err)
 	}
 
-	return stdout.String(), stderr.String(), err
+	return out.String(), said.String(), nil
+}
+
+// failure is the error of a command that failed: everything it printed, or
+// how it ended when it printed nothing.
+func failure(stdout, stderr string, err error) error {
+	if said := strings.TrimSpace(strings.TrimSpace(stdout) + "\n" + strings.TrimSpace(stderr)); said != "" {
+		return errors.New(said)
+	}
+
+	return err
 }
 
 // tool runs a command in dir for its verdict alone.
@@ -678,13 +688,44 @@ func (c *checker) secrets(ctx context.Context) error {
 	if c.fast {
 		args = append(args, "--pre-commit", "--staged")
 	} else {
-		// gitleaks v8.30.1 reads every ref by default (--all, sources/git.go),
-		// so the answer would depend on which branches the clone has. Each
-		// branch's own run reads its commits.
-		args = append(args, "--log-opts=--full-history --diff-filter=tuxdb HEAD")
+		// By name, HEAD could also be a file or another ref, and git would
+		// then read neither.
+		head, err := output(ctx, c.repo, "git", "rev-parse", "--verify", "--end-of-options", "HEAD^{commit}")
+		if err != nil {
+			return fmt.Errorf("find the commit HEAD names: %w", err)
+		}
+
+		// gitleaks v8.30.1 reads every ref by default (--all,
+		// sources/git.go:93), so the answer would depend on which branches
+		// the clone has: each branch's own run reads its commits. A merge
+		// shows what it adds to merging its parents, a conflict's resolution
+		// included, which git log leaves out by default.
+		args = append(args, "--log-opts=--full-history --diff-merges=remerge --diff-filter=tuxdb "+strings.TrimSpace(head)+" --")
 	}
 
-	return tool(ctx, c.repo, "gitleaks", args...)
+	// A .gitattributes line can mark a file binary or turn its diff off, and
+	// git then shows gitleaks none of its lines: attributes come from the
+	// empty tree, and git tells binary files by their bytes.
+	empty, err := output(ctx, c.repo, "git", "hash-object", "-t", "tree", os.DevNull)
+	if err != nil {
+		return fmt.Errorf("name the empty tree: %w", err)
+	}
+
+	found, said, err := execute(ctx, c.repo, "", []string{"GIT_ATTR_SOURCE=" + strings.TrimSpace(empty)}, "gitleaks", args...)
+	if err != nil {
+		return failure(found, said, err)
+	}
+
+	// gitleaks logs an error from git, stops reading and still exits 0
+	// (sources/git.go:262, cmd/git.go:93): a scan that logged one has not
+	// read the history.
+	for line := range strings.Lines(said) {
+		if strings.Contains(line, " ERR ") {
+			return errors.New("gitleaks stopped before the end: " + strings.TrimSpace(line))
+		}
+	}
+
+	return nil
 }
 
 // spelling hands typos the list of files: by itself it walks the folder and

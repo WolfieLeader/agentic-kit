@@ -64,7 +64,7 @@ The roles differ in a few rules: a command may print and may use the local time 
    ```
 
 3. Run `go tool kit sync`. It writes `.golangci.yml`, which golangci-lint finds on its own. Commit both files.
-4. Run `go tool kit hooks` once in each clone. It writes three git hooks: `pre-commit` (`kit check -fast`), `commit-msg` (refuses commits on `main`/`master`, enforces Conventional Commits and accepts `fixup!`, `squash!` and `amend!` subjects on top of one, ignores the diff `git commit -v` adds, blocks AI attribution trailers, and checks each `Finding:` trailer against the list of finding classes), and `pre-push` (refuses pushes to `main`/`master`, requires a clean tracked tree, runs `kit check`).
+4. Run `go tool kit hooks` once in each clone. It writes three git hooks: `pre-commit` (`kit check -fast`), `commit-msg` (refuses commits on `main`/`master`, enforces Conventional Commits and accepts `fixup!`, `squash!` and `amend!` subjects on top of one, ignores the diff `git commit -v` adds, blocks AI attribution trailers, and checks each `Finding:` trailer against the list of finding classes), and `pre-push` (refuses pushes to `main`/`master` and pushes of commits `HEAD` does not hold, requires a clean tracked tree, runs `kit check`).
 5. Run `go tool kit verify-binary <path>` in release workflows to verify Go `1.27.x`, `CGO_ENABLED=0`, `-trimpath`, no `-race`, and clean VCS state via `debug/buildinfo`.
 6. Run `go tool kit check` in CI, in the folder of `go.mod`, with the [tools](../../tools/README.md) installed and the whole history fetched (`fetch-depth: 0` in `actions/checkout`), which the secret scan reads.
 
@@ -93,7 +93,7 @@ The class comes from a closed list, so a count means something: `go tool kit fin
 | `kit sync` | What `kit sync -check` catches, listed further down. | yes |
 | `golangci-lint` | A finding, or a golangci-lint that is not the release the kit pins. It waits for another golangci-lint that is running, such as an editor's. | yes |
 | `kit-vet` | A finding from the custom Go analyzers and upstream `x/tools` passes (`scannererr`, `sqlrowserr`, `timeequal`, `txscope`, `boundedio`, `httpclienttimeout`, `jsonduration`, `jsonv2omitempty`, `mainrootctx`, `pgxrowsaffected`, `shutdown`, `slogsafe`, `testclock`). It runs the project's `go.mod` tool, or else the `kit-vet` on `PATH`, and fails when there is neither (`go get -tool github.com/WolfieLeader/agentic-kit/kits/go/analyzers/cmd/kit-vet`). | yes |
-| `gitleaks` | A secret: in what is staged (fast), or in any commit `HEAD` holds, a removed one included. Other branches are left to their own runs, so the answer does not depend on which branches a clone has. | yes |
+| `gitleaks` | A secret: in what is staged (fast), or in any commit `HEAD` holds, a removed one and a merge's own lines included. `.gitattributes` cannot hide a file from it, and a scan that git stopped early fails. Other branches are left to their own runs, so the answer does not depend on which branches a clone has; the `pre-push` hook refuses to push them from here. | yes |
 | `typos` | A misspelled word, in any file, the ones whose name begins with a dot included. | yes |
 | `lychee` | A broken local Markdown link or heading anchor (runs offline). | yes |
 | `rumdl` | A Markdown lint issue (runs when the repository has `.rumdl.toml` or `rumdl.toml`). | yes |

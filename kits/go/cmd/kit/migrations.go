@@ -179,7 +179,7 @@ func (c *checker) squawk(ctx context.Context, dir, transaction string, files []s
 	args = append(args, files...)
 
 	// squawk exits 1 when it finds something, so its report is read either way.
-	stdout, stderr, err := command(ctx, dir, "", "squawk", args...)
+	stdout, stderr, err := execute(ctx, dir, "", nil, "squawk", args...)
 
 	var findings []squawkFinding
 	if jsonErr := json.Unmarshal([]byte(stdout), &findings); jsonErr != nil {

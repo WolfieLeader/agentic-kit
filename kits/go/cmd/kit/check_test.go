@@ -818,9 +818,30 @@ func TestHookPrePushGuards(t *testing.T) {
 	refs := "refs/heads/feat/work 1111111 refs/heads/main 2222222\n"
 	wantError(t, hookPrePush(t.Context(), dir, strings.NewReader(refs), &out), "direct pushes to refs/heads/main are refused")
 
+	// Refuses pushing a commit HEAD does not hold: kit check reads HEAD.
+	git(t, dir, "switch", "-q", "-c", "feat/other")
+	write(t, dir, "other.md", "other\n")
+	git(t, dir, "add", "-A")
+	git(t, dir, "commit", "-q", "-m", "Other")
+
+	other := head(t, dir)
+
+	git(t, dir, "switch", "-q", "feat/work")
+
+	start := head(t, dir)
+	zero := strings.Repeat("0", len(start))
+	otherRefs := "refs/heads/feat/other " + other + " refs/heads/feat/other " + zero + "\n"
+	wantError(t, hookPrePush(t.Context(), dir, strings.NewReader(otherRefs), &out), "which HEAD does not hold")
+
+	// HEAD's own commits, and a deleted branch, pass.
+	ownRefs := "refs/heads/feat/work " + start + " refs/heads/feat/work " + zero + "\n(delete) " + zero + " refs/heads/old " + other + "\n"
+	if err := checkPushRefs(t.Context(), dir, strings.NewReader(ownRefs)); err != nil {
+		t.Errorf("checkPushRefs with HEAD and a deletion = %v, want nil", err)
+	}
+
 	// Refuses pushing with dirty tracked file.
 	write(t, dir, "README.md", "# app\n\nChanged locally.\n")
-	featureRefs := "refs/heads/feat/work 1111111 refs/heads/feat/work 0000000\n"
+	featureRefs := "refs/heads/feat/work " + start + " refs/heads/feat/work " + zero + "\n"
 	wantError(t, hookPrePush(t.Context(), dir, strings.NewReader(featureRefs), &out), "uncommitted changes")
 }
 
@@ -927,4 +948,16 @@ func TestSquawkReadsMigrationsAsGooseRuns(t *testing.T) {
 			}
 		})
 	}
+}
+
+// head names the commit HEAD is on.
+func head(t *testing.T, dir string) string {
+	t.Helper()
+
+	sha, err := output(t.Context(), dir, "git", "rev-parse", "HEAD")
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	return strings.TrimSpace(sha)
 }

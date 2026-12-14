@@ -76,13 +76,13 @@ func (c *checker) workflowAudit(ctx context.Context) error {
 		args = append(args, "./"+file)
 	}
 
-	stdout, stderr, err := command(ctx, c.repo, "", "zizmor", args...)
+	stdout, stderr, err := execute(ctx, c.repo, "", nil, "zizmor", args...)
 	judged := c.judgeLines(files, zizmorIgnore)
 
 	// 11 to 14: findings, by the highest severity (docs.zizmor.sh/usage).
 	var exit *exec.ExitError
 	if err != nil && (!errors.As(err, &exit) || exit.ExitCode() < 11 || exit.ExitCode() > 14) {
-		return errors.Join(judged, fmt.Errorf("zizmor: %w\n%s", err, strings.TrimSpace(stderr)))
+		return errors.Join(judged, fmt.Errorf("%w\n%s", err, strings.TrimSpace(stderr)))
 	}
 
 	var found []zizmorFinding

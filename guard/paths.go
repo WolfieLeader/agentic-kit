@@ -5,6 +5,7 @@ import (
 	"os"
 	"path"
 	"path/filepath"
+	"runtime"
 	"slices"
 	"strings"
 )
@@ -25,9 +26,15 @@ var (
 	secretSuffixes = []string{
 		"/.aws/credentials", "/.docker/config.json", "/.kube/config", "/.config/gh/hosts.yml", "/.cargo/credentials.toml",
 		"/.cargo/credentials", "/.gem/credentials",
+		// Claude Code's login on Linux and Windows, and as a macOS fallback
+		// (code.claude.com/docs/en/authentication), and Codex's
+		// (codex-rs/login/src/auth/storage.rs:168 at rust-v0.177.4).
+		"/.claude/.credentials.json", "/.codex/auth.json",
 	}
 	// sshPublic are the files in an .ssh directory that hold no private key;
-	// any other file there may be one, whatever its name.
+	// any other file there or in a folder under it may be one, whatever its
+	// name, except ssh_config(5) Include files: *.conf and the files in a
+	// config.d or conf.d folder.
 	sshPublic = []string{"config", "known_hosts", "known_hosts.old", "authorized_keys", "authorized_keys2", "allowed_signers"}
 	// homeSecrets are secret directories under the home directory.
 	homeSecrets = []string{".gnupg", ".password-store", ".config/gcloud", ".aws/sso", ".aws/cli"}
@@ -99,7 +106,7 @@ func (c *checker) secretPath(p string) bool {
 		return true
 	}
 
-	if len(segments) > 1 && segments[len(segments)-2] == ".ssh" && !strings.HasSuffix(base, ".pub") && !slices.Contains(sshPublic, base) {
+	if i := slices.Index(segments, ".ssh"); i >= 0 && i < len(segments)-1 && sshPrivate(segments[i+1:]) {
 		return true
 	}
 
@@ -118,6 +125,17 @@ func (c *checker) secretPath(p string) bool {
 
 		return p == full || strings.HasPrefix(p, full+"/")
 	})
+}
+
+// sshPrivate reports whether the file at rel, the lowercase path segments
+// under an .ssh folder, may hold a private key.
+func sshPrivate(rel []string) bool {
+	base := rel[len(rel)-1]
+	if strings.HasSuffix(base, ".pub") || strings.HasSuffix(base, ".conf") || slices.Contains(sshPublic, base) {
+		return false
+	}
+
+	return !slices.ContainsFunc(rel[:len(rel)-1], func(d string) bool { return d == "config.d" || d == "conf.d" })
 }
 
 func hasGlob(s string) bool { return strings.ContainsAny(s, "*?[") }
@@ -220,7 +238,9 @@ func (c *checker) resolve(p string) string {
 	real := p
 
 	parent := filepath.Dir(p)
-	if info, err := os.Lstat(p); err == nil && info.Mode()&fs.ModeSymlink != 0 {
+	if target, ok := c.links[p]; ok {
+		real = c.resolve(target)
+	} else if info, err := os.Lstat(p); err == nil && info.Mode()&fs.ModeSymlink != 0 {
 		real = resolveExisting(p)
 	} else if parent != p {
 		real = filepath.Join(c.resolve(parent), filepath.Base(p))
@@ -232,12 +252,10 @@ func (c *checker) resolve(p string) string {
 }
 
 func (c *checker) protectedPath(p string) string {
-	if slices.Contains(c.guard, p) || filepath.Base(p) == "agent-guard" {
-		return "the guard binary"
-	}
+	f := fold(p)
 
-	if root := c.startup.cacheRoot(); root != "" && (p == root || strings.HasPrefix(p, root+string(filepath.Separator))) {
-		return "the guard's copy of the shell's aliases"
+	if what := c.guardPath(f); what != "" {
+		return what
 	}
 
 	if what := c.hookManagerPath(p); what != "" {
@@ -248,7 +266,7 @@ func (c *checker) protectedPath(p string) string {
 		return "a shell startup file"
 	}
 
-	slash := filepath.ToSlash(p)
+	slash := filepath.ToSlash(f)
 	segs := strings.Split(slash, "/")
 	base := segs[len(segs)-1]
 	parent := ""
@@ -262,16 +280,18 @@ func (c *checker) protectedPath(p string) string {
 		return "git hooks"
 	case strings.Contains(slash, "/.git/") && (base == "config" || base == "config.worktree"):
 		return "the repository's git config"
-	case strings.Contains(slash, "/.git/") && (base == "HEAD" || base == "packed-refs") || strings.Contains(slash+"/", "/.git/refs/"):
+	case strings.Contains(slash, "/.git/") && (base == fold("HEAD") || base == "packed-refs") || strings.Contains(slash+"/", "/.git/refs/"):
 		// The guard reads the current branch from HEAD and the refs.
 		return "the repository's HEAD and branches"
-	case c.home != "" && (p == filepath.Join(c.home, ".gitconfig") || p == filepath.Join(c.home, ".config", "git", "config")),
-		p == "/etc/gitconfig":
+	case c.home != "" && (f == fold(filepath.Join(c.home, ".gitconfig")) || f == fold(filepath.Join(c.home, ".config", "git", "config"))),
+		f == "/etc/gitconfig":
 		return "the global git config"
 	case slices.Contains(segs, ".githooks"):
 		return "git hooks"
 	case base == ".claude" || (parent == ".claude" && strings.HasPrefix(base, "settings") && strings.HasSuffix(base, ".json")):
 		return "Claude Code settings"
+	case claudePlugin(segs):
+		return "a Claude Code plugin, whose hooks run outside the guard"
 	case base == "managed-settings.json":
 		return "Claude Code managed settings"
 	case base == ".codex" || ((parent == ".codex" || strings.HasPrefix(slash, "/etc/codex/")) && slices.Contains([]string{"hooks.json", "config.toml", "requirements.toml"}, base)):
@@ -285,6 +305,20 @@ func (c *checker) protectedPath(p string) string {
 	}
 
 	return ""
+}
+
+// caseFolds means the file system ignores case in names, as macOS's
+// default APFS volume and Windows' NTFS do: there .GIT/HOOKS is .git/hooks.
+var caseFolds = runtime.GOOS == "darwin" || runtime.GOOS == "windows"
+
+// fold returns p as the file system compares names: in lowercase where it
+// ignores case.
+func fold(p string) string {
+	if caseFolds {
+		return strings.ToLower(p)
+	}
+
+	return p
 }
 
 // resolveExisting resolves the symlinks in the longest prefix of p that
@@ -386,6 +420,51 @@ func linkedRepo(top, gitFile string) (repo, bool) {
 	return repo{top: top, gitDir: gitDir, common: common}, true
 }
 
+// sharedGitPaths are the files and folders under a git directory that
+// linked worktrees share in the common directory (gitrepository-layout(5):
+// worktrees).
+var sharedGitPaths = []string{
+	"hooks", "config", "info", "objects", "refs", "packed-refs", "logs", "branches", "remotes", "rr-cache", "shallow",
+	"worktrees", "common", "lost-found",
+}
+
+// gitDirOut predicts the path git rev-parse prints for --git-dir,
+// --absolute-git-dir, --git-common-dir, or --git-path, so a write to it is
+// checked (git-rev-parse(1)). With core.hooksPath set, --git-path hooks
+// prints that folder instead, which is protected too.
+func gitDirOut(dir, gitDir string, args []string) (string, bool) {
+	r, ok := findRepo(dir)
+
+	if gitDir != "" {
+		p := absPath(dir, gitDir)
+		r, ok = repo{top: filepath.Dir(p), gitDir: p, common: p}, p != ""
+	}
+
+	if !ok || dir == "" {
+		return "", false
+	}
+
+	for i, a := range args {
+		switch {
+		case a == "--git-dir" || a == "--absolute-git-dir":
+			return r.gitDir, true
+		case a == "--git-common-dir":
+			return r.common, true
+		case a == "--git-path" && i+1 < len(args) && !isUnresolved(args[i+1]):
+			p := args[i+1]
+			first, _, _ := strings.Cut(p, "/")
+
+			if slices.Contains(sharedGitPaths, first) {
+				return filepath.Join(r.common, p), true
+			}
+
+			return filepath.Join(r.gitDir, p), true
+		}
+	}
+
+	return "", false
+}
+
 // head returns the branch checked out, "" when HEAD is detached, and
 // whether the branch has a commit yet.
 func (r repo) head() (string, bool) {
@@ -428,33 +507,71 @@ type treeScan struct {
 	excludeDir []string
 	include    []string
 	// globs are ripgrep's --glob rules in order: the last one that matches
-	// a file decides.
+	// a path decides.
 	globs []scanGlob
+	// types are ripgrep's -t and -T selections in order: the last one that
+	// matches a file's name decides.
+	types []typeSel
 	// noHidden means files and directories whose names start with a dot are
 	// skipped, as ripgrep does by default.
 	noHidden bool
 	// follow means symlinks found while walking are read, not skipped.
 	follow bool
-	// ignores says which .gitignore files the reader honours, or nil.
+	// ignores says which ignore files the reader honours, or nil.
 	ignores *ignoreSpec
 	// none means the command reads no file contents.
 	none bool
+	// cwd is where the reader runs: ripgrep matches its --glob rules
+	// against the paths it walks as they are relative to it.
+	cwd string
 }
 
-// scanGlob is one --glob rule; not means it starts with ! and excludes,
-// and fold that it ignores case, as --iglob does.
+// scanGlob is one --glob rule, read as a .gitignore line is (rg --help:
+// -g); not means it excludes, and fold that it ignores case, as --iglob
+// does.
 type scanGlob struct {
-	pattern string
-	not     bool
-	fold    bool
+	rule ignoreRule
+	not  bool
+	fold bool
+	ok   bool
 }
 
-func (g scanGlob) matches(rel, base string) bool {
-	if g.fold {
-		return matchAny(strings.ToLower(g.pattern), strings.ToLower(rel), strings.ToLower(base))
+func newScanGlob(pattern string, not, fold bool) scanGlob {
+	if fold {
+		pattern = strings.ToLower(pattern)
 	}
 
-	return matchAny(g.pattern, rel, base)
+	r, ok := parseRule(pattern)
+
+	return scanGlob{rule: r, not: not, fold: fold, ok: ok}
+}
+
+// matches reports whether the glob matches ov, a slash-separated path as
+// the reader sees it. A glob the guard cannot read matches when it
+// excludes and not when it includes, so it never makes a read look
+// skipped.
+func (g scanGlob) matches(ov string, isDir bool) bool {
+	if !g.ok || g.rule.dirOnly && !isDir {
+		return false
+	}
+
+	if g.fold {
+		ov = strings.ToLower(ov)
+	}
+
+	ok, err := g.rule.matches(strings.Split(ov, "/"))
+	if err != nil {
+		return !g.not
+	}
+
+	return ok
+}
+
+// typeSel is one -t or -T selection: the globs of the file type, matched
+// against base names; not means -T.
+type typeSel struct {
+	globs []string
+	not   bool
 }
 
 // override says how ripgrep's --glob rules decide a path before any
@@ -462,9 +579,9 @@ func (g scanGlob) matches(rel, base string) bool {
 // The last glob that matches decides, and with any glob that is not
 // negated, a file no glob matches is skipped (ignore crate: overrides have
 // the highest precedence).
-func (s *treeScan) override(rel, base string, isDir bool) int {
+func (s *treeScan) override(ov string, isDir bool) int {
 	for _, g := range slices.Backward(s.globs) {
-		if g.matches(rel, base) {
+		if g.matches(ov, isDir) {
 			if g.not {
 				return -1
 			}
@@ -480,30 +597,75 @@ func (s *treeScan) override(rel, base string, isDir bool) int {
 	return 0
 }
 
-func (s *treeScan) skips(rel, base string) bool {
-	if o := s.override(rel, base, false); o != 0 {
-		return o < 0
+// typed says how ripgrep's -t and -T selections decide a file: 1 searched
+// even when hidden, -1 skipped, 0 undecided. With any -t, a file of no
+// selected type is skipped (ignore crate, types.rs, Types::matched).
+func (s *treeScan) typed(base string) int {
+	for _, t := range slices.Backward(s.types) {
+		if slices.ContainsFunc(t.globs, func(g string) bool { ok, err := path.Match(goGlob(g), base); return err == nil && ok }) {
+			if t.not {
+				return -1
+			}
+
+			return 1
+		}
 	}
 
+	if slices.ContainsFunc(s.types, func(t typeSel) bool { return !t.not }) {
+		return -1
+	}
+
+	return 0
+}
+
+// admits reports whether the read opens the file, or enters the directory,
+// at full: ov is the path as the reader sees it, rel as it is under the
+// search root, and files the ignore files that apply. The order is
+// ripgrep's: globs, then ignore files, then types, then hidden names.
+func (s *treeScan) admits(full, ov, rel, base string, isDir bool, files []ignoreFile) bool {
+	o := s.override(ov, isDir)
+	if o < 0 {
+		return false
+	}
+
+	whitelisted := o > 0
+	if !whitelisted {
+		ignore, wl := ignored(files, full, isDir)
+		if ignore {
+			return false
+		}
+
+		whitelisted = wl
+
+		if !isDir {
+			switch s.typed(base) {
+			case -1:
+				return false
+			case 1:
+				whitelisted = true
+			}
+		}
+	}
+
+	if s.noHidden && strings.HasPrefix(base, ".") && !whitelisted {
+		return false
+	}
+
+	if isDir {
+		return !slices.ContainsFunc(s.excludeDir, func(p string) bool { return matchAny(p, base, base) })
+	}
+
+	return !s.skips(rel, base)
+}
+
+// skips reports whether grep's --exclude and --include, or find's -name
+// tests, leave a file out.
+func (s *treeScan) skips(rel, base string) bool {
 	if slices.ContainsFunc(s.exclude, func(p string) bool { return matchAny(p, rel, base) }) {
 		return true
 	}
 
-	if len(s.include) > 0 && !slices.ContainsFunc(s.include, func(p string) bool { return matchAny(p, rel, base) }) {
-		return true
-	}
-
-	return false
-}
-
-// skipsDir reports whether the read skips a directory by name. ripgrep
-// reads a hidden directory that an ignore file re-includes.
-func (s *treeScan) skipsDir(base string, whitelisted bool) bool {
-	if s.noHidden && strings.HasPrefix(base, ".") && !whitelisted {
-		return true
-	}
-
-	return slices.ContainsFunc(s.excludeDir, func(p string) bool { return matchAny(p, base, base) })
+	return len(s.include) > 0 && !slices.ContainsFunc(s.include, func(p string) bool { return matchAny(p, rel, base) })
 }
 
 func matchAny(pattern, rel, base string) bool {
@@ -519,27 +681,44 @@ func matchAny(pattern, rel, base string) bool {
 
 // reach returns a secret file a recursive read starting at root would read.
 // A root named on the command line is read even when an ignore file covers
-// it; the files found under it are not.
+// it; the files found under it are not. It returns "" and true when the
+// walk runs out of the scan budget first: the read may reach a secret file
+// the guard did not see.
 func (c *checker) reach(root string, s *treeScan) (string, bool) {
-	fi, err := os.Stat(root)
+	read := root
+	if !exists(root) {
+		// A link this command makes.
+		read = c.resolve(root)
+	}
+
+	fi, err := os.Stat(read)
 	if err != nil {
 		return "", false
+	}
+
+	prefix := root
+	if rel, err := filepath.Rel(s.cwd, root); err == nil && s.cwd != "" && !strings.HasPrefix(rel, "..") {
+		prefix = filepath.ToSlash(rel)
 	}
 
 	if !fi.IsDir() {
 		base := filepath.Base(root)
 
-		return root, !s.skips(base, base) && c.isSecret(root)
+		return root, !s.skips(base, base) && s.override(prefix, false) >= 0 && c.isSecret(root)
 	}
 
-	stack, honour := rootIgnores(root, s.ignores)
+	queue := []scanDir{{path: root, read: read, level: rootIgnores(read, s.ignores)}}
+	seen := map[string]bool{}
 
-	queue := []scanDir{{path: root, ignores: stack}}
-	for len(queue) > 0 && c.budget > 0 {
+	for len(queue) > 0 {
+		if c.budget <= 0 {
+			return "", true
+		}
+
 		dir := queue[0]
 		queue = queue[1:]
 
-		if hit, ok := c.reachDir(root, dir, honour, s, &queue); ok {
+		if hit, ok := c.reachDir(root, prefix, dir, s, &queue, seen); ok {
 			return hit, true
 		}
 	}
@@ -547,74 +726,119 @@ func (c *checker) reach(root string, s *treeScan) (string, bool) {
 	return "", false
 }
 
-// scanDir is a directory a recursive read visits, with the .gitignore files
-// that apply above it.
+// scanDir is a directory a recursive read visits: its path as the reader
+// sees it, where the guard lists it, and the ignore files above it.
 type scanDir struct {
-	path    string
-	ignores []ignoreFile
+	path  string
+	read  string
+	level ignoreLevel
 }
 
-// reachDir checks the files in dir and queues its subdirectories.
-func (c *checker) reachDir(root string, dir scanDir, honour bool, s *treeScan, queue *[]scanDir) (string, bool) {
-	entries, err := os.ReadDir(dir.path)
+// walkEntry is one name in a directory the read visits; link means a
+// symlink, on disk or made by this command.
+type walkEntry struct {
+	name      string
+	dir, link bool
+}
+
+// entries lists dir with the links this command makes in it.
+func (c *checker) entries(dir scanDir) ([]walkEntry, bool) {
+	des, err := os.ReadDir(dir.read)
 	if err != nil {
+		return nil, false
+	}
+
+	out := make([]walkEntry, 0, len(des))
+	for _, e := range des {
+		out = append(out, walkEntry{name: e.Name(), dir: e.IsDir(), link: e.Type()&fs.ModeSymlink != 0})
+	}
+
+	for p := range c.links {
+		if filepath.Dir(p) == dir.path && !slices.ContainsFunc(out, func(e walkEntry) bool { return e.name == filepath.Base(p) }) {
+			out = append(out, walkEntry{name: filepath.Base(p), link: true})
+		}
+	}
+
+	return out, true
+}
+
+// reachDir checks the files in dir and queues its subdirectories, and the
+// directories symlinks lead to when the read follows them.
+func (c *checker) reachDir(root, prefix string, dir scanDir, s *treeScan, queue *[]scanDir, seen map[string]bool) (string, bool) {
+	ents, ok := c.entries(dir)
+	if !ok {
 		return "", false
 	}
 
-	stack := dir.ignores
-	if honour {
-		stack = withIgnoreFile(stack, dir.path)
+	names := make([]string, len(ents))
+	for i, e := range ents {
+		names[i] = e.name
 	}
 
-	for _, e := range entries {
-		c.budget--
-		full := filepath.Join(dir.path, e.Name())
+	level := dir.level.enter(dir.read, names, s.ignores)
 
-		rel, err := filepath.Rel(root, full)
-		if err != nil {
-			rel = e.Name()
+	for _, e := range ents {
+		c.budget--
+		full := filepath.Join(dir.path, e.name)
+		read := filepath.Join(dir.read, e.name)
+
+		if e.link {
+			var ok bool
+			if read, e.dir, ok = c.follow(full, s); !ok {
+				continue
+			}
 		}
 
-		rel = filepath.ToSlash(rel)
-		ov := s.override(rel, e.Name(), e.IsDir())
-		ignore, whitelisted := ignored(stack, full, e.IsDir())
-		whitelisted = whitelisted || ov > 0
+		rel := slashRel(root, full, e.name)
+		if !s.admits(full, path.Join(prefix, rel), rel, e.name, e.dir, level.files) {
+			continue
+		}
 
 		switch {
-		case ov < 0, ov == 0 && ignore:
-		case e.IsDir():
-			if e.Name() != ".git" && e.Name() != "node_modules" && !s.skipsDir(e.Name(), whitelisted) {
-				*queue = append(*queue, scanDir{path: full, ignores: s.below(stack, full)})
+		case !e.dir:
+			if c.isSecret(full) {
+				return full, true
 			}
-		case e.Type()&fs.ModeSymlink != 0 && !s.follow:
-		case c.reachFile(full, rel, e.Name(), whitelisted, s):
-			return full, true
+		case e.name == ".git" || e.name == "node_modules":
+		case e.link && seen[read]:
+		default:
+			if e.link {
+				seen[read] = true
+			}
+
+			*queue = append(*queue, scanDir{path: full, read: read, level: level})
 		}
 	}
 
 	return "", false
 }
 
-// below returns the .gitignore files that apply under dir: none from
-// above when dir holds a repository of its own and the reader keeps each
-// repository's rules to it.
-func (s *treeScan) below(stack []ignoreFile, dir string) []ignoreFile {
-	if s.ignores != nil && s.ignores.perRepo && exists(filepath.Join(dir, ".git")) {
-		return nil
+// slashRel returns full relative to root with forward slashes, or name.
+func slashRel(root, full, name string) string {
+	rel, err := filepath.Rel(root, full)
+	if err != nil {
+		return name
 	}
 
-	return stack
+	return filepath.ToSlash(rel)
 }
 
-// reachFile reports whether the read opens full and it is a secret file.
-// whitelisted means a --glob or an ignore file re-includes it, which
-// ripgrep reads even when it is hidden.
-func (c *checker) reachFile(full, rel, base string, whitelisted bool, s *treeScan) bool {
-	if s.noHidden && strings.HasPrefix(base, ".") && !whitelisted {
-		return false
+// follow returns where the symlink full leads and whether that is a
+// folder, or false when the read does not follow links or the link is
+// broken.
+func (c *checker) follow(full string, s *treeScan) (string, bool, bool) {
+	if !s.follow {
+		return "", false, false
 	}
 
-	return !s.skips(rel, base) && c.isSecret(full)
+	read := c.resolve(full)
+
+	fi, err := os.Stat(read)
+	if err != nil {
+		return "", false, false
+	}
+
+	return read, fi.IsDir(), true
 }
 
 // hookManagerPath says which hook files p is besides .git/hooks: the
@@ -622,8 +846,8 @@ func (c *checker) reachFile(full, rel, base string, whitelisted bool, s *treeSca
 // the config files of lefthook (lefthook.dev, Config file name) and
 // pre-commit (pre-commit.com), or returns "".
 func (c *checker) hookManagerPath(p string) string {
-	slash := filepath.ToSlash(p)
-	segs := strings.Split(slash, "/")
+	f := fold(p)
+	segs := strings.Split(filepath.ToSlash(f), "/")
 	base := segs[len(segs)-1]
 
 	switch {
@@ -633,11 +857,41 @@ func (c *checker) hookManagerPath(p string) string {
 		return "lefthook git hooks config"
 	case base == ".pre-commit-config.yaml":
 		return "pre-commit git hooks config"
-	case slices.ContainsFunc(c.hooksPathDirs(filepath.Dir(p)), func(d string) bool { return within(p, d) }):
+	case slices.ContainsFunc(c.hooksPathDirs(filepath.Dir(p)), func(d string) bool { return within(f, fold(d)) }):
 		return "the git hooks folder core.hooksPath names"
 	}
 
 	return ""
+}
+
+// guardPath says which of the guard's own files the folded path f is: its
+// binary, or its saved alias table, or a folder above the table named
+// agent-guard. It returns "" for any other path.
+func (c *checker) guardPath(f string) string {
+	if root := fold(c.startup.cacheRoot()); root != "" && (within(f, root) || within(root, f) && filepath.Base(f) == "agent-guard") {
+		return "the guard's copy of the shell's aliases"
+	}
+
+	if slices.ContainsFunc(c.guard, func(g string) bool { return fold(g) == f }) || filepath.Base(f) == "agent-guard" {
+		return "the guard binary"
+	}
+
+	return ""
+}
+
+// claudePlugin reports whether segs are in the plugins Claude Code installs
+// under .claude/plugins, or in the manifest or hooks of a skill folder that
+// is a plugin (Claude Code docs: skills, Skill folder as a plugin).
+func claudePlugin(segs []string) bool {
+	i := slices.Index(segs, ".claude")
+	if i < 0 || i == len(segs)-1 {
+		return false
+	}
+
+	rest := segs[i+1:]
+
+	return rest[0] == "plugins" || slices.Contains(rest, ".claude-plugin") ||
+		slices.Contains(rest, "skills") && rest[len(rest)-1] == "hooks.json"
 }
 
 // lefthookConfig reports whether base is a name lefthook reads its main or
@@ -661,7 +915,7 @@ func (c *checker) hooksPathDirs(dir string) []string {
 
 	var files []string
 	if inRepo {
-		files = append(files, filepath.Join(r.common, "config"), filepath.Join(r.gitDir, "config.worktree"))
+		files = append(files, filepath.Join(r.common, "config"))
 	}
 
 	if c.home != "" {
@@ -690,23 +944,47 @@ func (c *checker) hooksPathDirs(dir string) []string {
 			}
 		}
 
-		for _, v := range gitConfigValues(text, "core", "hookspath") {
-			v = c.homePath(v)
-
-			switch {
-			case v == "" || strings.HasPrefix(v, "/dev/"):
-			case filepath.IsAbs(v):
-				dirs = append(dirs, filepath.Clean(v))
-			case inRepo:
-				dirs = append(dirs, filepath.Join(r.top, v))
-			}
+		// git reads config.worktree only when the repository's config turns
+		// on extensions.worktreeConfig (git-config(1), FILES).
+		if inRepo && i == 0 && slices.ContainsFunc(gitConfigValues(text, "extensions", "worktreeconfig"), maybeTrue) {
+			files = slices.Insert(files, 1, filepath.Join(r.gitDir, "config.worktree"))
+			configs++
 		}
+
+		dirs = append(dirs, c.hooksPathValues(text, r, inRepo)...)
 	}
 
 	c.hookDirs[dir] = dirs
 	c.includes[dir] = files[configs:]
 
 	return dirs
+}
+
+// hooksPathValues returns the folders core.hooksPath names in the text of
+// a git config file. A relative path is taken from the top of the working
+// tree, where hooks run (githooks(5)), and means nothing outside one.
+func (c *checker) hooksPathValues(text string, r repo, inRepo bool) []string {
+	var dirs []string
+
+	for _, v := range gitConfigValues(text, "core", "hookspath") {
+		v = c.homePath(v)
+
+		switch {
+		case v == "" || strings.HasPrefix(v, "/dev/"):
+		case filepath.IsAbs(v):
+			dirs = append(dirs, filepath.Clean(v))
+		case inRepo:
+			dirs = append(dirs, filepath.Join(r.top, v))
+		}
+	}
+
+	return dirs
+}
+
+// maybeTrue reports whether a git boolean may be true: any value but the
+// false spellings of git-config(1), Values, boolean.
+func maybeTrue(v string) bool {
+	return !slices.Contains([]string{"false", "no", "off", "0"}, strings.ToLower(v))
 }
 
 // gitConfigValues returns the values of section.key in the text of a git
@@ -777,17 +1055,19 @@ var (
 
 // startupFile reports whether p is a shell startup file.
 func (c *checker) startupFile(p string) bool {
+	f := fold(p)
+
 	// macOS keeps /etc in /private/etc.
-	if slices.Contains(startupSystem, strings.TrimPrefix(p, "/private")) {
+	if slices.Contains(startupSystem, strings.TrimPrefix(f, "/private")) {
 		return true
 	}
 
-	if !slices.Contains(startupNames, filepath.Base(p)) {
+	if !slices.Contains(startupNames, filepath.Base(f)) {
 		return false
 	}
 
-	dir := filepath.Dir(p)
+	dir := filepath.Dir(f)
 	zdot := c.getenv("ZDOTDIR")
 
-	return c.home != "" && dir == c.home || zdot != "" && dir == absPath(c.cwd, zdot)
+	return c.home != "" && dir == fold(c.home) || zdot != "" && dir == fold(absPath(c.cwd, zdot))
 }

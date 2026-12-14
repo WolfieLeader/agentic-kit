@@ -100,6 +100,10 @@ func (c *checker) call(x *syntax.CallExpr, redirs []*syntax.Redirect, st *state)
 		return nil, err
 	}
 
+	if err := c.hookRedirects(redirs, st, out); err != nil {
+		return nil, err
+	}
+
 	c.recordWrites(redirs, st, out)
 
 	return out, nil
@@ -139,6 +143,8 @@ func (c *checker) redirects(rs []*syntax.Redirect, st *state) error {
 		}
 
 		if slices.Contains(writeRedirs, r.Op) {
+			c.noteWrite(p)
+
 			if what := c.protected(p); what != "" {
 				return deny(famSelf, "writes %s (%s)", target, what)
 			}
@@ -578,7 +584,7 @@ func (c *checker) exec(name string, cmd *command, st *state) (*stream, error) {
 		return nil, err
 	}
 
-	checks := []func(string, *command, *state) error{c.rule, c.fileReads, c.recursiveReads, c.protectedWrites}
+	checks := []func(string, *command, *state) error{c.rule, c.fileReads, c.recursiveReads, c.fileChecks}
 	for _, check := range checks {
 		if err := check(name, cmd, st); err != nil {
 			return nil, err

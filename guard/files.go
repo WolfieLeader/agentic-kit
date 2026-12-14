@@ -1,6 +1,7 @@
 package guard
 
 import (
+	_ "embed"
 	"maps"
 	"os"
 	"path"
@@ -8,6 +9,7 @@ import (
 	"regexp"
 	"slices"
 	"strings"
+	"sync"
 )
 
 // noReads are programs whose operands are not files they print: they list,
@@ -191,10 +193,10 @@ func (c *checker) grepTool(paths []string, glob string) error {
 		roots = []string{c.cwd}
 	}
 
-	scan := &treeScan{verb: "Grep", ignores: &ignoreSpec{requireGit: true, parents: true, perRepo: true}}
+	scan := &treeScan{verb: "Grep", cwd: c.cwd, ignores: &ignoreSpec{vcs: true, dot: true, requireGit: true, parents: true}}
 	if glob != "" {
 		for _, g := range braces(glob) {
-			scan.globs = append(scan.globs, scanGlob{pattern: g})
+			scan.globs = append(scan.globs, newScanGlob(g, false, false))
 		}
 	}
 
@@ -205,6 +207,10 @@ func (c *checker) grepTool(paths []string, glob string) error {
 		}
 
 		if hit, ok := c.reach(root, scan); ok {
+			if hit == "" {
+				return c.unfinished("Grep", r)
+			}
+
 			return deny(famSecrets, "Grep on %s reaches the secret file %s; give a glob or path that leaves it out, or ask the user", r, displayPath(root, hit))
 		}
 	}
@@ -405,14 +411,26 @@ func flagValueCandidates(name, s string) []string {
 	return out
 }
 
+// operandCandidates lists the files an operand may name: itself, a file
+// after @ (curl -d @file, --variable name@file, HTTPie and xh field@file),
+// after = and any of =@< (name=@file, curl -F name=<file, HTTPie
+// name:=@file and name==@file), each also without the ;type= and other
+// options curl -F and HTTPie take after a file name (curl(1): -F,
+// --variable; httpie.io/docs/cli/request-items).
 func operandCandidates(s string) []string {
 	out := []string{s}
-	if rest, ok := strings.CutPrefix(s, "@"); ok {
-		out = append(out, rest)
+	if _, file, ok := strings.Cut(s, "@"); ok {
+		out = append(out, file)
 	}
 
 	if _, value, ok := strings.Cut(s, "="); ok {
-		out = append(out, strings.TrimPrefix(value, "@"))
+		out = append(out, strings.TrimLeft(value, "=@<"))
+	}
+
+	for _, c := range out[1:] {
+		if before, _, ok := strings.Cut(c, ";"); ok {
+			out = append(out, before)
+		}
 	}
 
 	return out
@@ -463,10 +481,38 @@ func (c *checker) recursiveReads(name string, cmd *command, st *state) error {
 		return nil
 	}
 
+	scan.cwd = cmd.dir
+
 	if scan.verb == "grep -r" && c.ugrep(cmd) {
 		// ugrep reads the .gitignore files it meets from each root down.
-		scan.ignores = &ignoreSpec{}
+		scan.ignores = &ignoreSpec{vcs: true}
 		c.ugrepUsed = true
+	}
+
+	if name == "rg" {
+		in, err := c.rgInputs(args, cmd, st)
+		if err != nil {
+			return err
+		}
+
+		scan.roots = append(scan.roots, in...)
+	}
+
+	return c.scanRoots(name, scan, cmd)
+}
+
+// scanRoots checks each root of a recursive read. When the command changes
+// ignore files or makes a repository, ignore rules are left out, since the
+// guard read them before the change.
+func (c *checker) scanRoots(name string, scan *treeScan, cmd *command) error {
+	changed := ""
+	if scan.ignores != nil {
+		c.ignoresUsed = true
+
+		if c.noIgnores {
+			scan.ignores = nil
+			changed = "; the command changes which files ignore rules skip, so run the search as its own command"
+		}
 	}
 
 	if len(scan.roots) == 0 {
@@ -479,13 +525,59 @@ func (c *checker) recursiveReads(name string, cmd *command, st *state) error {
 		}
 
 		for _, p := range expandRoot(absPath(cmd.dir, root)) {
-			if hit, ok := c.reach(p, scan); ok {
-				return deny(famSecrets, "%s reaches the secret file %s; exclude it, narrow the paths, or ask the user", scan.verb, displayPath(cmd.dir, hit))
+			hit, ok := c.reach(p, scan)
+
+			switch {
+			case !ok:
+			case hit == "":
+				return c.unfinished(scan.verb, root)
+			default:
+				return deny(famSecrets, "%s reaches the secret file %s; exclude it, narrow the paths, or ask the user%s", scan.verb, displayPath(cmd.dir, hit), changed)
 			}
 		}
 	}
 
 	return nil
+}
+
+// unfinished blocks a recursive read of more files than the guard checks.
+func (c *checker) unfinished(verb, root string) error {
+	return deny(famSecrets, "%s on %s reads more than %d files and folders, too many to check for secret files; narrow the paths, or ask the user", verb, root, scanBudget)
+}
+
+// rgInputs returns the paths rg reads from the files --in and --in0 name,
+// one per line or NUL-separated (rg --help: --in), or blocks a list the
+// guard cannot read.
+func (c *checker) rgInputs(args []field, cmd *command, st *state) ([]string, error) {
+	var out []string
+
+	for _, f := range parseArgs(args, rgValues).values("--in", "--in0") {
+		s := stream{}
+
+		switch {
+		case f.value == "-" && cmd.stdin != nil:
+			s = *cmd.stdin
+		case f.value != "-":
+			s = c.readStream(absPath(cmd.dir, f.value), st)
+		}
+
+		if !s.known {
+			return nil, deny(famParse, "cannot read the paths rg %s=%s lists", f.name, f.value)
+		}
+
+		sep := "\n"
+		if f.name == "--in0" {
+			sep = "\x00"
+		}
+
+		for p := range strings.SplitSeq(s.text, sep) {
+			if p = strings.TrimSuffix(p, "\r"); p != "" {
+				out = append(out, p)
+			}
+		}
+	}
+
+	return out, nil
 }
 
 // expandRoot lists the paths a root with a glob matches, or the root.
@@ -594,15 +686,21 @@ func vals(fs []flagArg) []string {
 	return out
 }
 
-func rgScan(args []field) *treeScan {
-	a := parseArgs(args, optSpec{short: "efgtTmABCMjEr", long: []string{
-		"--regexp", "--file", "--glob", "--iglob", "--type", "--type-not", "--max-count", "--after-context",
-		"--before-context", "--context", "--max-columns", "--threads", "--encoding", "--replace", "--max-depth",
-		"--type-add", "--sort", "--sortr", "--color", "--colors", "--pre", "--pre-glob", "--max-filesize",
-		"--engine", "--context-separator", "--path-separator",
-	}})
+// rgValues are ripgrep's options that take a value (rg --help, ripgrep
+// 16.0.0).
+var rgValues = optSpec{short: "efEmjgGdtTABCMr", long: []string{
+	"--regexp", "--file", "--in", "--in0", "--pre", "--pre-glob", "--dfa-size-limit", "--encoding", "--engine",
+	"--max-bytes", "--max-count", "--regex-size-limit", "--threads", "--glob", "--glob-not", "--iglob",
+	"--ignore-file", "--max-depth", "--max-filesize", "--type", "--type-not", "--type-add", "--type-clear",
+	"--after-context", "--before-context", "--color", "--colors", "--context", "--context-separator",
+	"--field-context-separator", "--field-match-separator", "--hostname-bin", "--hyperlink-format",
+	"--max-columns", "--path-separator", "--replace", "--sort", "--sortr", "--generate",
+}}
 
-	if a.has("--files", "--type-list") {
+func rgScan(args []field) *treeScan {
+	a := parseArgs(args, rgValues)
+
+	if a.has("--files", "--type-list", "--generate") {
 		return &treeScan{none: true}
 	}
 
@@ -617,21 +715,28 @@ func rgScan(args []field) *treeScan {
 	scan := &treeScan{verb: "rg", noHidden: unrestricted < 2 && !a.has("--hidden", "-."), follow: a.has("-L", "--follow")}
 
 	// rg honours .gitignore inside a git repository, also the ones in the
-	// parent directories of each path it searches (rg --help: --no-ignore,
-	// --no-ignore-vcs, --no-ignore-parent, --no-require-git).
-	if unrestricted == 0 && !a.has("--no-ignore", "--no-ignore-vcs") {
-		scan.ignores = &ignoreSpec{requireGit: !a.has("--no-require-git"), parents: !a.has("--no-ignore-parent"), perRepo: true}
+	// parent directories of each path it searches, and .ignore and .rgignore
+	// files anywhere (rg --help: --no-ignore, --no-ignore-vcs,
+	// --no-ignore-dot, --no-ignore-parent, --no-require-git).
+	if unrestricted == 0 && !a.has("--no-ignore") {
+		scan.ignores = &ignoreSpec{
+			vcs: !a.has("--no-ignore-vcs"), dot: !a.has("--no-ignore-dot"),
+			requireGit: !a.has("--no-require-git"), parents: !a.has("--no-ignore-parent"),
+		}
 	}
 
-	for _, g := range a.values("-g", "--glob", "--iglob") {
-		rest, not := strings.CutPrefix(g.value, "!")
-		fold := g.name == "--iglob" || a.has("--glob-case-insensitive")
-		scan.globs = append(scan.globs, scanGlob{pattern: rest, not: not, fold: fold})
+	fold := a.has("--glob-case-insensitive")
+
+	for _, f := range a.values("-g", "--glob", "--iglob", "-G", "--glob-not") {
+		rest, not := strings.CutPrefix(f.value, "!")
+		if f.name == "-G" || f.name == "--glob-not" {
+			rest, not = f.value, true
+		}
+
+		scan.globs = append(scan.globs, newScanGlob(rest, not, fold || f.name == "--iglob"))
 	}
 
-	if a.has("-t", "--type") {
-		scan.include = append(scan.include, "\x00typed")
-	}
+	scan.types = rgTypeSelections(a)
 
 	scan.roots = strs(a.pos)
 	if !a.has("-e", "-f", "--regexp", "--file") && len(scan.roots) > 0 {
@@ -639,6 +744,76 @@ func rgScan(args []field) *treeScan {
 	}
 
 	return scan
+}
+
+// rgTypeList is the output of rg --type-list at ripgrep 16.0.0: each line
+// names a file type and the globs of the file names it matches.
+//
+//go:embed rgtypes.txt
+var rgTypeList string
+
+// rgTypes reads rgTypeList.
+var rgTypes = sync.OnceValue(func() map[string][]string {
+	types := map[string][]string{}
+
+	for line := range strings.SplitSeq(rgTypeList, "\n") {
+		name, globs, ok := strings.Cut(line, ": ")
+		if ok {
+			types[name] = strings.Split(globs, ", ")
+		}
+	}
+
+	return types
+})
+
+// rgTypeSelections returns the -t and -T selections of an rg command, with
+// the globs of each type after --type-add and --type-clear (rg --help:
+// --type, --type-add). all selects every type; a type the guard does not
+// know selects every file and negates none.
+func rgTypeSelections(a argv) []typeSel {
+	if !a.has("-t", "--type", "-T", "--type-not") {
+		return nil
+	}
+
+	types := maps.Clone(rgTypes())
+
+	var sels []flagArg
+
+	for _, f := range a.flags {
+		switch f.name {
+		case "--type-clear":
+			delete(types, f.value)
+		case "--type-add":
+			name, def, _ := strings.Cut(f.value, ":")
+			if rest, ok := strings.CutPrefix(def, "include:"); ok {
+				for t := range strings.SplitSeq(rest, ",") {
+					types[name] = append(slices.Clip(types[name]), types[t]...)
+				}
+			} else {
+				types[name] = append(slices.Clip(types[name]), def)
+			}
+		case "-t", "--type", "-T", "--type-not":
+			sels = append(sels, f)
+		}
+	}
+
+	out := make([]typeSel, 0, len(sels))
+
+	for _, f := range sels {
+		not := f.name == "-T" || f.name == "--type-not"
+		globs, known := types[f.value]
+
+		switch {
+		case f.value == "all":
+			globs = slices.Concat(slices.Collect(maps.Values(types))...)
+		case !known && !not:
+			globs = []string{"*"}
+		}
+
+		out = append(out, typeSel{globs: globs, not: not})
+	}
+
+	return out
 }
 
 // grepChangers are the builtins that can remove or replace a shell
@@ -1210,6 +1385,10 @@ func (c *checker) findExec(cmd *command, st *state, e findExpr, root, p, found s
 	if slices.Contains(findReaders, baseName(args[0].s)) && !e.dirsOnly {
 		scan := &treeScan{verb: "find -exec " + baseName(args[0].s), include: e.names, exclude: e.notNames}
 		if hit, ok := c.reach(p, scan); ok {
+			if hit == "" {
+				return c.unfinished(scan.verb, root)
+			}
+
 			return deny(famSecrets, "%s on %s reaches the secret file %s; narrow the search or ask the user", scan.verb, root, displayPath(cmd.dir, hit))
 		}
 	}
@@ -1245,12 +1424,15 @@ func writeTargets(name string, cmd *command) []string {
 		}
 
 		return ops
-	case "cp", "install", "ln", "rsync", "scp", "ditto":
+	case "cp", "install", "ln", "scp", "ditto":
 		return copyTargets(cmd.dir, args)
+	case "rsync":
+		return append(copyTargets(cmd.dir, args), rsyncWrites(args)...)
 	case "sed":
 		out := sedWrites(args)
 		if isInPlace(name, cmd) {
-			out = append(out, inPlaceTargets(name, args)...)
+			files := inPlaceTargets(name, args)
+			out = slices.Concat(out, files, sedBackups(args, files))
 		}
 
 		return out
@@ -1261,9 +1443,16 @@ func writeTargets(name string, cmd *command) []string {
 	case "find":
 		return findWrites(args)
 	case "tar", "gtar", "bsdtar":
-		if a := parseArgs(args, optSpec{short: "fCTXbHL", long: []string{"--file", "--directory", "--files-from", "--exclude", "--exclude-from", "--format"}}); !tarExtracts(args, a) {
-			return vals(a.values("-f", "--file"))
+		// GNU tar also writes the files --index-file, -g, and --volno-file
+		// name (GNU tar manual, Option Summary).
+		a := parseArgs(tarArgs(args), tarValues)
+		out := vals(a.values("--index-file", "-g", "--listed-incremental", "--volno-file"))
+
+		if !tarExtracts(args, a) {
+			out = append(out, vals(a.values("-f", "--file"))...)
 		}
+
+		return out
 	case "tree":
 		return vals(parseArgs(args, optSpec{short: "oILPH", long: []string{"--filelimit", "--timefmt", "--charset"}}).values("-o"))
 	case "gh":
@@ -1278,8 +1467,6 @@ func writeTargets(name string, cmd *command) []string {
 		if t := downloadTarget(name, args); t != "" {
 			return []string{t}
 		}
-	case "go":
-		return goTargets(cmd)
 	}
 
 	return nil
@@ -1291,9 +1478,16 @@ var goBuild = optSpec{single: true, long: []string{
 	"-ldflags", "-mod", "-modfile", "-overlay", "-pgo", "-pkgdir", "-tags", "-toolexec", "-covermode", "-coverpkg",
 }}
 
-// goTargets lists the binaries go build -o and go install write, each named
-// after its package. go install writes to GOBIN, or else GOPATH/bin.
-func goTargets(cmd *command) []string {
+// goTargets lists the binaries go build -o and go install write. go install
+// writes to GOBIN, or else GOPATH/bin, each binary named after the last
+// element of its package's import path that is not a major version, or
+// after the first file of a package given as .go files (go1.27.5,
+// src/cmd/go/internal/load/pkg.go:1347 and 1753-1780).
+func (c *checker) goTargets(name string, cmd *command, st *state) ([]string, error) {
+	if name != "go" {
+		return nil, nil
+	}
+
 	a := parseArgs(cmd.args[1:], goBuild)
 	pkgs := strs(a.pos[min(1, len(a.pos)):])
 
@@ -1307,11 +1501,11 @@ func goTargets(cmd *command) []string {
 	case "build":
 		o, ok := a.value("-o")
 		if !ok {
-			return nil
+			return nil, nil
 		}
 
 		if !strings.HasSuffix(o, "/") && !isDir(absPath(cmd.dir, o)) {
-			return []string{o}
+			return []string{o}, nil
 		}
 
 		dir = o
@@ -1321,21 +1515,148 @@ func goTargets(cmd *command) []string {
 			dir = filepath.Join(cmd.env["GOPATH"], "bin")
 		}
 	default:
-		return nil
+		return nil, nil
 	}
 
-	out := make([]string, 0, len(pkgs))
+	var out []string
 
 	for _, p := range pkgs {
-		p, _, _ = strings.Cut(p, "@")
-		if p == "." {
-			p = cmd.dir
+		names, err := c.goBinaries(p, cmd, st)
+		if err != nil {
+			return nil, err
 		}
 
-		out = append(out, filepath.Join(dir, path.Base(p)))
+		for _, n := range names {
+			out = append(out, filepath.Join(dir, n))
+		}
+	}
+
+	return out, nil
+}
+
+// goBinaries lists the names of the binaries go builds for a package
+// argument. A pattern with ... builds every main package under it (go help
+// packages); of those it lists the ones named as the guard is.
+func (c *checker) goBinaries(pkg string, cmd *command, st *state) ([]string, error) {
+	pkg, _, _ = strings.Cut(pkg, "@")
+
+	if strings.HasSuffix(pkg, ".go") {
+		return []string{strings.TrimSuffix(path.Base(pkg), ".go")}, nil
+	}
+
+	pattern := strings.Contains(pkg, "...")
+	if pkg != "." && pkg != ".." && !strings.HasPrefix(pkg, "./") && !strings.HasPrefix(pkg, "../") && !filepath.IsAbs(pkg) {
+		if pattern {
+			return nil, deny(famSelf, "go %s may install a binary named as the guard is; name the packages, or ask the user", pkg)
+		}
+
+		return []string{goExecName(pkg)}, nil
+	}
+
+	dir := absPath(cmd.dir, strings.TrimSuffix(strings.TrimSuffix(pkg, "..."), "/"))
+	if dir == "" {
+		return []string{path.Base(pkg)}, nil
+	}
+
+	mod, root := c.goModule(dir, st)
+	if !pattern {
+		return []string{goExecName(goImportPath(mod, root, dir))}, nil
+	}
+
+	var names []string
+
+	queue := []string{dir}
+	for len(queue) > 0 {
+		if c.budget <= 0 {
+			return nil, c.unfinished("go "+pkg, pkg)
+		}
+
+		d := queue[0]
+		queue = queue[1:]
+
+		if n := goExecName(goImportPath(mod, root, d)); slices.ContainsFunc(c.guardNames(), func(g string) bool { return fold(n) == g }) {
+			names = append(names, n)
+		}
+
+		entries, err := os.ReadDir(d)
+		if err != nil {
+			continue
+		}
+
+		for _, e := range entries {
+			c.budget--
+
+			sub := filepath.Join(d, e.Name())
+			if e.IsDir() && !strings.HasPrefix(e.Name(), ".") && !strings.HasPrefix(e.Name(), "_") &&
+				e.Name() != "vendor" && e.Name() != "testdata" && !exists(filepath.Join(sub, "go.mod")) {
+				queue = append(queue, sub)
+			}
+		}
+	}
+
+	return names, nil
+}
+
+// guardNames are the names, as the file system compares them, a binary
+// that replaces the guard has.
+func (c *checker) guardNames() []string {
+	out := []string{"agent-guard"}
+	for _, g := range c.guard {
+		out = append(out, fold(filepath.Base(g)))
 	}
 
 	return out
+}
+
+// goModule returns the path and folder of the module that holds dir: the
+// one go mod init names in this command, or the go.mod above dir.
+func (c *checker) goModule(dir string, st *state) (string, string) {
+	for d := dir; ; d = filepath.Dir(d) {
+		if m, ok := c.goModules[d]; ok {
+			return m, d
+		}
+
+		if s := c.readStream(filepath.Join(d, "go.mod"), st); s.known {
+			for line := range strings.SplitSeq(s.text, "\n") {
+				if rest, ok := strings.CutPrefix(strings.TrimSpace(line), "module"); ok && rest != "" && (rest[0] == ' ' || rest[0] == '\t') {
+					rest, _, _ = strings.Cut(rest, "//")
+
+					return strings.Trim(strings.TrimSpace(rest), `"`), d
+				}
+			}
+		}
+
+		if filepath.Dir(d) == d {
+			return "", ""
+		}
+	}
+}
+
+// goImportPath is the import path of the package in dir, in the module mod
+// at root, or dir's name outside a module.
+func goImportPath(mod, root, dir string) string {
+	if mod == "" {
+		return filepath.Base(dir)
+	}
+
+	rel, err := filepath.Rel(root, dir)
+	if err != nil || rel == "." {
+		return mod
+	}
+
+	return mod + "/" + filepath.ToSlash(rel)
+}
+
+// goExecName names a binary after an import path, skipping a last element
+// such as v2 that is a major version (pkg.go:1347, isVersionElement).
+func goExecName(importPath string) string {
+	elem := path.Base(importPath)
+	if elem != importPath && len(elem) > 1 && elem[0] == 'v' && elem != "v0" && elem != "v1" && elem[1] != '0' &&
+		strings.Trim(elem[1:], "0123456789") == "" {
+		return path.Base(path.Dir(importPath))
+	}
+
+	return elem
 }
 
 // chmodMode matches a symbolic mode that starts with a dash, such as -x.
@@ -1347,8 +1668,12 @@ func operandStrings(args []field, spec optSpec) []string {
 
 // copyTargets lists the paths a copy, move, or link writes. Into a
 // directory, it writes each source's name there, not the directory itself.
+// copySpec tells the values of the options of cp, mv, ln, install, rsync,
+// scp, and ditto from their operands.
+var copySpec = optSpec{short: "tSmogB", long: []string{"--target-directory", "--suffix", "--mode", "--owner", "--group", "--exclude", "--include", "--filter", "--rsh"}}
+
 func copyTargets(dir string, args []field) []string {
-	a := parseArgs(args, optSpec{short: "tSmogB", long: []string{"--target-directory", "--suffix", "--mode", "--owner", "--group", "--exclude", "--include", "--filter", "--rsh"}})
+	a := parseArgs(args, copySpec)
 
 	dest, toDir := a.value("-t", "--target-directory")
 	sources := a.pos
@@ -1404,7 +1729,7 @@ func inPlaceTargets(name string, args []field) []string {
 			i++
 		case strings.HasPrefix(a, "-"):
 			scripted = scripted || (name == "perl" && strings.Contains(a, "e"))
-		case a != "":
+		default:
 			ops = append(ops, a)
 		}
 	}
@@ -1416,20 +1741,55 @@ func inPlaceTargets(name string, args []field) []string {
 	return ops
 }
 
+// fileChecks checks what a program does to files besides reading them, and
+// remembers what it changes that later reads depend on.
+func (c *checker) fileChecks(name string, cmd *command, st *state) error {
+	if err := c.shellPatch(name, cmd); err != nil {
+		return err
+	}
+
+	if err := c.optionCommands(name, cmd, st); err != nil {
+		return err
+	}
+
+	if err := c.hookInstallers(name, cmd, st); err != nil {
+		return err
+	}
+
+	if err := c.protectedWrites(name, cmd, st); err != nil {
+		return err
+	}
+
+	c.fileEffects(name, cmd)
+
+	return nil
+}
+
 // protectedWrites blocks writes to the hooks, settings, and binary that
 // enforce the guard. A program writeTargets knows writes the paths it
 // lists; any other program that names a protected path, as an operand, an
 // option value, or a string in its code, may write it, unless it only reads.
 func (c *checker) protectedWrites(name string, cmd *command, st *state) error {
-	targets := append(writeTargets(name, cmd), c.patchTargets(name, cmd, st)...)
+	built, err := c.goTargets(name, cmd, st)
+	if err != nil {
+		return err
+	}
+
+	targets := slices.Concat(writeTargets(name, cmd), c.patchTargets(name, cmd, st), built)
 	for _, t := range targets {
 		if t == "" || isUnresolved(t) {
 			continue
 		}
 
 		p := absPath(cmd.dir, t)
+		c.noteWrite(p)
+
 		if what := c.protected(p); what != "" {
 			return deny(famSelf, "%s writes %s (%s)", name, t, what)
+		}
+
+		if err := c.hookWrite(name, cmd, st, t, p); err != nil {
+			return err
 		}
 	}
 
@@ -1438,12 +1798,85 @@ func (c *checker) protectedWrites(name string, cmd *command, st *state) error {
 	}
 
 	for _, t := range namedPaths(name, cmd) {
-		if what := c.protected(absPath(cmd.dir, t)); what != "" {
+		p := absPath(cmd.dir, t)
+		c.noteWrite(p)
+
+		if what := c.protected(p); what != "" {
 			return deny(famSelf, "%s can write %s (%s); read it with cat, grep, or jq, or ask the user to change it", name, t, what)
+		}
+
+		if tree, md := hookTree(p); tree && (md || isDir(p) || filepath.Ext(p) == "") {
+			return deny(famSelf, "%s can write %s in Claude Code's agents, commands, or skills, whose files can declare hooks the guard cannot read; use the Write or Edit tool, or ask the user", name, t)
 		}
 	}
 
 	return nil
+}
+
+// noteWrite remembers a write to an ignore file, or of a .git, which makes
+// a folder a repository: recursive reads later in the command are judged
+// without the ignore files on disk.
+func (c *checker) noteWrite(p string) {
+	base := fold(filepath.Base(p))
+	if slices.Contains(ignoreNames[:], base) || base == ".git" {
+		c.ignoresChanged = true
+	}
+}
+
+// treeChangers are the git subcommands that change files in the working
+// tree, a .gitignore among them, or make a repository.
+var treeChangers = []string{
+	"checkout", "switch", "restore", "reset", "merge", "pull", "rebase", "cherry-pick", "revert", "am", "apply",
+	"rm", "mv", "clone", "init", "read-tree", "checkout-index", "stash", "worktree", "submodule",
+}
+
+// fileEffects remembers the symlinks a command makes, the ignore files and
+// repositories git may change, and the module go mod init names.
+func (c *checker) fileEffects(name string, cmd *command) {
+	switch name {
+	case "ln":
+		c.trackLinks(cmd)
+	case "git":
+		a := parseArgs(cmd.args[1:], optSpec{short: "Cc", long: []string{"--git-dir", "--work-tree", "--namespace", "--config-env"}})
+		if slices.Contains(treeChangers, a.operand(0)) {
+			c.ignoresChanged = true
+		}
+	case "go":
+		a := parseArgs(cmd.args[1:], goBuild)
+		if a.operand(0) == "mod" && a.operand(1) == "init" && cmd.dir != "" {
+			c.goModules[cmd.dir] = a.operand(2)
+		}
+	}
+}
+
+// trackLinks remembers the symlinks ln -s makes. A relative target is
+// taken from the link's folder.
+func (c *checker) trackLinks(cmd *command) {
+	a := parseArgs(cmd.args[1:], optSpec{short: "tS", long: []string{"--target-directory", "--suffix"}})
+	if !a.has("-s", "--symbolic") || cmd.dir == "" {
+		return
+	}
+
+	sources := strs(a.pos)
+	if _, toDir := a.value("-t", "--target-directory"); !toDir && len(sources) > 1 {
+		sources = sources[:len(sources)-1]
+	}
+
+	for i, dest := range copyTargets(cmd.dir, cmd.args[1:]) {
+		if i >= len(sources) || isUnresolved(dest) || isUnresolved(sources[i]) {
+			continue
+		}
+
+		link := absPath(cmd.dir, dest)
+		target := sources[i]
+
+		if !filepath.IsAbs(target) {
+			target = filepath.Join(filepath.Dir(link), target)
+		}
+
+		c.links[link] = filepath.Clean(c.homePath(target))
+		clear(c.real)
+	}
 }
 
 // pathReaders are programs that only read, list, or test the paths they
@@ -1544,23 +1977,28 @@ func codePaths(code string) []string {
 }
 
 // sedWrites lists the files sed scripts write with the w and W commands
-// and the w flag of s, which take the rest of the line as a file name.
+// and the w flag of s, which take the rest of the line as a file name. Of
+// a script the guard cannot follow, the rest of the line after each w or W
+// counts.
 func sedWrites(args []field) []string {
-	a := parseArgs(args, optSpec{short: "eflsE", long: []string{"--expression", "--file", "--line-length"}})
+	a := parseArgs(args, sedValues)
 
 	scripts := vals(a.values("-e", "--expression"))
 	if len(scripts) == 0 && !a.has("-f", "--file") && len(a.pos) > 0 {
 		scripts = []string{a.pos[0].s}
 	}
 
+	script := strings.Join(scripts, "\n")
+	if sc := parseSed(script); !sc.unread {
+		return sc.writes
+	}
+
 	var out []string
 
-	for _, script := range scripts {
-		for line := range strings.SplitSeq(script, "\n") {
-			for i := range len(line) {
-				if line[i] == 'w' || line[i] == 'W' {
-					out = append(out, strings.TrimSpace(line[i+1:]))
-				}
+	for line := range strings.SplitSeq(script, "\n") {
+		for i := range len(line) {
+			if line[i] == 'w' || line[i] == 'W' {
+				out = append(out, strings.TrimSpace(line[i+1:]))
 			}
 		}
 	}
@@ -1596,14 +2034,55 @@ func tarExtracts(args []field, a argv) bool {
 	return a.has("-x", "--extract", "--get")
 }
 
-// ghWrites lists the files gh release download and gh run download write.
+// ghWrites lists the files gh release download and gh run download write,
+// and the folder gh repo clone and gh gist clone fill: the one named after
+// the repository or gist, or the one given.
 func ghWrites(args []field) []string {
-	a := parseArgs(args, optSpec{short: "RDOpAn", long: []string{"--repo", "--dir", "--output", "--pattern", "--archive", "--name"}})
-	if a.operand(1) != "download" {
-		return nil
+	a := parseArgs(args, optSpec{short: "RDOpAnu", long: []string{"--repo", "--dir", "--output", "--pattern", "--archive", "--name", "--upstream-remote-name"}})
+
+	switch {
+	case a.operand(1) == "download":
+		return vals(a.values("-D", "--dir", "-O", "--output"))
+	case (a.operand(0) == "repo" || a.operand(0) == "gist") && a.operand(1) == "clone" && len(a.pos) > 2:
+		if len(a.pos) > 3 && (a.dashdash < 0 || a.dashdash > 3) {
+			return []string{a.pos[3].s}
+		}
+
+		return []string{path.Base(strings.TrimSuffix(a.pos[2].s, ".git"))}
 	}
 
-	return vals(a.values("-D", "--dir", "-O", "--output"))
+	return nil
+}
+
+// rsyncWrites lists the folders and files rsync writes besides its
+// destination: backups, temporary and partial files, a log, and a batch
+// with its script (rsync(1)). A relative --backup-dir, --temp-dir, or
+// --partial-dir is taken from the destination as well.
+func rsyncWrites(args []field) []string {
+	a := parseArgs(args, optionSpecs["rsync"])
+
+	dest := ""
+	if len(a.pos) > 0 {
+		dest = a.pos[len(a.pos)-1].s
+	}
+
+	var out []string
+
+	for _, f := range a.values("--backup-dir", "--temp-dir", "-T", "--partial-dir") {
+		out = append(out, f.value)
+		if !filepath.IsAbs(f.value) && dest != "" {
+			out = append(out, filepath.Join(dest, f.value))
+		}
+	}
+
+	for _, f := range a.values("--log-file", "--write-batch", "--only-write-batch") {
+		out = append(out, f.value)
+		if f.name != "--log-file" {
+			out = append(out, f.value+".sh")
+		}
+	}
+
+	return out
 }
 
 // passwords blocks reads from password managers.
@@ -1731,22 +2210,94 @@ func diffPaths(text string) []string {
 // trims each line and takes the rest of the line as the path.
 var patchMarkers = []string{"*** Add File: ", "*** Update File: ", "*** Delete File: ", "*** Move to: "}
 
-// applyPatch checks the files a Codex apply_patch call changes.
-func (c *checker) applyPatch(patch string) error {
-	var paths []string
-
-	for line := range strings.SplitSeq(patch, "\n") {
-		line = strings.TrimSpace(line)
-		for _, m := range patchMarkers {
-			if p, ok := strings.CutPrefix(line, m); ok {
-				paths = append(paths, p)
-			}
-		}
-	}
-
+// applyPatch checks the files a Codex apply_patch call changes, which it
+// takes from dir.
+func (c *checker) applyPatch(dir, patch string) error {
+	paths, added := c.patchFiles(dir, patch)
 	if len(paths) == 0 {
 		return deny(famParse, "cannot read the files apply_patch changes; the patch names none")
 	}
 
-	return c.fileTool("apply_patch", paths, "")
+	if err := c.fileTool("apply_patch", paths, ""); err != nil {
+		return err
+	}
+
+	for _, p := range paths {
+		if err := c.patchHooks(absPath(c.cwd, c.homePath(p)), added[p]); err != nil {
+			return err
+		}
+	}
+
+	return nil
+}
+
+// patchFiles returns the files a patch names, in order, and the lines it
+// adds to each; a move adds the file's frontmatter to its new name.
+func (c *checker) patchFiles(dir, patch string) ([]string, map[string]string) {
+	var paths []string
+
+	added := map[string]string{}
+
+	for line := range strings.SplitSeq(patch, "\n") {
+		line = strings.TrimSpace(line)
+		if rest, ok := strings.CutPrefix(line, "+"); ok && len(paths) > 0 {
+			added[paths[len(paths)-1]] += rest + "\n"
+		}
+
+		for _, m := range patchMarkers {
+			p, ok := strings.CutPrefix(line, m)
+			if !ok {
+				continue
+			}
+
+			if !filepath.IsAbs(p) && dir != c.cwd {
+				p = filepath.Join(dir, p)
+			}
+
+			if m == "*** Move to: " && len(paths) > 0 {
+				from := paths[len(paths)-1]
+				text, _ := readSmall(absPath(c.cwd, c.homePath(from)))
+				added[p] += added[from] + frontmatter(text)
+			}
+
+			paths = append(paths, p)
+		}
+	}
+
+	return paths, added
+}
+
+// shellPatch checks the files Codex's apply_patch program changes when a
+// shell command runs it. Codex puts apply_patch and applypatch on the
+// shell's PATH, and codex --codex-run-as-apply-patch does the same; each
+// takes the patch as its one argument or on standard input (codex-rs at
+// rust-v0.177.4: arg0/src/lib.rs:26-27 and 126,
+// apply-patch/src/standalone_executable.rs:16-38).
+func (c *checker) shellPatch(name string, cmd *command) error {
+	args := cmd.args[1:]
+
+	switch {
+	case name == "apply_patch" || name == "applypatch":
+	case name == "codex" && len(args) > 1 && args[0].s == "--codex-run-as-apply-patch":
+		args = args[1:]
+	default:
+		return nil
+	}
+
+	text := ""
+
+	switch {
+	case len(args) > 0 && !isUnresolved(args[0].s):
+		text = args[0].s
+	case len(args) == 0 && cmd.stdin != nil && cmd.stdin.known:
+		text = cmd.stdin.text
+	default:
+		return deny(famParse, "cannot read the patch %s applies; pass it as text the guard can read", name)
+	}
+
+	if cmd.dir == "" {
+		return deny(famParse, "cannot read the folder %s runs in", name)
+	}
+
+	return c.applyPatch(cmd.dir, text)
 }

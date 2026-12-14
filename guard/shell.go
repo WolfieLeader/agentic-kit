@@ -302,6 +302,10 @@ func (c *checker) stmt(s *syntax.Stmt, st *state) error {
 		return err
 	}
 
+	if err := c.hookRedirects(s.Redirs, st, nil); err != nil {
+		return err
+	}
+
 	if in := c.stdinOf(s.Redirs, st); in != st.stdin {
 		saved := st.stdin
 		st.stdin = in

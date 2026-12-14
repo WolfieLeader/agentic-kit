@@ -120,6 +120,20 @@ func codexTool(tool, cwd string, command any) string {
 	})
 }
 
+// writeCall is a file tool call that writes the agent file x.md with the
+// given input fields.
+func writeCall(tool, cwd string, input map[string]any) string {
+	input["file_path"] = cwd + "/.claude/agents/x.md"
+
+	return marshal(map[string]any{
+		"session_id":      "00000000-0000-0000-0000-000000000000",
+		"cwd":             cwd,
+		"hook_event_name": "PreToolUse",
+		"tool_name":       tool,
+		"tool_input":      input,
+	})
+}
+
 func fileCall(tool, cwd, field, value string) string {
 	return marshal(map[string]any{
 		"session_id":      "00000000-0000-0000-0000-000000000000",
@@ -197,6 +211,10 @@ func cliCases(t *testing.T) []cliCase {
 		{name: "Grep glob blocks", stdin: fileCall("Grep", feat, "glob", ".env*"), code: 2, stderr: "searches secret files"},
 		{name: "Grep of the repo allows", stdin: fileCall("Grep", feat, "path", feat), code: 0},
 		{name: "Grep without a path allows", stdin: fileCall("Grep", feat, "pattern", "TODO"), code: 0},
+		{name: "Write of agent hooks blocks", stdin: writeCall("Write", feat, map[string]any{"content": "---\nname: x\nhooks:\n  Stop: []\n---\n"}), code: 2, stderr: "hooks in its frontmatter"},
+		{name: "Write of an agent allows", stdin: writeCall("Write", feat, map[string]any{"content": "---\nname: x\n---\nReview.\n"}), code: 0},
+		{name: "Edit adding agent hooks blocks", stdin: writeCall("Edit", feat, map[string]any{"old_string": "", "new_string": "---\nhooks: {}\n---\n"}), code: 2, stderr: "hooks in its frontmatter"},
+		{name: "MultiEdit adding agent hooks blocks", stdin: writeCall("MultiEdit", feat, map[string]any{"edits": []any{map[string]any{"old_string": "", "new_string": "---\nhooks: {}\n---\n"}}}), code: 2, stderr: "hooks in its frontmatter"},
 		{name: "Read without file_path blocks", stdin: fileCall("Read", feat, "limit", "5"), code: 2, stderr: "no tool_input.file_path"},
 		{name: "Read with a number path blocks", stdin: `{"tool_name":"Read","tool_input":{"file_path":7}}`, code: 2, stderr: "parse tool_input of Read"},
 		{name: "bad JSON blocks", stdin: `{bad`, code: 2, stderr: "parse hook JSON"},

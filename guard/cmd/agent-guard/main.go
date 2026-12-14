@@ -65,12 +65,24 @@ type toolInput struct {
 
 // fileInput holds the path fields of the Claude Code file tools: file_path
 // for Read, Edit, Write, and MultiEdit, notebook_path for NotebookEdit, and
-// path and glob for Grep.
+// path and glob for Grep; and the text Write, Edit, and MultiEdit put in
+// the file (Claude Code tools reference).
 type fileInput struct {
-	FilePath     string `json:"file_path"`
-	NotebookPath string `json:"notebook_path"`
-	Path         string `json:"path"`
-	Glob         string `json:"glob"`
+	FilePath     string      `json:"file_path"`
+	NotebookPath string      `json:"notebook_path"`
+	Path         string      `json:"path"`
+	Glob         string      `json:"glob"`
+	Content      *string     `json:"content"`
+	OldString    string      `json:"old_string"`
+	NewString    string      `json:"new_string"`
+	ReplaceAll   bool        `json:"replace_all"`
+	Edits        []editInput `json:"edits"`
+}
+
+type editInput struct {
+	OldString  string `json:"old_string"`
+	NewString  string `json:"new_string"`
+	ReplaceAll bool   `json:"replace_all"`
 }
 
 // shellTools are the tool names that run a shell command: Claude Code and
@@ -239,7 +251,21 @@ func decideFile(ctx context.Context, stderr io.Writer, p payload) int {
 		return block
 	}
 
-	v := guard.CheckFile(p.ToolName, []string{in.FilePath, in.NotebookPath, in.Path}, in.Glob, options(ctx, p.Cwd, p.SessionID))
+	opts := options(ctx, p.Cwd, p.SessionID)
+
+	v := guard.CheckFile(p.ToolName, []string{in.FilePath, in.NotebookPath, in.Path}, in.Glob, opts)
+	if v.Allowed && slices.Contains([]string{"edit", "write", "multiedit"}, strings.ToLower(p.ToolName)) {
+		edits := []guard.Edit{}
+		one := editInput{OldString: in.OldString, NewString: in.NewString, ReplaceAll: in.ReplaceAll}
+		for _, e := range append([]editInput{one}, in.Edits...) {
+			if e.OldString != "" || e.NewString != "" {
+				edits = append(edits, guard.Edit{Old: e.OldString, New: e.NewString, All: e.ReplaceAll})
+			}
+		}
+
+		v = guard.CheckWrite(in.FilePath, in.Content, edits, opts)
+	}
+
 	if v.Allowed {
 		return allow
 	}

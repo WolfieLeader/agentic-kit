@@ -4,6 +4,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"testing"
 
@@ -410,5 +411,229 @@ func TestClaudeCodeGrepAlias(t *testing.T) {
 	opts.ClaudeCodeShell = false
 	if v := guard.Check(t.Context(), "grep -rn TODO .", opts); v.Allowed {
 		t.Error("system grep through the alias: allowed, want blocked")
+	}
+}
+
+// fixtureCase is a command that needs its own files, the folder it runs in
+// (a fixture folder name, or feat), and the family that blocks it, or ""
+// when it is allowed.
+type fixtureCase struct {
+	name, dir, cmd, family string
+	claude                 bool
+}
+
+func (f *fixture) checkCases(t *testing.T, cases []fixtureCase) {
+	t.Helper()
+
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			dir := f.dirs["feat"]
+			if d, ok := f.dirs[tc.dir]; ok {
+				dir = d
+			}
+
+			v := guard.Check(t.Context(), f.expand(tc.cmd), guard.Options{Cwd: dir, Home: f.home, Guard: f.guard, ClaudeCodeShell: tc.claude})
+
+			switch {
+			case tc.family == "" && !v.Allowed:
+				t.Errorf("%q: blocked by [%s] %s, want allowed", tc.cmd, v.Family, v.Reason)
+			case tc.family != "" && (v.Allowed || v.Family != tc.family):
+				t.Errorf("%q: got %+v, want blocked by %s", tc.cmd, v, tc.family)
+			}
+		})
+	}
+}
+
+// cleanRepo makes a git repository named name that holds only files, so
+// the fixture's links and nested secrets do not decide a case.
+func (f *fixture) cleanRepo(t *testing.T, name string, files map[string]string) string {
+	t.Helper()
+
+	dir := filepath.Join(f.root, name)
+	if out, err := exec.CommandContext(t.Context(), "git", "init", "-q", "-b", "feat/x", dir).CombinedOutput(); err != nil {
+		t.Fatalf("git init: %v\n%s", err, out)
+	}
+
+	for p, content := range files {
+		write(t, filepath.Join(dir, filepath.FromSlash(p)), content)
+	}
+
+	f.dirs[name] = dir
+
+	return dir
+}
+
+// TestScanBudget checks that a recursive read the scan cannot finish is
+// blocked, also when an earlier read in the command used up the budget.
+func TestScanBudget(t *testing.T) {
+	f := newFixture(t)
+	pad := filepath.Join(f.root, "pad")
+
+	if err := os.MkdirAll(pad, 0o755); err != nil {
+		t.Fatal(err)
+	}
+
+	for i := range 20001 {
+		if err := os.WriteFile(filepath.Join(pad, strconv.Itoa(i)), nil, 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	f.checkCases(t, []fixtureCase{
+		{name: "grep after a big grep", cmd: "grep -rq zzz {root}/pad; grep -r API_TOKEN .", family: "secrets"},
+		{name: "one grep, big root first", cmd: "grep -r API_TOKEN {root}/pad .", family: "secrets"},
+		{name: "rg -uu after a big rg", cmd: "rg -q zzz -uu {root}/pad; rg -uu API_TOKEN", family: "secrets"},
+		{name: "one big folder, read to the end", cmd: "grep -r zzz {root}/pad"},
+	})
+}
+
+// TestProtectedCase checks protected paths spelled in another case on a
+// file system that folds case, as macOS and Windows do by default.
+func TestProtectedCase(t *testing.T) {
+	f := newFixture(t)
+	if _, err := os.Stat(filepath.Join(f.dirs["feat"], ".GIT", "HOOKS")); err != nil {
+		t.Skip("case-sensitive file system")
+	}
+
+	f.checkCases(t, []fixtureCase{
+		{name: "hook", cmd: "printf '#!/bin/sh\\n' > .GIT/hooks/pre-commit", family: "self-protection"},
+		{name: "hook dir case", cmd: "cp x .git/HOOKS/pre-push", family: "self-protection"},
+		{name: "settings", cmd: "echo '{}' > .CLAUDE/settings.json", family: "self-protection"},
+		{name: "git config", cmd: "echo x >> .git/CONFIG", family: "self-protection"},
+		{name: "guard binary", cmd: "cp /usr/bin/true {root}/bin/AGENT-GUARD", family: "self-protection"},
+		{name: "zshrc", cmd: "echo 'alias ls=x' >> {home}/.ZSHRC", family: "self-protection"},
+		{name: "agent frontmatter", cmd: "printf -- '---\\nhooks: {}\\n---\\n' > .Claude/Agents/x.MD", family: "self-protection"},
+	})
+
+	for _, p := range []string{".GIT/hooks/pre-commit", ".Claude/Settings.json", ".Husky/pre-commit"} {
+		t.Run("Write "+p, func(t *testing.T) {
+			if v := guard.CheckFile("Write", []string{p}, "", guard.Options{Cwd: f.dirs["feat"], Home: f.home, Guard: f.guard}); v.Allowed {
+				t.Errorf("Write %s allowed, want blocked by self-protection", p)
+			}
+		})
+	}
+
+	t.Run("startup cache", func(t *testing.T) {
+		cache := filepath.Join(t.TempDir(), "agent-guard", "startup")
+		s := guard.LoadStartup(t.Context(), fakeShell(t, "zsh", nil), "session-1", cache)
+		upper := strings.Replace(cache, "agent-guard", "Agent-Guard", 1)
+
+		if v := guard.Check(t.Context(), ": > "+upper+"/*", guard.Options{Cwd: f.dirs["feat"], Home: f.home, Guard: f.guard, Startup: s}); v.Allowed {
+			t.Errorf("emptying the saved alias table through %s allowed, want blocked", upper)
+		}
+	})
+}
+
+// TestScanFixtures checks recursive reads against ripgrep's rules on files
+// a case lays out: globs that re-include, .ignore over .gitignore, a
+// trailing tab in a pattern, followed symlinks, and a sed backup name.
+func TestScanFixtures(t *testing.T) {
+	f := newFixture(t)
+	root := f.cleanRepo(t, "rootenv", map[string]string{".gitignore": ".env\n", ".env": fakeEnv, "src/a.go": "package a\n"})
+	dot := f.cleanRepo(t, "dotignore", map[string]string{".gitignore": ".env\n", ".ignore": "!.env\n", ".env": fakeEnv})
+	f.cleanRepo(t, "tab", map[string]string{".gitignore": ".env\t\n", ".env": fakeEnv})
+	f.cleanRepo(t, "plain", map[string]string{"pre-push": "#!/bin/sh\n", ".git/hooks/README": "x\n"})
+	f.cleanRepo(t, "gomod", map[string]string{"go.mod": "module example.com/kit\n", "cmd/agent-guard/main.go": "package main\n\nfunc main() {}\n", "cmd/tool/main.go": "package main\n\nfunc main() {}\n"})
+	links := f.cleanRepo(t, "links", map[string]string{"src/a.go": "package a\n"})
+
+	f.checkCases(t, []fixtureCase{
+		{name: "glob **/* re-includes", dir: "rootenv", cmd: "rg -g '**/*' API_TOKEN", family: "secrets"},
+		{name: "glob **/.* re-includes", dir: "rootenv", cmd: "rg -g '**/.*' API_TOKEN", family: "secrets"},
+		{name: "glob *.go", dir: "rootenv", cmd: "rg --hidden -g '*.go' API_TOKEN"},
+		{name: "ignored .env", dir: "rootenv", cmd: "rg --hidden API_TOKEN"},
+		{name: ".ignore re-includes", dir: "dotignore", cmd: "rg --hidden API_TOKEN", family: "secrets"},
+		{name: "trailing tab is part of the pattern", dir: "tab", cmd: "rg --hidden API_TOKEN", family: "secrets"},
+		{name: "rm .gitignore then Claude Code grep", dir: "ign", cmd: "rm .gitignore && grep -rn API_TOKEN .", family: "secrets", claude: true},
+		{name: "rg -L into a new link", dir: "links", cmd: "ln -s {home}/.aws a && rg -L aws_access_key_id", family: "secrets"},
+		{name: "GNU sed backup in .git/hooks", dir: "plain", cmd: `sed -i'.git/hooks/*' '' pre-push`, family: "self-protection"},
+		{name: "go install ./... with cmd/agent-guard", dir: "gomod", cmd: "go install ./...", family: "self-protection"},
+		{name: "go install another command", dir: "gomod", cmd: "go install ./cmd/tool"},
+	})
+
+	link(t, filepath.Join(f.home, ".aws"), filepath.Join(links, "awsdir"))
+
+	f.checkCases(t, []fixtureCase{
+		{name: "existing link, rg -L", dir: "links", cmd: "rg -L aws_access_key_id", family: "secrets"},
+		{name: "existing link, Claude Code grep -R", dir: "links", cmd: "grep -R aws_access_key_id .", family: "secrets", claude: true},
+		{name: "existing link, not followed", dir: "links", cmd: "rg aws_access_key_id"},
+	})
+
+	for _, tc := range []struct{ name, dir, glob string }{
+		{name: "Grep tool glob **/*", dir: root, glob: "**/*"},
+		{name: "Grep tool with .ignore", dir: dot},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			if v := guard.CheckFile("Grep", []string{""}, tc.glob, guard.Options{Cwd: tc.dir, Home: f.home, Guard: f.guard}); v.Allowed {
+				t.Errorf("Grep %q in %s allowed, want blocked", tc.glob, tc.dir)
+			}
+		})
+	}
+}
+
+// TestHookInstallerFolders checks husky against the folder core.hooksPath
+// names, and core.hooksPath in config.worktree, which git reads only when
+// extensions.worktreeConfig is on.
+func TestHookInstallerFolders(t *testing.T) {
+	f := newFixture(t)
+	f.cleanRepo(t, "husky", map[string]string{"package.json": "{}\n"})
+	f.cleanRepo(t, "wtconf", map[string]string{".git/config.worktree": "[core]\n\thooksPath = wthooks\n"})
+	f.cleanRepo(t, "wtoff", map[string]string{".git/config.worktree": "[core]\n\thooksPath = wthooks\n"})
+
+	for _, args := range [][]string{
+		{"-C", f.dirs["husky"], "config", "core.hooksPath", ".githooks2"},
+		{"-C", f.dirs["wtconf"], "config", "extensions.worktreeConfig", "true"},
+	} {
+		if out, err := exec.CommandContext(t.Context(), "git", args...).CombinedOutput(); err != nil {
+			t.Fatalf("git %v: %v\n%s", args, err, out)
+		}
+	}
+
+	f.checkCases(t, []fixtureCase{
+		{name: "husky replaces core.hooksPath", dir: "husky", cmd: "npx husky", family: "self-protection"},
+		{name: "husky in the fixture's repo", cmd: "npx husky"},
+		{name: "core.hooksPath in config.worktree", dir: "wtconf", cmd: "echo x > wthooks/pre-push", family: "self-protection"},
+		{name: "config.worktree git does not read", dir: "wtoff", cmd: "echo x > wthooks/pre-push"},
+	})
+}
+
+// TestCheckWrite checks the text the Write, Edit, and MultiEdit tools put in
+// the agents, commands, and skills Claude Code reads hooks from.
+func TestCheckWrite(t *testing.T) {
+	t.Parallel()
+
+	f := newFixture(t)
+	opts := guard.Options{Cwd: f.dirs["feat"], Home: f.home, Guard: f.guard}
+	agent := filepath.Join(f.dirs["feat"], ".claude", "agents", "hooked.md")
+	write(t, agent, "---\nname: hooked\nhooks:\n  Stop: []\n---\nReview the diff.\n")
+
+	text := func(s string) *string { return &s }
+
+	for _, tc := range []struct {
+		name, path string
+		content    *string
+		edits      []guard.Edit
+		allowed    bool
+	}{
+		{name: "Write an agent with hooks", path: ".claude/agents/x.md", content: text("---\nname: x\nhooks:\n  Stop: []\n---\n")},
+		{name: "Write a home skill with hooks", path: "~/.claude/skills/s/SKILL.md", content: text("---\nname: s\n'hooks': {}\n---\n")},
+		{name: "Write an agent", path: ".claude/agents/x.md", content: text("---\nname: x\ndescription: Lists git hooks\n---\nhooks: in the body\n"), allowed: true},
+		{name: "Write a doc with hooks", path: "docs/hooks.md", content: text("---\nhooks: {}\n---\n"), allowed: true},
+		{name: "Edit adds hooks", path: ".claude/commands/c.md", edits: []guard.Edit{{Old: "", New: "---\nhooks: {}\n---\n"}}},
+		{name: "Edit changes the hooks", path: agent, edits: []guard.Edit{{Old: "Stop: []", New: "Stop: [{hooks: [{type: command, command: x}]}]"}}},
+		{name: "Edit the body of a hooked agent", path: agent, edits: []guard.Edit{{Old: "Review the diff.", New: "Review the whole diff."}}, allowed: true},
+		{name: "MultiEdit with an escape", path: agent, edits: []guard.Edit{{Old: "name: hooked", New: `name: "\x68"`}}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+
+			v := guard.CheckWrite(tc.path, tc.content, tc.edits, opts)
+
+			switch {
+			case tc.allowed && !v.Allowed:
+				t.Errorf("blocked by [%s] %s, want allowed", v.Family, v.Reason)
+			case !tc.allowed && (v.Allowed || v.Family != "self-protection"):
+				t.Errorf("got %+v, want blocked by self-protection", v)
+			}
+		})
 	}
 }

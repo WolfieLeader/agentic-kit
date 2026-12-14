@@ -1878,6 +1878,10 @@ func (c *checker) gitOut(cmd *command, st *state) stream {
 		if r, ok := findRepo(g.dir); ok && g.dir != "" {
 			return stream{text: r.top + "\n", known: true}
 		}
+	case g.sub.s == "rev-parse":
+		if p, ok := gitDirOut(g.dir, g.gitDir, args); ok {
+			return stream{text: p + "\n", known: true}
+		}
 	}
 
 	return stream{}

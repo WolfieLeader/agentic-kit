@@ -658,7 +658,8 @@ func TestGitRmTracked(t *testing.T) {
 		{"git rm '*.json'", "git rm deletes .claude/settings.json"},
 		{"git rm ':(glob)**/pre-commit'", "git rm deletes .githooks/pre-commit"},
 		{"git rm -r conf", "git rm deletes conf/.claude/settings.json"},
-		{"git rm ':(icase)CONF/.CLAUDE/SETTINGS.JSON'", "git rm deletes conf/.claude/settings.json"},
+		// A file system that folds case matches the pathspec itself.
+		{"git rm ':(icase)CONF/.CLAUDE/SETTINGS.JSON'", "(Claude Code settings)"},
 		{"git mv conf elsewhere", "git mv"},
 		{"cd src && git rm -r ':/conf'", "conf/.claude/settings.json"},
 		{"git rm '*.go'", ""},

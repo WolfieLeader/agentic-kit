@@ -118,11 +118,14 @@ func checkShell(command string, opts Options, looked *gitLookup) (*checker, erro
 	c.gitInfo = looked
 	err := c.script(command, c.start())
 
-	if c.ugrepUsed && c.grepChanged {
-		// The command may replace Claude Code's grep before a grep the
-		// first pass let through runs again, as in a loop: check it as the
-		// system grep.
+	grep, ignores := c.ugrepUsed && c.grepChanged, c.ignoresUsed && c.ignoresChanged
+	if grep || ignores {
+		// The command may replace Claude Code's grep, or change the ignore
+		// files, before a read the first pass let through runs, as in a
+		// loop: check it as the system grep, or without ignore rules.
 		c = newChecker(opts)
+		c.ugrepShell = opts.ClaudeCodeShell && !grep
+		c.noIgnores = ignores
 		c.gitInfo = looked
 		err = c.script(command, c.start())
 	}
@@ -153,7 +156,9 @@ func CheckPatch(patch string, opts Options) (v Verdict) {
 		}
 	}()
 
-	return verdict(newChecker(opts).applyPatch(patch))
+	c := newChecker(opts)
+
+	return verdict(c.applyPatch(c.cwd, patch))
 }
 
 func verdict(err error) Verdict {
@@ -222,6 +227,10 @@ type checker struct {
 	// records that a grep was judged as that function, and grepChanged that
 	// the command may remove or replace it.
 	ugrepShell, ugrepUsed, grepChanged bool
+	// ignoresUsed records that a recursive read was judged with the ignore
+	// files on disk, ignoresChanged that the command may change them, and
+	// noIgnores that reads are judged without them.
+	ignoresUsed, ignoresChanged, noIgnores bool
 	// direct is the command the shell is calling by its own name, before
 	// any wrapper or alias.
 	direct *command
@@ -229,6 +238,10 @@ type checker struct {
 	// the paths resolve has resolved.
 	hookDirs map[string][]string
 	real     map[string]string
+	// links holds the symlinks this command makes, by absolute path, with
+	// the absolute paths they point to, and goModules the module paths go
+	// mod init gives, by folder.
+	links, goModules map[string]string
 	// gitInfo holds what the guard learned from git.
 	gitInfo *gitLookup
 	// writes holds what subshells, pipeline stages, background jobs, and
@@ -256,7 +269,8 @@ const (
 func newChecker(opts Options) *checker {
 	c := &checker{
 		cwd: opts.Cwd, home: opts.Home, calls: map[string]int{}, expanding: map[string]bool{}, budget: scanBudget,
-		startup: opts.Startup, hookDirs: map[string][]string{}, real: map[string]string{}, gitInfo: &gitLookup{},
+		startup: opts.Startup, hookDirs: map[string][]string{}, real: map[string]string{}, links: map[string]string{},
+		goModules: map[string]string{}, gitInfo: &gitLookup{},
 		writes:   map[string][]stream{},
 		includes: map[string][]string{},
 	}

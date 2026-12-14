@@ -1,8 +1,9 @@
 # Spelling, checked by typos over every file of the repository (`kit check`).
 
 [files]
-# The atlases quote other projects word for word, misspellings included.
-extend-exclude = ["atlases/"]
+# The atlases quote other projects word for word, misspellings included,
+# and the guard embeds ripgrep's type list as rg prints it.
+extend-exclude = ["atlases/", "guard/rgtypes.txt"]
 
 [default]
 # A fixture misspells a compiler directive on purpose.

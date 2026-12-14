@@ -8,6 +8,7 @@ An atlas holds facts only. It makes no recommendation and records no decision.
 | --- | --- | --- |
 | [go-lint](go-lint/README.md) | Linting, static analysis and code-quality practice in Go | 2026-11-03 (toolchain & skills refreshed 2026-12-10) |
 | [github-actions](github-actions/README.md) | Hardening, linting and governance of GitHub Actions CI | 2026-12-13 |
+| [terraform](terraform/README.md) | Linting, testing, security scanning and module practice in Terraform and OpenTofu | 2026-12-13 |
 
 ## Conventions
 

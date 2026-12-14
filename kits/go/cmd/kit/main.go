@@ -19,6 +19,8 @@
 //	kit hooks          writes git hooks: check -fast before a commit,
 //	                   commit-msg hygiene, and protected-branch + full check
 //	                   before a push
+//	kit findings       counts the Finding: trailers in the history, most
+//	                   repeated first; -classes lists the classes
 //	kit verify-binary  verifies a built Go binary's Go version, CGO, trimpath,
 //	                   race flag, and VCS cleanliness
 package main
@@ -40,7 +42,7 @@ import (
 	kit "github.com/WolfieLeader/agentic-kit/kits/go"
 )
 
-const usage = "usage: kit sync [-check] | kit check [-fast] [-quiet] | kit fix | kit hooks | kit verify-binary [-allow-cgo] [-allow-dirty] <binary>"
+const usage = "usage: kit sync [-check] | kit check [-fast] [-quiet] | kit fix | kit hooks | kit findings [-classes] | kit verify-binary [-allow-cgo] [-allow-dirty] <binary>"
 
 func main() {
 	if err := run(context.Background(), os.Args[1:], ".", os.Stdout); err != nil {
@@ -58,9 +60,10 @@ func run(ctx context.Context, args []string, dir string, out io.Writer) error {
 	flags.SetOutput(io.Discard)
 
 	var (
-		checkFlag *bool
-		fastFlag  *bool
-		quietFlag *bool
+		checkFlag   *bool
+		fastFlag    *bool
+		quietFlag   *bool
+		classesFlag *bool
 	)
 
 	switch args[0] {
@@ -69,6 +72,8 @@ func run(ctx context.Context, args []string, dir string, out io.Writer) error {
 	case "check":
 		fastFlag = flags.Bool("fast", false, "run the checks that only read files")
 		quietFlag = flags.Bool("quiet", false, "print only the steps that fail")
+	case "findings":
+		classesFlag = flags.Bool("classes", false, "list the finding classes")
 	case "fix", "hooks":
 	case "verify-binary":
 		binPath, opts, err := parseVerifyBinaryArgs(args[1:])
@@ -100,6 +105,8 @@ func run(ctx context.Context, args []string, dir string, out io.Writer) error {
 		return fix(ctx, dir, out)
 	case "hooks":
 		return hooks(ctx, dir, out)
+	case "findings":
+		return findingCounts(ctx, dir, *classesFlag, out)
 	}
 
 	root, err := os.OpenRoot(dir)

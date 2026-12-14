@@ -20,6 +20,7 @@ const hookMarker = "# Written by kit hooks: run it again to change this file."
 
 var (
 	conventionalHeader = regexp.MustCompile(`^(feat|fix|docs|style|refactor|perf|test|build|ci|chore|revert)(\([a-z0-9][a-z0-9._/-]*\))?!?: .+$`)
+	autosquashPrefix   = regexp.MustCompile(`^((fixup|squash|amend)! )+`)
 	commitAITrailer    = regexp.MustCompile(`(?i)(co-authored-by\s*:[^\n]*(claude|anthropic|codex|openai|copilot|gemini|cursor)|generated\s+with\s+\[?claude)`)
 )
 
@@ -70,7 +71,8 @@ func hooks(ctx context.Context, dir string, out io.Writer) error {
 }
 
 // hookCommitMsg enforces commit hygiene: no direct commits on main/master,
-// Conventional Commits header format, and no AI attribution trailers.
+// Conventional Commits header format, no AI attribution trailers, and
+// Finding: trailers that name a class from the list.
 func hookCommitMsg(ctx context.Context, dir, msgFile string) error {
 	if msgFile == "" {
 		return errors.New("usage: kit hook-commit-msg <commit-msg-file>")
@@ -88,7 +90,12 @@ func hookCommitMsg(ctx context.Context, dir, msgFile string) error {
 		return err
 	}
 
-	return validateCommitMessage(string(raw))
+	classes, err := projectFindingClasses(dir)
+	if err != nil {
+		return err
+	}
+
+	return validateCommitMessage(string(raw), classNames(classes))
 }
 
 func readCommitMessage(ctx context.Context, dir, msgFile string) ([]byte, error) {
@@ -116,10 +123,15 @@ func readCommitMessage(ctx context.Context, dir, msgFile string) ([]byte, error)
 	return nil, fmt.Errorf("read commit message file %s: not found", msgFile)
 }
 
-func validateCommitMessage(raw string) error {
+func validateCommitMessage(raw string, classes []string) error {
 	var bodyLines []string
 	for line := range strings.Lines(raw) {
 		trimmed := strings.TrimRight(line, "\r\n")
+		// git commit -v puts the diff below this line; git drops it all.
+		if trimmed == "# ------------------------ >8 ------------------------" {
+			break
+		}
+
 		if strings.HasPrefix(trimmed, "#") {
 			continue
 		}
@@ -135,7 +147,8 @@ func validateCommitMessage(raw string) error {
 	var problems []error
 
 	header, _, _ := strings.Cut(text, "\n")
-	header = strings.TrimSpace(header)
+	// A fixup!, squash! or amend! subject names the commit it folds into.
+	header = autosquashPrefix.ReplaceAllString(strings.TrimSpace(header), "")
 	if !strings.HasPrefix(header, "Merge ") && !strings.HasPrefix(header, "Revert ") && !conventionalHeader.MatchString(header) {
 		problems = append(problems, fmt.Errorf("commit subject %q does not follow Conventional Commits (e.g. feat(go): add analyzer)", header))
 	}
@@ -143,6 +156,8 @@ func validateCommitMessage(raw string) error {
 	if commitAITrailer.MatchString(text) {
 		problems = append(problems, errors.New("AI attribution trailers are not allowed in commit messages"))
 	}
+
+	problems = append(problems, validateFindings(text, classes)...)
 
 	return errors.Join(problems...)
 }

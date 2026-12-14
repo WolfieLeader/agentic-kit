@@ -15,6 +15,7 @@ import (
 	"github.com/WolfieLeader/agentic-kit/kits/go/analyzers/jsonv2omitempty"
 	"github.com/WolfieLeader/agentic-kit/kits/go/analyzers/mainrootctx"
 	"github.com/WolfieLeader/agentic-kit/kits/go/analyzers/pgxrowsaffected"
+	"github.com/WolfieLeader/agentic-kit/kits/go/analyzers/secretequal"
 	"github.com/WolfieLeader/agentic-kit/kits/go/analyzers/shutdown"
 	"github.com/WolfieLeader/agentic-kit/kits/go/analyzers/slogsafe"
 	"github.com/WolfieLeader/agentic-kit/kits/go/analyzers/testclock"
@@ -40,6 +41,7 @@ func Custom() []*analysis.Analyzer {
 		jsonv2omitempty.Analyzer,
 		mainrootctx.Analyzer,
 		pgxrowsaffected.Analyzer,
+		secretequal.Analyzer,
 		shutdown.Analyzer,
 		slogsafe.Analyzer,
 		testclock.Analyzer,

@@ -24,7 +24,7 @@ Disable a single analyzer when investigating:
 kit-vet -slogsafe=false ./...
 ```
 
-## Included analyzers (13)
+## Included analyzers (14)
 
 | Analyzer | Source | What it catches |
 | --- | --- | --- |
@@ -36,6 +36,7 @@ kit-vet -slogsafe=false ./...
 | `jsonv2omitempty` | custom | `json:"...,omitempty"` on `bool`, numeric, or `time.Time` fields in files importing `encoding/json/v2` (does not omit zero values; suggests `omitzero`). |
 | `mainrootctx` | custom | `context.Background()` / `context.TODO()` in `package main` outside `func main()` (closes `forbidigo`'s `main.go` allow-list loophole). |
 | `pgxrowsaffected` | custom | Discarding `pgconn.CommandTag` or `sql.Result` (`_, err := ...`) on `UPDATE`/`DELETE` SQL literals or `Update*`/`Delete*`/`Remove*`/`Revoke*`/`Archive*` methods. |
+| `secretequal` | custom | A secret compared with `==`, `!=`, `bytes.Equal` or `strings.EqualFold`, which stop at the first differing byte and leak timing (use `subtle.ConstantTimeCompare` or `hmac.Equal`). A secret is text or bytes in a name holding `secret`, `token`, `password`, `passwd`, `signature`, `hmac` or `apikey`; comparisons with constants and test files are skipped. |
 | `shutdown` | custom | `signal.Notify`/`NotifyContext` catching `SIGINT`/`os.Interrupt` without `SIGTERM`, `http.Server.Shutdown(context.Background()/TODO())`, and `http.Server.Close()` without `Shutdown`. |
 | `slogsafe` | custom | Logging raw URL strings/queries (`r.URL.String()`, `r.URL.RawQuery`, `r.URL.Query()`, `r.RequestURI`), `net/http.Header`, or structs without `slog.LogValuer`/`error`/`fmt.Stringer`. |
 | `testclock` | custom | Wall-clock sleep/ticker disguises in unit `*_test.go` (`<-time.After`, `time.Tick`, `time.NewTicker`) outside `testing/synctest` bubbles and integration/e2e tests. |

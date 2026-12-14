@@ -20,6 +20,12 @@ func TestMain(m *testing.M) {
 		main()
 	}
 
+	// The tests judge commands without the developer's shell aliases, and
+	// TestStartupAliases sets its own shell.
+	if err := os.Setenv("SHELL", ""); err != nil {
+		panic(err)
+	}
+
 	m.Run()
 }
 
@@ -237,7 +243,7 @@ func TestRunInProcess(t *testing.T) {
 
 			var stderr bytes.Buffer
 
-			code := run(tc.args, strings.NewReader(tc.stdin), &stderr)
+			code := run(t.Context(), tc.args, strings.NewReader(tc.stdin), &stderr)
 			checkResult(t, tc, code, stderr.String())
 		})
 	}
@@ -249,7 +255,63 @@ func TestOversizedPayloadBlocks(t *testing.T) {
 	var stderr bytes.Buffer
 
 	big := strings.NewReader(`{"tool_name":"Bash","tool_input":{"command":"` + strings.Repeat("a", maxPayload) + `"}}`)
-	if code := run(nil, big, &stderr); code != block || !strings.Contains(stderr.String(), "larger than") {
+	if code := run(t.Context(), nil, big, &stderr); code != block || !strings.Contains(stderr.String(), "larger than") {
 		t.Errorf("run() = %d, stderr %q; want %d and a size error", code, stderr.String(), block)
+	}
+}
+
+// TestStartupAliases runs the binary with a shell whose startup file
+// defines an alias, which Claude Code applies to the commands it runs. The
+// guard checks what the alias stands for and keeps the table for the rest
+// of the session.
+func TestStartupAliases(t *testing.T) {
+	home := t.TempDir()
+	if err := os.WriteFile(filepath.Join(home, ".bashrc"), []byte("alias grhh='git reset --hard'\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	bash, err := exec.LookPath("bash")
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	t.Setenv("HOME", home)
+	t.Setenv("XDG_CACHE_HOME", filepath.Join(home, "cache"))
+	t.Setenv("SHELL", bash)
+
+	cache, err := os.UserCacheDir()
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	exe, err := os.Executable()
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	tc := cliCase{stdin: claudeCode("PreToolUse", "Bash", repo(t, "feat/x"), "grhh"), code: 2, stderr: "agent-guard [git]: git reset --hard"}
+
+	cmd := exec.CommandContext(t.Context(), exe)
+	cmd.Env = append(os.Environ(), runAsGuard+"=1")
+	cmd.Stdin = strings.NewReader(tc.stdin)
+
+	var stderr bytes.Buffer
+
+	cmd.Stderr = &stderr
+
+	code := 0
+	if err := cmd.Run(); err != nil {
+		var exit *exec.ExitError
+		if !errors.As(err, &exit) {
+			t.Fatal(err)
+		}
+
+		code = exit.ExitCode()
+	}
+
+	checkResult(t, tc, code, stderr.String())
+
+	if saved, err := filepath.Glob(filepath.Join(cache, "agent-guard", "startup", "*")); err != nil || len(saved) != 1 {
+		t.Errorf("saved tables %v (%v), want one", saved, err)
 	}
 }

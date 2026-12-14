@@ -312,6 +312,35 @@ func TestRowCounts(t *testing.T) {
 	}
 }
 
+// TestFIFO checks commands that name a FIFO, which blocks whoever opens it
+// until a writer comes. The guard must not wait for one.
+func TestFIFO(t *testing.T) {
+	t.Parallel()
+
+	f := newFixture(t)
+	dir := f.dirs["feat"]
+
+	if out, err := exec.CommandContext(t.Context(), "mkfifo", filepath.Join(dir, "ff")).CombinedOutput(); err != nil {
+		t.Fatalf("mkfifo: %v\n%s", err, out)
+	}
+
+	for _, cmd := range []string{"cat ff", "./ff", "sh ff", ". ./ff", "a=$(< ff)"} {
+		cmd += " && git push --force origin feat/x"
+		done := make(chan guard.Verdict, 1)
+
+		go func() { done <- guard.Check(cmd, guard.Options{Cwd: dir, Home: f.home, Guard: f.guard}) }()
+
+		select {
+		case v := <-done:
+			if v.Allowed {
+				t.Errorf("%s: allowed, want blocked", cmd)
+			}
+		case <-time.After(5 * time.Second):
+			t.Fatalf("%s: the guard waited for the FIFO", cmd)
+		}
+	}
+}
+
 func FuzzCheck(f *testing.F) {
 	for _, r := range append(blockedRows(), allowedRows()...) {
 		f.Add(r.cmd)

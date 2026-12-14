@@ -2,12 +2,15 @@ package guard
 
 import (
 	"maps"
+	"path/filepath"
 	"regexp"
 	"slices"
 	"strings"
 )
 
-var shells = []string{"sh", "bash", "zsh", "dash", "ksh", "mksh", "ash", "fish", "yash", "posh"}
+var shells = []string{
+	"sh", "bash", "rbash", "zsh", "dash", "ksh", "ksh93", "mksh", "ash", "fish", "yash", "posh", "csh", "tcsh",
+}
 
 func isShell(name string) bool { return slices.Contains(shells, name) }
 
@@ -36,6 +39,9 @@ var langs = map[string]langSpec{
 	"lua":   {opts: optSpec{short: "el"}, code: []string{"-e"}},
 	"pwsh":  {opts: optSpec{single: true, long: []string{"-c", "-Command", "-command", "-File", "-file", "-f"}}, code: []string{"-c", "-Command", "-command"}, module: []string{"-File", "-file", "-f"}},
 	"tclsh": {},
+	// osascript runs AppleScript, which runs shell commands with do shell
+	// script (osascript(1)).
+	"osascript": {opts: optSpec{short: "els"}, code: []string{"-e"}},
 }
 
 // langOf returns the interpreter family of name, such as python for
@@ -145,7 +151,7 @@ func (c *checker) interpreterScript(name string, rest []field, cmd *command, st 
 	}
 
 	if len(rest) > 0 && rest[0].s != "-" {
-		return c.scriptFile(name, rest[0], cmd, st, false)
+		return c.scriptFile(name, rest[0], nil, cmd, st, nil)
 	}
 
 	if cmd.stdin != nil && cmd.stdin.remote {
@@ -245,8 +251,51 @@ func shellArgs(args []field) (hasCommand, fromStdin bool, operands []field) {
 	return hasCommand, fromStdin, nil
 }
 
+// shellCodeIndex returns the index in args of the code a shell runs with
+// -c, or -1.
+func shellCodeIndex(args []field) int {
+	hasCommand, _, operands := shellArgs(args)
+
+	i := len(args) - len(operands)
+	if !hasCommand || len(operands) == 0 || i >= len(args) || args[i].s != operands[0].s {
+		return -1
+	}
+
+	return i
+}
+
+// shellTrace returns the trace options a shell's flags turn on: -x, -v,
+// -o xtrace, -o verbose, and --verbose.
+func shellTrace(args []field) shellMode {
+	st := &state{}
+
+	for i := 0; i < len(args); i++ {
+		a := args[i].s
+
+		switch {
+		case a == "--verbose":
+			st.verbose = true
+		case a == "--" || a == "-" || len(a) < 2 || a[0] != '-' && a[0] != '+':
+			return shellMode{child: true, xtrace: st.xtrace, verbose: st.verbose}
+		case strings.HasPrefix(a, "--"):
+		default:
+			setOptions(args[i:i+min(2, len(args)-i)], st)
+			if strings.ContainsAny(a[1:], "oO") {
+				i++
+			}
+		}
+	}
+
+	return shellMode{child: true, xtrace: st.xtrace, verbose: st.verbose}
+}
+
 func (c *checker) shell(name string, cmd *command, st *state) error {
 	hasCommand, fromStdin, operands := shellArgs(cmd.args[1:])
+	mode := shellTrace(cmd.args[1:])
+
+	if err := c.startupFiles(name, cmd, st, mode); err != nil {
+		return err
+	}
 
 	if hasCommand {
 		if len(operands) == 0 {
@@ -258,11 +307,11 @@ func (c *checker) shell(name string, cmd *command, st *state) error {
 			return deny(famRemote, "runs code downloaded from the network with %s -c", name)
 		}
 
-		return c.nestedScript(name, code.s, operands[1:], cmd, st)
+		return c.nestedScript(name, code.s, operands[1:], cmd, st, mode)
 	}
 
 	if len(operands) > 0 && !fromStdin {
-		return c.scriptFile(name, operands[0], cmd, st, true)
+		return c.scriptFile(name, operands[0], operands[1:], cmd, st, &mode)
 	}
 
 	in := cmd.stdin
@@ -278,13 +327,62 @@ func (c *checker) shell(name string, cmd *command, st *state) error {
 	sub := cmd.with(cmd.args)
 	sub.stdin = nil
 
-	return c.nestedScript(name, in.text, append([]field{{s: name}}, operands...), sub, st)
+	return c.nestedScript(name, in.text, append([]field{{s: name}}, operands...), sub, st, mode)
+}
+
+// startupFiles checks the startup files a shell reads before its script
+// that this command wrote: BASH_ENV, ENV, --rcfile, ~/.bashrc and the
+// login files for bash and sh, and .zshenv and the files after it in
+// ZDOTDIR or ~ for zsh (bash(1) INVOCATION, zsh(1) STARTUP/SHUTDOWN FILES).
+// Each is checked whether or not this shell would read it.
+func (c *checker) startupFiles(name string, cmd *command, st *state, mode shellMode) error {
+	env := func(k string) string {
+		if v, ok := cmd.env[k]; ok {
+			return v
+		}
+
+		return st.vars[k]
+	}
+
+	zdot := env("ZDOTDIR")
+	if zdot == "" {
+		zdot = c.home
+	}
+
+	files := []string{env("BASH_ENV"), env("ENV")}
+	for _, f := range []string{".zshenv", ".zprofile", ".zshrc", ".zlogin"} {
+		files = append(files, filepath.Join(zdot, f))
+	}
+
+	for _, f := range []string{".bashrc", ".bash_profile", ".bash_login", ".profile"} {
+		files = append(files, filepath.Join(c.home, f))
+	}
+
+	for i := 1; i+1 < len(cmd.args); i++ {
+		if a := cmd.args[i].s; a == "--rcfile" || a == "--init-file" {
+			files = append(files, cmd.args[i+1].s)
+		}
+	}
+
+	for _, f := range files {
+		if f == "" || isUnresolved(f) {
+			continue
+		}
+
+		if _, written := st.files[absPath(cmd.dir, f)]; written {
+			if err := c.scriptFile(name, field{s: f}, nil, cmd.with(nil), st, &mode); err != nil {
+				return err
+			}
+		}
+	}
+
+	return nil
 }
 
 // scriptFile checks a script an interpreter runs from a file: one that came
 // from the network is blocked, and a shell script written earlier in the
-// same command is checked.
-func (c *checker) scriptFile(name string, f field, cmd *command, st *state, isShellScript bool) error {
+// same command is checked. mode is nil for a script that is not a shell's.
+func (c *checker) scriptFile(name string, f field, params []field, cmd *command, st *state, mode *shellMode) error {
 	if f.w != nil && fetches(f.w) {
 		return deny(famRemote, "runs a script downloaded from the network with %s", name)
 	}
@@ -307,7 +405,7 @@ func (c *checker) scriptFile(name string, f field, cmd *command, st *state, isSh
 		return deny(famRemote, "runs %s, which was downloaded from the network", f.s)
 	}
 
-	if !isShellScript {
+	if mode == nil {
 		return nil
 	}
 
@@ -315,11 +413,19 @@ func (c *checker) scriptFile(name string, f field, cmd *command, st *state, isSh
 		return deny(famParse, "cannot read the script %s that %s runs", f.s, name)
 	}
 
-	return c.nestedScript(name, s.text, []field{{s: f.s}}, cmd, st)
+	return c.nestedScript(name, s.text, append([]field{{s: f.s}}, params...), cmd, st, *mode)
 }
 
-// nestedScript checks the script a child shell runs. params are $0, $1, ...
-func (c *checker) nestedScript(name, text string, params []field, cmd *command, st *state) error {
+// shellMode is how a nested script runs: in a child shell, which does not
+// share the functions of its parent, with its own trace options, or in the
+// current shell.
+type shellMode struct {
+	child           bool
+	xtrace, verbose bool
+}
+
+// nestedScript checks the script a shell runs. params are $0, $1, ...
+func (c *checker) nestedScript(name, text string, params []field, cmd *command, st *state, mode shellMode) error {
 	if isUnresolved(text) {
 		return deny(famParse, "cannot read the script %s runs: %s", name, text)
 	}
@@ -327,6 +433,14 @@ func (c *checker) nestedScript(name, text string, params []field, cmd *command, 
 	sub := st.clone()
 	sub.cwd = cmd.dir
 	sub.stdin = cmd.stdin
+
+	if mode.child {
+		sub.xtrace, sub.verbose = mode.xtrace, mode.verbose
+
+		for k, fn := range sub.funcs {
+			sub.funcs[k] = function{body: fn.body}
+		}
+	}
 
 	maps.Copy(sub.vars, cmd.env)
 
@@ -373,7 +487,11 @@ func (c *checker) source(cmd *command, st *state) error {
 		return deny(famParse, "cannot read the script %s that source runs", wordText(f))
 	}
 
-	if _, ok := c.secretArg(cmd.dir, f.s); ok {
+	if hit, ok := c.secretArg(cmd.dir, f.s); ok {
+		if st.xtrace || st.verbose {
+			return deny(famSecrets, "sourcing the secret file %s under set -x or set -v prints its values; turn tracing off first (set +xv), or ask the user", hit)
+		}
+
 		st.secretEnv = true
 	}
 
@@ -420,8 +538,11 @@ func (c *checker) embedded(cmd *command, st *state) error {
 		scripts = append(scripts, strings.Join(strs(rest), " "))
 	}
 
+	// trap and alias run their text in this shell; watch runs sh -c.
+	mode := shellMode{child: name == "watch"}
+
 	for _, s := range scripts {
-		if err := c.nestedScript(name, s, nil, cmd, st); err != nil {
+		if err := c.nestedScript(name, s, nil, cmd, st, mode); err != nil {
 			return err
 		}
 	}

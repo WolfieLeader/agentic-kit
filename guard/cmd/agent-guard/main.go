@@ -21,6 +21,7 @@
 package main
 
 import (
+	"context"
 	"encoding/json/jsontext"
 	"encoding/json/v2"
 	"errors"
@@ -28,6 +29,7 @@ import (
 	"fmt"
 	"io"
 	"os"
+	"path/filepath"
 	"slices"
 	"strings"
 
@@ -44,6 +46,7 @@ const (
 // reads.
 type payload struct {
 	HookEventName string         `json:"hook_event_name"`
+	SessionID     string         `json:"session_id"`
 	ToolName      string         `json:"tool_name"`
 	Cwd           string         `json:"cwd"`
 	ToolInput     jsontext.Value `json:"tool_input"`
@@ -71,10 +74,10 @@ var shellTools = []string{"bash", "shell", "exec_command", "local_shell", "unifi
 var fileTools = []string{"read", "edit", "write", "multiedit", "notebookedit", "grep"}
 
 func main() {
-	os.Exit(run(os.Args[1:], os.Stdin, os.Stderr))
+	os.Exit(run(context.Background(), os.Args[1:], os.Stdin, os.Stderr))
 }
 
-func run(args []string, stdin io.Reader, stderr io.Writer) (code int) {
+func run(ctx context.Context, args []string, stdin io.Reader, stderr io.Writer) (code int) {
 	defer func() {
 		if r := recover(); r != nil {
 			report(stderr, "guard", fmt.Sprintf("internal error: %v", r))
@@ -105,7 +108,7 @@ func run(args []string, stdin io.Reader, stderr io.Writer) (code int) {
 	flags.Visit(func(f *flag.Flag) { direct = direct || f.Name == "command" })
 
 	if direct {
-		return decide(stderr, *command, "")
+		return decide(ctx, stderr, *command, "", "")
 	}
 
 	p, err := readPayload(stdin)
@@ -123,7 +126,7 @@ func run(args []string, stdin io.Reader, stderr io.Writer) (code int) {
 
 		return block
 	case slices.Contains(fileTools, tool):
-		return decideFile(stderr, p)
+		return decideFile(ctx, stderr, p)
 	case tool != "" && !slices.Contains(shellTools, tool):
 		return allow
 	}
@@ -135,17 +138,17 @@ func run(args []string, stdin io.Reader, stderr io.Writer) (code int) {
 		return block
 	}
 
-	return decide(stderr, cmd, p.Cwd)
+	return decide(ctx, stderr, cmd, p.Cwd, p.SessionID)
 }
 
-func decide(stderr io.Writer, command, cwd string) int {
+func decide(ctx context.Context, stderr io.Writer, command, cwd, session string) int {
 	if strings.TrimSpace(command) == "" {
 		report(stderr, "input", "the command is empty")
 
 		return block
 	}
 
-	v := guard.Check(command, guard.Options{Cwd: cwd})
+	v := guard.Check(command, guard.Options{Cwd: cwd, Startup: startup(ctx, session)})
 	if v.Allowed {
 		return allow
 	}
@@ -155,7 +158,7 @@ func decide(stderr io.Writer, command, cwd string) int {
 	return block
 }
 
-func decideFile(stderr io.Writer, p payload) int {
+func decideFile(ctx context.Context, stderr io.Writer, p payload) int {
 	var in fileInput
 	if err := json.Unmarshal(p.ToolInput, &in); err != nil {
 		report(stderr, "input", "parse tool_input of "+p.ToolName+": "+err.Error())
@@ -169,7 +172,7 @@ func decideFile(stderr io.Writer, p payload) int {
 		return block
 	}
 
-	v := guard.CheckFile(p.ToolName, []string{in.FilePath, in.NotebookPath, in.Path}, in.Glob, guard.Options{Cwd: p.Cwd})
+	v := guard.CheckFile(p.ToolName, []string{in.FilePath, in.NotebookPath, in.Path}, in.Glob, guard.Options{Cwd: p.Cwd, Startup: startup(ctx, p.SessionID)})
 	if v.Allowed {
 		return allow
 	}
@@ -177,6 +180,20 @@ func decideFile(stderr io.Writer, p payload) int {
 	report(stderr, v.Family, v.Reason)
 
 	return block
+}
+
+// startup loads the aliases and functions of the user's shell, which the
+// guard keeps per session in the user's cache directory. File tools need it
+// too, since they may not change that copy. Without them, a command is
+// judged as written.
+func startup(ctx context.Context, session string) *guard.Startup {
+	// os.UserCacheDir returns "" with its error, which turns the cache off.
+	dir, err := os.UserCacheDir()
+	if err == nil {
+		dir = filepath.Join(dir, "agent-guard", "startup")
+	}
+
+	return guard.LoadStartup(ctx, os.Getenv("SHELL"), session, dir)
 }
 
 // report prints the one-line reason for a block.

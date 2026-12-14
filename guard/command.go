@@ -3,11 +3,14 @@ package guard
 import (
 	"bytes"
 	"io"
+	"maps"
 	"os"
 	"path"
 	"path/filepath"
 	"slices"
 	"strings"
+	"syscall"
+	"unicode"
 
 	"mvdan.cc/sh/v3/expand"
 	"mvdan.cc/sh/v3/syntax"
@@ -23,6 +26,9 @@ type command struct {
 	// dir is the directory the program runs in, or "" when unknown.
 	dir   string
 	stdin *stream
+	// external means a wrapper such as sudo, env, or command runs the
+	// program as a separate process, which sees no shell functions.
+	external bool
 }
 
 func (cmd *command) with(args []field) *command {
@@ -63,6 +69,12 @@ func (c *checker) call(x *syntax.CallExpr, redirs []*syntax.Redirect, st *state)
 			return nil, err
 		}
 
+		if st.secretEnv && st.xtrace && slices.ContainsFunc(x.Assigns, func(a *syntax.Assign) bool {
+			return a.Name != nil && isUnresolved(st.vars[a.Name.Value])
+		}) {
+			return nil, deny(famSecrets, "set -x prints values loaded from a secret file"+printSecretInstead)
+		}
+
 		c.recordWrites(redirs, st, &stream{known: true})
 
 		return &stream{known: true}, nil
@@ -74,6 +86,9 @@ func (c *checker) call(x *syntax.CallExpr, redirs []*syntax.Redirect, st *state)
 	}
 
 	cmd := &command{args: c.fields(x.Args, st), env: env, dir: st.cwd, stdin: c.stdinOf(redirs, st)}
+	if c.failed != nil {
+		return nil, c.failed
+	}
 
 	out, err := c.run(cmd, st)
 	if err != nil {
@@ -94,7 +109,7 @@ func (c *checker) prefixEnv(list []*syntax.Assign, st *state) (map[string]string
 		}
 
 		value := c.literal(a.Value, st)
-		if err := c.envVar(a.Name.Value, value, st.cwd); err != nil {
+		if err := c.setVar(a.Name.Value, value, st.cwd, st); err != nil {
 			return nil, err
 		}
 
@@ -233,9 +248,17 @@ func (c *checker) readStream(p string, st *state) stream {
 
 const maxRead = 1 << 20
 
-// readSmall reads a file of at most maxRead bytes.
+// readSmall reads a regular file of at most maxRead bytes.
 func readSmall(p string) (string, bool) {
-	f, err := os.Open(filepath.Clean(p))
+	return readRegular(p, maxRead)
+}
+
+// readRegular reads a regular file of at most limit bytes. Other files,
+// such as a FIFO or /dev/urandom, may block or never end. O_NONBLOCK keeps
+// open from waiting for a FIFO's writer (open(2)), and the type is checked
+// on the file opened, so it cannot change in between.
+func readRegular(p string, limit int64) (string, bool) {
+	f, err := os.OpenFile(filepath.Clean(p), os.O_RDONLY|syscall.O_NONBLOCK, 0)
 	if err != nil {
 		return "", false
 	}
@@ -246,8 +269,12 @@ func readSmall(p string) (string, bool) {
 		}
 	}()
 
+	if info, err := f.Stat(); err != nil || !info.Mode().IsRegular() {
+		return "", false
+	}
+
 	var buf bytes.Buffer
-	if _, err := io.Copy(&buf, io.LimitReader(f, maxRead+1)); err != nil || buf.Len() > maxRead {
+	if _, err := io.Copy(&buf, io.LimitReader(f, limit+1)); err != nil || int64(buf.Len()) > limit {
 		return "", false
 	}
 
@@ -259,6 +286,17 @@ const maxWrappers = 16
 // run sees through wrapper programs such as env, sudo, and xargs, then
 // checks the program they run.
 func (c *checker) run(cmd *command, st *state) (*stream, error) {
+	// The text an alias stands for is checked besides the program of the
+	// same name, since the guard cannot be sure which one runs; what they do
+	// to the shell is joined.
+	var alts []*state
+
+	defer func() {
+		for _, a := range alts {
+			*st = *join(st, a)
+		}
+	}()
+
 	for range maxWrappers {
 		if len(cmd.args) == 0 {
 			return &stream{remote: cmd.stdin != nil && cmd.stdin.remote}, nil
@@ -269,15 +307,16 @@ func (c *checker) run(cmd *command, st *state) (*stream, error) {
 			return nil, err
 		}
 
-		if st.secretEnv && !st.piped && printsEnv(name, cmd) {
-			return nil, deny(famSecrets, "%s prints values loaded from a secret file"+printSecretInstead, name)
+		if err = printsSecrets(name, cmd, st); err != nil {
+			return nil, err
 		}
 
-		if words, ok := st.aliases[name]; ok && !strings.Contains(cmd.args[0].s, "/") {
-			cmd = cmd.with(append(slices.Clone(words), cmd.args[1:]...))
-
-			continue
+		more, err := c.expandAlias(name, cmd, st)
+		if err != nil {
+			return nil, err
 		}
+
+		alts = append(alts, more...)
 
 		inner, wrapped, err := c.unwrap(name, cmd)
 		if err != nil {
@@ -294,8 +333,102 @@ func (c *checker) run(cmd *command, st *state) (*stream, error) {
 	return nil, deny(famParse, "too many nested wrapper commands")
 }
 
-// printsEnv reports whether cmd prints the environment, or a variable the
+// printsSecrets blocks a program that prints values loaded from a secret
+// file, or one whose words hold them under set -x.
+func printsSecrets(name string, cmd *command, st *state) error {
+	if st.secretEnv && !st.piped && printsEnv(name, cmd) {
+		return deny(famSecrets, "%s prints values loaded from a secret file"+printSecretInstead, name)
+	}
+
+	if st.secretEnv && st.xtrace && tracesUnknown(cmd) {
+		return deny(famSecrets, "set -x prints the words of %s, which hold values loaded from a secret file"+printSecretInstead, name)
+	}
+
+	return nil
+}
+
+// expandAlias checks each text an alias that names cmd's program stands
+// for, with cmd's arguments after it, and returns the shell states they
+// leave. A command another process runs leaves none, though it is still
+// checked: an alias ending in a space, as alias sudo='sudo ' does, expands
+// the next word too (bash(1), ALIASES).
+func (c *checker) expandAlias(name string, cmd *command, st *state) ([]*state, error) {
+	if strings.Contains(cmd.args[0].s, "/") || c.expanding[name] {
+		return nil, nil
+	}
+
+	texts := st.aliases[name]
+	if text, ok := c.startup.alias(name); ok && !slices.Contains(texts, text) {
+		texts = append(slices.Clone(texts), text)
+	}
+
+	if len(texts) == 0 {
+		return nil, nil
+	}
+
+	var prefix, rest strings.Builder
+
+	for _, k := range slices.Sorted(maps.Keys(cmd.env)) {
+		prefix.WriteString(k + "=" + quoteWord(cmd.env[k]) + " ")
+	}
+
+	for _, a := range cmd.args[1:] {
+		rest.WriteString(" " + quoteWord(a.s))
+	}
+
+	c.expanding[name] = true
+	defer delete(c.expanding, name)
+
+	var out []*state
+
+	for _, text := range texts {
+		sub := st.clone()
+		sub.cwd, sub.stdin = cmd.dir, cmd.stdin
+
+		if err := c.script(prefix.String()+text+rest.String(), sub); err != nil {
+			return nil, err
+		}
+
+		out = append(out, sub)
+	}
+
+	if cmd.external {
+		return nil, nil
+	}
+
+	return out, nil
+}
+
+// quoteWord quotes s as one shell word. Unreadable text stays unreadable.
+func quoteWord(s string) string {
+	return "'" + strings.ReplaceAll(s, "'", `'\''`) + "'"
+}
+
+// tracesUnknown reports whether set -x would print a word of cmd that the
 // guard cannot read.
+func tracesUnknown(cmd *command) bool {
+	if slices.ContainsFunc(cmd.args, func(a field) bool { return isUnresolved(a.s) }) {
+		return true
+	}
+
+	for _, v := range cmd.env {
+		if isUnresolved(v) {
+			return true
+		}
+	}
+
+	return false
+}
+
+// stdinPrinters are programs that print what they read on standard input.
+var stdinPrinters = []string{
+	"cat", "tac", "rev", "nl", "head", "tail", "tee", "less", "more", "bat", "batcat", "od", "xxd", "hexdump",
+	"base64", "base32", "strings", "fold", "fmt", "column", "sort", "uniq", "cut", "tr", "sed", "awk", "grep", "jq",
+	"yq",
+}
+
+// printsEnv reports whether cmd prints the environment, a variable the
+// guard cannot read, or standard input that holds one.
 func printsEnv(name string, cmd *command) bool {
 	args := cmd.args[1:]
 
@@ -310,11 +443,11 @@ func printsEnv(name string, cmd *command) bool {
 		return len(args) == 0
 	case "export", "declare", "typeset":
 		return len(args) == 0 || len(args) == 1 && args[0].s == "-p"
-	case "echo", "printf":
+	case "echo", "printf", "print":
 		return slices.ContainsFunc(args, func(a field) bool { return strings.Contains(a.s, unresolved) })
 	}
 
-	return false
+	return slices.Contains(stdinPrinters, name) && cmd.stdin != nil && isUnresolved(cmd.stdin.text)
 }
 
 // program returns the base name of the program cmd runs. zsh runs =name
@@ -364,17 +497,35 @@ func wordText(f field) string {
 
 // exec checks a program that is not a wrapper.
 func (c *checker) exec(name string, cmd *command, st *state) (*stream, error) {
-	if body, ok := st.funcs[name]; ok && !strings.Contains(cmd.args[0].s, "/") {
-		return &stream{}, c.callFunction(name, body, cmd.args[1:], st)
-	}
+	// A program run by another program, or by command or builtin, is never
+	// a shell function.
+	if !strings.Contains(cmd.args[0].s, "/") && !cmd.external {
+		fn, ok, err := c.function(name, st)
+		if err != nil {
+			return nil, err
+		}
 
-	if strings.Contains(cmd.args[0].s, "/") {
-		if s := c.readStream(absPath(cmd.dir, cmd.args[0].s), st); s.remote {
-			return nil, deny(famRemote, "runs %s, which was downloaded from the network", cmd.args[0].s)
+		// A function declared in this shell and called by name is what
+		// runs. Any other may not be, so the program of the same name is
+		// checked too, and what they do to the shell is joined.
+		switch {
+		case ok && fn.certain:
+			return &stream{}, c.callFunction(name, fn.body, cmd.args[1:], true, st)
+		case ok:
+			alt := st.clone()
+			if err := c.callFunction(name, fn.body, cmd.args[1:], true, alt); err != nil {
+				return nil, err
+			}
+
+			defer func() { *st = *join(st, alt) }()
 		}
 	}
 
-	checks := []func(string, *command, *state) error{c.rule, c.secretReads, c.recursiveReads, c.protectedWrites}
+	if err := c.writtenProgram(name, cmd, st); err != nil {
+		return nil, err
+	}
+
+	checks := []func(string, *command, *state) error{c.rule, c.fileReads, c.recursiveReads, c.protectedWrites}
 	for _, check := range checks {
 		if err := check(name, cmd, st); err != nil {
 			return nil, err
@@ -388,8 +539,80 @@ func (c *checker) exec(name string, cmd *command, st *state) (*stream, error) {
 	return &out, nil
 }
 
+// fileReads checks the files a program reads. The code of sh -c is text,
+// not a file.
+func (c *checker) fileReads(name string, cmd *command, st *state) error {
+	if isShell(name) {
+		if i := shellCodeIndex(cmd.args[1:]); i >= 0 {
+			cmd = cmd.with(slices.Delete(slices.Clone(cmd.args), i+1, i+2))
+		}
+	}
+
+	return c.secretReads(name, cmd, st)
+}
+
+// writtenProgram checks a program this command wrote earlier, run by its
+// path or found on the PATH, as the interpreter its #! line names runs it,
+// or as sh runs a file without one. A download is blocked.
+func (c *checker) writtenProgram(name string, cmd *command, st *state) error {
+	var paths []string
+
+	if strings.Contains(cmd.args[0].s, "/") {
+		paths = append(paths, absPath(cmd.dir, cmd.args[0].s))
+	} else {
+		for p := range st.files {
+			if filepath.Base(p) == name {
+				paths = append(paths, p)
+			}
+		}
+
+		slices.Sort(paths)
+	}
+
+	for _, p := range paths {
+		s, ok := st.files[p]
+
+		switch {
+		case !ok:
+		case s.remote:
+			return deny(famRemote, "runs %s, which was downloaded from the network", cmd.args[0].s)
+		case !s.known:
+			return deny(famParse, "cannot read the script %s that the command runs", cmd.args[0].s)
+		default:
+			args := append(append(interpreterOf(s.text), field{s: p}), cmd.args[1:]...)
+			if _, err := c.run(cmd.with(args), st.clone()); err != nil {
+				return err
+			}
+		}
+	}
+
+	return nil
+}
+
+// interpreterOf returns the program and option a script's #! line names, or
+// sh for a script without one, which the shell runs itself.
+func interpreterOf(text string) []field {
+	line, _, _ := strings.Cut(text, "\n")
+
+	interp, ok := strings.CutPrefix(line, "#!")
+	if !ok || strings.TrimSpace(interp) == "" {
+		return []field{{s: "sh"}}
+	}
+
+	var out []field
+	for w := range strings.FieldsSeq(interp) {
+		out = append(out, field{s: w})
+	}
+
+	return out
+}
+
 // rule applies the rules for one program.
 func (c *checker) rule(name string, cmd *command, st *state) error {
+	if err := c.nameOperands(name, cmd, st); err != nil {
+		return err
+	}
+
 	if f := programRule(name); f != nil {
 		return f(c, cmd, st)
 	}
@@ -398,7 +621,75 @@ func (c *checker) rule(name string, cmd *command, st *state) error {
 		return c.interpreter(name, cmd, st)
 	}
 
+	return c.operandCommand(name, cmd, st)
+}
+
+// nameOperands checks the operands bash reads as variable names or as
+// arithmetic, such as read 'a[$(cmd)]' and let 'a[$(cmd)]', whose array
+// subscripts run commands.
+func (c *checker) nameOperands(name string, cmd *command, st *state) error {
+	var texts []string
+
+	switch name {
+	case "let":
+		texts = strs(cmd.args[1:])
+	case "read", "unset", "mapfile", "readarray":
+		for _, a := range cmd.args[1:] {
+			if !strings.HasPrefix(a.s, "-") {
+				texts = append(texts, a.s)
+			}
+		}
+	case "printf":
+		for _, f := range parseArgs(cmd.args[1:], optSpec{short: "v"}).values("-v") {
+			texts = append(texts, f.value)
+		}
+	}
+
+	for _, t := range texts {
+		if err := c.subscripts(t, st); err != nil {
+			return err
+		}
+	}
+
 	return nil
+}
+
+// dataPrograms take words that name programs as data, so their operands
+// are not checked as a command.
+var dataPrograms = []string{
+	"echo", "printf", "print", "man", "info", "help", "tldr", "apropos", "whatis", "which", "whereis", "whence", "type",
+	"brew", "apt", "apt-get", "apt-cache", "dnf", "yum", "pacman", "port", "pip", "pip3", "pipx",
+}
+
+// operandCommand checks the words of a program the guard has no rule for
+// as a command from the first operand that names a program it guards, as
+// a runner such as chronic git push runs them.
+func (c *checker) operandCommand(name string, cmd *command, st *state) error {
+	if slices.Contains(dataPrograms, name) || isWrapper(name) || isRunner(name) {
+		return nil
+	}
+
+	for i, a := range cmd.args[1:] {
+		// Words without a letter, such as . and !, are paths and operators.
+		if strings.HasPrefix(a.s, "-") || !strings.ContainsFunc(a.s, unicode.IsLetter) || !guarded(baseName(a.s)) {
+			continue
+		}
+
+		inner := cmd.with(cmd.args[i+1:])
+		inner.external = true
+
+		_, err := c.run(inner, st.clone())
+
+		return err
+	}
+
+	return nil
+}
+
+// guarded reports whether the guard has a rule for a program, or sees
+// through it to the program it runs.
+func guarded(name string) bool {
+	return programRule(name) != nil || isInterpreter(name) || isWrapper(name) || isRunner(name)
 }
 
 type ruleFunc func(*checker, *command, *state) error
@@ -438,10 +729,10 @@ func programRule(name string) ruleFunc {
 
 // exportArgs checks the variables export and its kin set when a wrapper
 // such as env runs them as programs.
-func (c *checker) exportArgs(cmd *command, _ *state) error {
+func (c *checker) exportArgs(cmd *command, st *state) error {
 	for _, a := range cmd.args[1:] {
 		if name, value, ok := strings.Cut(a.s, "="); ok {
-			if err := c.envVar(name, value, cmd.dir); err != nil {
+			if err := c.setVar(name, value, cmd.dir, st); err != nil {
 				return err
 			}
 		}
@@ -582,11 +873,21 @@ func (c *checker) track(name string, cmd *command, st *state) {
 		if n := len(st.dirs); n > 0 && len(cmd.args) == 1 {
 			st.cwd, st.dirs = st.dirs[n-1], st.dirs[:n-1]
 		}
-	case "shift", "set":
+	case "shift":
 		st.params, st.paramsKnown = nil, false
+	case "set":
+		setOptions(cmd.args[1:], st)
+	case "setopt", "unsetopt":
+		for _, a := range cmd.args[1:] {
+			zshOption(a.s, name == "setopt", st)
+		}
 	case "alias", "hash":
 		trackAlias(cmd, st)
-	case "read", "mapfile", "readarray", "getopts", "unset":
+	case "unset", "unfunction", "unhash", "disable":
+		removeFunctions(name, cmd, st)
+	case "functions":
+		copyFunction(cmd, st)
+	case "read", "mapfile", "readarray", "getopts":
 		for _, a := range cmd.args[1:] {
 			if !strings.HasPrefix(a.s, "-") {
 				st.vars[a.s] = unresolved
@@ -632,11 +933,11 @@ func (c *checker) pushd(cmd *command, st *state) {
 
 // trackAlias remembers aliases, which zsh and an interactive bash expand,
 // and hash -p names, so a later command that uses one is checked as the
-// command it stands for.
+// command it stands for too.
 func trackAlias(cmd *command, st *state) {
 	if a := cmd.args[1:]; baseName(cmd.args[0].s) == "hash" {
 		if len(a) == 3 && a[0].s == "-p" {
-			st.aliases[a[2].s] = []field{a[1]}
+			st.aliases[a[2].s] = []string{quoteWord(a[1].s)}
 		}
 
 		return
@@ -644,18 +945,96 @@ func trackAlias(cmd *command, st *state) {
 
 	for _, a := range cmd.args[1:] {
 		name, value, ok := strings.Cut(a.s, "=")
-		if !ok || strings.HasPrefix(name, "-") {
-			continue
+		if ok && !strings.HasPrefix(name, "-") {
+			st.aliases[name] = []string{value}
+		}
+	}
+}
+
+// removeFunctions forgets the functions unset -f, a plain unset that may
+// find no variable, unfunction, unhash -f, or disable -f removes, so a later
+// command of that name runs the program.
+func removeFunctions(name string, cmd *command, st *state) {
+	opts, _, names := leading(cmd.args[1:], optSpec{}, false)
+
+	switch {
+	case name == "unset" && opts.has("-v"):
+		return
+	case (name == "unhash" || name == "disable") && !opts.has("-f"):
+		return
+	}
+
+	for _, n := range names {
+		if name == "unset" && !opts.has("-f") {
+			st.vars[n.s] = unresolved
 		}
 
-		var words []field
-		for w := range strings.FieldsSeq(value) {
-			words = append(words, field{s: w})
+		if _, ok := st.funcs[n.s]; ok || name != "unset" || opts.has("-f") {
+			st.funcs[n.s] = function{}
+		}
+	}
+}
+
+// copyFunction follows zsh's functions -c old new, which declares new
+// with the body of old.
+func copyFunction(cmd *command, st *state) {
+	a := cmd.args[1:]
+	if len(a) == 3 && a[0].s == "-c" {
+		if fn, ok := st.funcs[a[1].s]; ok {
+			st.funcs[a[2].s] = fn
+		}
+	}
+}
+
+// setOptions follows set -x and set -v, and their -o and + forms, and the
+// positional parameters the words after the options set.
+func setOptions(args []field, st *state) {
+	for i := 0; i < len(args); i++ {
+		a := args[i].s
+
+		switch {
+		case a == "--":
+			st.params, st.paramsKnown = strs(args[i+1:]), true
+
+			return
+		case len(a) < 2 || a[0] != '-' && a[0] != '+':
+			st.params, st.paramsKnown = strs(args[i:]), true
+
+			return
 		}
 
-		if len(words) > 0 {
-			st.aliases[name] = words
+		on := a[0] == '-'
+
+		for _, r := range a[1:] {
+			switch r {
+			case 'x':
+				st.xtrace = on
+			case 'v':
+				st.verbose = on
+			case 'o':
+				if i+1 < len(args) {
+					i++
+					zshOption(args[i].s, on, st)
+				}
+			}
 		}
+	}
+}
+
+// zshOption follows one option name given to set -o or setopt. zsh ignores
+// case and underscores in option names and reads a leading no as the
+// opposite (zshoptions(1)).
+func zshOption(opt string, on bool, st *state) {
+	o := strings.ToLower(strings.ReplaceAll(opt, "_", ""))
+	if rest, ok := strings.CutPrefix(o, "no"); ok {
+		o, on = rest, !on
+	}
+
+	switch o {
+	case "xtrace":
+		st.xtrace = on
+	case "verbose":
+		st.verbose = on
 	}
 }
 

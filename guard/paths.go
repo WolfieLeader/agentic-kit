@@ -204,6 +204,10 @@ func (c *checker) protectedPath(p string) string {
 		return "the guard binary"
 	}
 
+	if root := c.startup.cacheRoot(); root != "" && (p == root || strings.HasPrefix(p, root+string(filepath.Separator))) {
+		return "the guard's copy of the shell's aliases and functions"
+	}
+
 	slash := filepath.ToSlash(p)
 	segs := strings.Split(slash, "/")
 	base := segs[len(segs)-1]

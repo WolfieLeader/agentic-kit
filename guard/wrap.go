@@ -238,7 +238,31 @@ var wrapSpecs = map[string]optSpec{
 	"xargs": {short: "IiLlnPsdEea", long: []string{
 		"--arg-file", "--delimiter", "--max-lines", "--max-args", "--max-procs", "--max-chars", "--process-slot-var",
 	}},
+	// zsh's - precommand modifier runs the command with a dash before
+	// argv[0] (zshmisc(1), PRECOMMAND MODIFIERS).
+	"-": {},
+	"strace": {short: "abeEIoOpPsSuUX", long: []string{
+		"--output", "--trace", "--signal", "--status", "--string-limit", "--columns", "--attach", "--user", "--env",
+		"--trace-path", "--summary-sort-by", "--decode-fds", "--quiet",
+	}},
+	"ltrace":       {short: "aADeFlnopsuwx", long: []string{"--output", "--library", "--align", "--indent"}},
+	"fakeroot":     {short: "lisb", long: []string{"--lib", "--faked", "--fd-base"}},
+	"unshare":      {short: "SGRwl", long: []string{"--setuid", "--setgid", "--root", "--wd", "--propagation", "--setgroups", "--map-user", "--map-group", "--map-users", "--map-groups", "--monotonic", "--boottime", "--load-interp"}},
+	"sandbox-exec": {short: "fnpD"},
+	"chronic":      {},
+	"valgrind":     {},
+	"taskset":      {},
+	"chrt":         {short: "TPD", long: []string{"--sched-runtime", "--sched-period", "--sched-deadline"}},
+	"systemd-run": {short: "upEHM", long: []string{
+		"--unit", "--property", "--description", "--slice", "--setenv", "--uid", "--gid", "--nice", "--working-directory",
+		"--host", "--machine", "--on-active", "--on-boot", "--on-startup", "--on-unit-active", "--on-unit-inactive",
+		"--on-calendar", "--timer-property", "--path-property", "--socket-property", "--service-type",
+	}},
 }
+
+// sameShell are the wrappers that run a command in the shell itself, so it
+// may call a shell function; the others run a separate program.
+var sameShell = []string{"time", "!", "noglob", "nocorrect", "-"}
 
 func isWrapper(name string) bool {
 	_, ok := wrapSpecs[name]
@@ -262,10 +286,11 @@ func (c *checker) unwrap(name string, cmd *command) (*command, bool, error) {
 
 	inner := cmd.with(rest)
 	inner.env = maps.Clone(cmd.env)
+	inner.external = cmd.external || !slices.Contains(sameShell, name)
 	maps.Copy(inner.env, env)
 
-	for k, v := range env {
-		if err := c.envVar(k, v, cmd.dir); err != nil {
+	for _, k := range slices.Sorted(maps.Keys(env)) {
+		if err := c.setVar(k, env[k], cmd.dir, c.start()); err != nil {
 			return nil, false, err
 		}
 	}
@@ -279,8 +304,13 @@ func (c *checker) unwrap(name string, cmd *command) (*command, bool, error) {
 		}
 	case "sudo":
 		return c.sudoCommand(opts, inner), true, nil
-	case "timeout", "gtimeout":
-		if len(rest) > 0 {
+	case "timeout", "gtimeout", "taskset", "chrt":
+		// The first operand is a duration, a CPU mask, or a priority; with
+		// -p, taskset and chrt change a running process instead.
+		switch {
+		case name != "timeout" && name != "gtimeout" && opts.has("-p", "--pid", "-m", "--max"):
+			inner.args = nil
+		case len(rest) > 0:
 			inner.args = rest[1:]
 		}
 	case "xargs":
@@ -412,9 +442,29 @@ func xargsCommand(opts argv, inner *command) *command {
 	return inner
 }
 
+// runners are the programs runner sees through.
+var runners = []string{
+	"corepack", "npx", "bunx", "pnpx", "uvx", "npm", "pnpm", "yarn", "bun", "uv", "poetry", "pipenv", "pdm", "hatch",
+	"bundle", "aws-vault", "doppler", "infisical", "mise", "rtx", "dotenv", "dotenvx", "cross-env", "cross-env-shell",
+	"direnv", "nix", "nix-shell", "tmux", "ssh", "su", "runuser", "sg", "busybox", "launchctl", "hyperfine", "watchexec",
+	"gdb",
+}
+
+func isRunner(name string) bool { return slices.Contains(runners, name) }
+
 // runner sees through package runners such as npx and pnpm dlx, which run
-// the program named by their first operand.
+// the program named by their first operand, and programs that run a
+// command as another user, on another host, or repeatedly.
 func (c *checker) runner(name string, cmd *command) *command {
+	inner := c.runnerCommand(name, cmd)
+	if inner != nil {
+		inner.external = true
+	}
+
+	return inner
+}
+
+func (c *checker) runnerCommand(name string, cmd *command) *command {
 	args := cmd.args[1:]
 
 	switch name {
@@ -440,9 +490,187 @@ func (c *checker) runner(name string, cmd *command) *command {
 		return nixCommand(name, cmd, args)
 	case "tmux":
 		return tmuxCommand(cmd, args)
+	case "ssh":
+		return sshCommand(cmd, args)
+	case "su", "runuser":
+		return suCommand(cmd, args)
+	case "sg":
+		return sgCommand(cmd, args)
+	case "busybox":
+		if len(args) > 0 && !strings.HasPrefix(args[0].s, "-") {
+			return cmd.with(args)
+		}
+	case "launchctl":
+		return launchctlCommand(cmd, args)
+	case "hyperfine":
+		return hyperfineCommand(cmd, args)
+	case "watchexec":
+		return watchexecCommand(cmd, args)
+	case "gdb":
+		// gdb --args runs the program after it, with its arguments.
+		if i := slices.IndexFunc(args, func(a field) bool { return a.s == "--args" }); i >= 0 {
+			return cmd.with(args[i+1:])
+		}
 	}
 
 	return nil
+}
+
+// shellText is a command that runs code as sh -c does.
+func shellText(cmd *command, code []field) *command {
+	return cmd.with([]field{{s: "sh"}, {s: "-c"}, {s: strings.Join(strs(code), " ")}})
+}
+
+// sshCommand returns the commands ssh runs: the words after the host, which
+// the remote shell runs as one line, and the local commands ProxyCommand,
+// LocalCommand, and KnownHostsCommand run (ssh_config(5)).
+func sshCommand(cmd *command, args []field) *command {
+	opts, _, rest := leading(args, optSpec{short: "BbcDEeFIiJLlmOoPpQRSWw"}, false)
+
+	var code []field
+
+	for _, o := range opts.values("-o") {
+		key, value, ok := strings.Cut(o.value, "=")
+		if !ok {
+			key, value, _ = strings.Cut(o.value, " ")
+		}
+
+		switch strings.ToLower(strings.TrimSpace(key)) {
+		case "proxycommand", "localcommand", "remotecommand", "knownhostscommand":
+			code = append(code, field{s: value})
+		}
+	}
+
+	if len(rest) > 1 && !opts.has("-s", "-N") {
+		code = append(code, field{s: strings.Join(strs(rest[1:]), " ")})
+	}
+
+	if len(code) == 0 {
+		return cmd.with(nil)
+	}
+
+	return shellLines(cmd, code)
+}
+
+// suCommand returns what su or runuser runs: the code of -c, or the command
+// after runuser -u user.
+func suCommand(cmd *command, args []field) *command {
+	a := parseArgs(args, optSpec{short: "cgGsuw", long: []string{
+		"--command", "--session-command", "--group", "--supp-group", "--shell", "--user", "--whitelist-environment",
+	}})
+
+	if code, ok := a.value("-c", "--command", "--session-command"); ok {
+		return shellText(cmd, []field{{s: code}})
+	}
+
+	if _, ok := a.value("-u", "--user"); ok {
+		return cmd.with(a.pos)
+	}
+
+	// Words after the user go to the user's shell, as in su root -c cmd.
+	if len(a.pos) > 1 {
+		return cmd.with(append([]field{{s: "sh"}}, a.pos[1:]...))
+	}
+
+	return cmd.with(nil)
+}
+
+// sgCommand returns what sg group [-c] command runs with /bin/sh -c.
+func sgCommand(cmd *command, args []field) *command {
+	if len(args) > 0 && args[0].s == "-" {
+		args = args[1:]
+	}
+
+	switch {
+	case len(args) > 2 && args[1].s == "-c":
+		return shellText(cmd, args[2:])
+	case len(args) > 1:
+		return shellText(cmd, args[1:])
+	}
+
+	return cmd.with(nil)
+}
+
+// launchctlCommand returns what launchctl asuser, bsexec, or submit runs.
+func launchctlCommand(cmd *command, args []field) *command {
+	if len(args) == 0 {
+		return nil
+	}
+
+	switch args[0].s {
+	case "asuser", "bsexec":
+		if len(args) > 2 {
+			return cmd.with(args[2:])
+		}
+	case "submit":
+		if i := slices.IndexFunc(args, func(a field) bool { return a.s == "--" }); i >= 0 {
+			return cmd.with(args[i+1:])
+		}
+	}
+
+	return nil
+}
+
+// hyperfineCommand returns the shell code hyperfine runs: each benchmark
+// command and the --setup, --prepare, --conclude, and --cleanup commands
+// (hyperfine(1)).
+func hyperfineCommand(cmd *command, args []field) *command {
+	takes := map[string]int{
+		"-w": 1, "--warmup": 1, "-m": 1, "--min-runs": 1, "-M": 1, "--max-runs": 1, "-r": 1, "--runs": 1, "--env": 1,
+		"--shell": 1, "--style": 1, "--metrics": 1, "--export-asciidoc": 1, "--export-csv": 1, "--export-json": 1,
+		"--export-markdown": 1, "--export-orgmode": 1, "--output": 1, "--input": 1, "-n": 1, "--command-name": 1,
+		"-D": 1, "--parameter-step-size": 1, "-P": 3, "--parameter-scan": 3, "-L": 2, "--parameter-list": 2,
+	}
+	commands := []string{"-s", "--setup", "-p", "--prepare", "-C", "--conclude", "-c", "--cleanup"}
+
+	var code []field
+
+	for i := 0; i < len(args); i++ {
+		a := args[i].s
+
+		switch {
+		case slices.Contains(commands, a) && i+1 < len(args):
+			i++
+			code = append(code, args[i])
+		case takes[a] > 0:
+			i += takes[a]
+		case strings.HasPrefix(a, "-"):
+			if name, value, ok := strings.Cut(a, "="); ok && slices.Contains(commands, name) {
+				code = append(code, field{s: value})
+			}
+		default:
+			code = append(code, args[i])
+		}
+	}
+
+	return shellLines(cmd, code)
+}
+
+// shellLines is a command that runs each of code as its own line of sh.
+func shellLines(cmd *command, code []field) *command {
+	lines := make([]string, len(code))
+	for i, f := range code {
+		lines[i] = f.s
+	}
+
+	return cmd.with([]field{{s: "sh"}, {s: "-c"}, {s: strings.Join(lines, "\n")}})
+}
+
+// watchexecCommand returns the command watchexec runs, through a shell by
+// default: the words after --, or after its options (watchexec(1)).
+func watchexecCommand(cmd *command, args []field) *command {
+	if i := slices.IndexFunc(args, func(a field) bool { return a.s == "--" }); i >= 0 {
+		return shellText(cmd, args[i+1:])
+	}
+
+	_, _, rest := leading(args, optSpec{short: "dEosefjiwWF", long: []string{
+		"--debounce", "--env", "--on-busy-update", "--signal", "--exts", "--filter", "--filter-prog", "--ignore",
+		"--watch", "--watch-non-recursive", "--watch-file", "--completions", "--delay-run", "--socket", "--shell",
+		"--stop-signal", "--stop-timeout", "--timeout", "--workdir", "--wrap-process", "--emit-events-to",
+		"--initial-events", "--map-signal", "--filter-file", "--fs-events", "--ignore-file", "--project-origin", "--color",
+	}}, false)
+
+	return shellText(cmd, rest)
 }
 
 // packageRunner sees through a package manager that runs a program:

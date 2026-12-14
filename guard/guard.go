@@ -44,6 +44,9 @@ type Options struct {
 	// Guard is the path of the guard binary, which commands may not
 	// overwrite. Empty means os.Executable.
 	Guard string
+	// Startup holds the aliases and functions the user's shell startup
+	// files define, from LoadStartup. Nil means none are known.
+	Startup *Startup
 }
 
 // Rule families. Each blocked command names one.
@@ -138,15 +141,23 @@ func oneLine(s string) string {
 
 // checker holds what one Check call knows about its surroundings.
 type checker struct {
-	cwd    string
-	home   string
-	guard  []string
-	tmp    string
-	depth  int
-	nest   int
-	steps  int
-	active map[string]bool
-	budget int
+	cwd   string
+	home  string
+	guard []string
+	tmp   string
+	depth int
+	nest  int
+	steps int
+	// calls counts the active calls of each function, to bound recursion.
+	calls map[string]int
+	// expanding holds the aliases being expanded, which the shell does not
+	// expand again inside their own text.
+	expanding map[string]bool
+	budget    int
+	startup   *Startup
+	// failed is the first word the guard could not expand, which blocks
+	// the command once the statement that holds it is checked.
+	failed error
 }
 
 const (
@@ -157,7 +168,10 @@ const (
 )
 
 func newChecker(opts Options) *checker {
-	c := &checker{cwd: opts.Cwd, home: opts.Home, active: map[string]bool{}, budget: scanBudget}
+	c := &checker{
+		cwd: opts.Cwd, home: opts.Home, calls: map[string]int{}, expanding: map[string]bool{}, budget: scanBudget,
+		startup: opts.Startup,
+	}
 
 	if c.cwd == "" {
 		if wd, err := os.Getwd(); err == nil {

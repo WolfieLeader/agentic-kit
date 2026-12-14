@@ -38,6 +38,7 @@ type step struct {
 func steps() []step {
 	return []step{
 		{"kit sync", true, (*checker).synced},
+		{"modules", true, (*checker).modules},
 		{"golangci-lint", true, (*checker).lint},
 		{"kit-vet", true, (*checker).vet},
 		{"gitleaks", true, (*checker).secrets},
@@ -626,6 +627,42 @@ func (c *checker) runSync(checkOnly bool) error {
 	}
 
 	return errors.Join(sync(root, checkOnly, io.Discard), root.Close())
+}
+
+// modules finds the Go modules of the repository that no run of the checks
+// reads. The Go steps run ./... in the project's folder, and ./... leaves out
+// a folder with a go.mod of its own (`go help packages`). Such a module is a
+// project with its own agentic-kit.yaml and its own run, or test data in a
+// testdata folder, which ./... leaves out as well.
+func (c *checker) modules(context.Context) error {
+	within, err := filepath.Rel(c.repo, c.module)
+	if err != nil {
+		return fmt.Errorf("find the project in the repository: %w", err)
+	}
+
+	own := path.Join(filepath.ToSlash(within), "go.mod")
+
+	others := c.matched(func(file string) bool { return path.Base(file) == "go.mod" && file != own })
+	if len(others) == 0 {
+		return inapplicable("the repository has no other go.mod")
+	}
+
+	var unchecked []string
+
+	for _, file := range others {
+		folder := path.Dir(file)
+		if !slices.Contains(strings.Split(folder, "/"), "testdata") && !slices.Contains(c.files, path.Join(folder, kit.ProjectFile)) {
+			unchecked = append(unchecked, file)
+		}
+	}
+
+	if len(unchecked) == 0 {
+		return nil
+	}
+
+	return fmt.Errorf("no run of the checks reads these modules: the Go steps stop at a folder with a go.mod of its own. "+
+		"Write an %s next to each go.mod and run kit check in its folder, or move a module that is test data into a folder named testdata.\n%s",
+		kit.ProjectFile, strings.Join(unchecked, "\n"))
 }
 
 // checkLintVersion checks that the installed golangci-lint is the release the

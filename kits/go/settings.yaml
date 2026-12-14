@@ -5,7 +5,7 @@
 # One owner per finding. The profiles were run over the test data of golangci-lint v2.15.0,
 # staticcheck, go-critic, the go vet analyzers and revive. A check is off in checks.yaml when
 # another check reported every line it reported, for the same defect, there and on code written to
-# vary the defect; its reason names the check that keeps it, and fixtures/flagged/owners.go holds
+# vary the defect; its reason names the check that keeps it, and testdata/fixtures/flagged/owners.go holds
 # one case of each among govet, staticcheck, gocritic and gosec. revive's rules were compared on
 # revive's own test data. Checks that overlap only in part both stay on, because each reports bugs the other
 # misses: ineffassign with staticcheck SA4006, govet printf with SA5009 and SA1006, govet

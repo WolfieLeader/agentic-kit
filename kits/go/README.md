@@ -11,7 +11,7 @@ Targets Go 1.27 (`go1.27.5`) and golangci-lint v2.16.0, and nothing older.
 | `picks.yaml` | The source of the stack. |
 | `checks.yaml` | Every check inside the linters that have their own (govet, staticcheck, gocritic, gosec, modernize, testifylint, revive), on or off with the reason. |
 | `settings.yaml` | Linter settings shared by every profile. |
-| `fixtures/` | A Go module the profiles are tested on: code that must be flagged, and code that must pass. |
+| `testdata/fixtures/` | A Go module the profiles are tested on: code that must be flagged, and code that must pass. |
 | `analyzers/` | Separate Go module providing `kit-vet`: custom `go/analysis` passes and upstream `x/tools` checks omitted from `golangci-lint`. |
 | `cmd/kit` | `kit sync` renders a project's `.golangci.yml` from its `agentic-kit.yaml`. `kit check` runs every check of the project, `kit fix` applies safe mechanical fixes, `kit hooks` writes hardened git hooks, and `kit verify-binary` checks compiled Go binaries. |
 | `agentic-kit.yaml`, `.golangci.yml` | The kit's own code as a project of the kit. |
@@ -91,6 +91,7 @@ The class comes from a closed list, so a count means something: `go tool kit fin
 | Step | What fails it | Fast |
 | --- | --- | --- |
 | `kit sync` | What `kit sync -check` catches, listed further down. | yes |
+| `modules` | A `go.mod` in the repository, other than the project's, with no `agentic-kit.yaml` next to it and no `testdata` folder above it. `./...` stops at a folder with a `go.mod` of its own, so no Go step reads that module: it is a project with its own `kit check`, or test data. | yes |
 | `golangci-lint` | A finding, or a golangci-lint that is not the release the kit pins. It waits for another golangci-lint that is running, such as an editor's. | yes |
 | `kit-vet` | A finding from the custom Go analyzers and upstream `x/tools` passes (`scannererr`, `sqlrowserr`, `timeequal`, `txscope`, `boundedio`, `httpclienttimeout`, `jsonduration`, `jsonv2omitempty`, `mainrootctx`, `pgxrowsaffected`, `shutdown`, `slogsafe`, `testclock`). It runs the project's `go.mod` tool, or else the `kit-vet` on `PATH`, and fails when there is neither (`go get -tool github.com/WolfieLeader/agentic-kit/kits/go/analyzers/cmd/kit-vet`). It reads the files behind the project's `build-tags`, as golangci-lint does. | yes |
 | `gitleaks` | A secret: in what is staged (fast), or in any commit `HEAD` holds, a removed one and a merge's own lines included. `.gitattributes` cannot hide a file from it, and a scan that git stopped early fails. Other branches are left to their own runs, so the answer does not depend on which branches a clone has; the `pre-push` hook refuses to push them from here. | yes |
@@ -177,7 +178,7 @@ The kit cannot tell a narrow pattern from one that happens to cover the whole pr
 - `.golangci.yml` was edited by hand.
 - `agentic-kit.yaml` changed and `kit sync` was not run.
 - The kit's version in `go.mod` changed and it renders something else. Run `kit sync` and review the difference.
-- Another golangci-lint configuration is in the module. golangci-lint v2.16.0 reads `.golangci.json`, `.golangci.toml` and `.golangci.yaml` before `.golangci.yml` in the same folder, and a configuration in a folder below when it runs there. A folder with its own `go.mod` is another project and is left alone.
+- Another golangci-lint configuration is in the module. golangci-lint v2.16.0 reads `.golangci.json`, `.golangci.toml` and `.golangci.yaml` before `.golangci.yml` in the same folder, and a configuration in a folder below when it runs there. A folder with its own `go.mod` is another project and is left alone; the `modules` step of `kit check` makes sure it is one.
 - A godoclint file (`.godoclint.yaml`, `.godoc-lint.yaml`, or either as `.yml` or `.json`) is in the module. godoclint v0.11.4 reads it in place of the settings golangci-lint hands it: next to `go.mod` for the whole module, in a folder below for that folder. golangci-lint's cache does not see the file, so a change to it shows only after `golangci-lint cache clean`.
 - A file is not linted and `agentic-kit.yaml` does not say why: it carries the `Code generated` line and is not under `generated`, it sits behind a build tag that is not under `build-tags`, or built code imports a local package under a `_`, `.` or `testdata` folder that golangci-lint skips in `./...`.
 - A `//nolint` comment goes around `agentic-kit.yaml`: it names `depguard`, `forbidigo` or `nolintlint`, every linter, or none. nolintlint accepts `//nolint:depguard // reason`, and golangci-lint has no setting that refuses it, so the check reads the code.
@@ -205,7 +206,7 @@ A profile holds the default picks and no exceptions. A profile and a synced conf
 
 1. Edit `decisions.yaml`, `checks.yaml`, `picks.yaml` or `settings.yaml`.
 2. Run `go run ./cmd/render` in this folder. It writes the profiles, the two pages and the generated part of the fixtures.
-3. Add a line to `fixtures/flagged/` that the change must report, ending in `// want <linter>`, and code to `fixtures/clean/` that it must accept.
+3. Add a line to `testdata/fixtures/flagged/` that the change must report, ending in `// want <linter>`, and code to `testdata/fixtures/clean/` that it must accept.
 4. Run `go test ./...`. Run `KIT_ONLINE=1 go test ./...` after changing a path in `picks.yaml`.
 
 The tests prove that:
@@ -213,10 +214,10 @@ The tests prove that:
 - every linter of the installed golangci-lint is decided, and the pinned versions are the installed ones;
 - every check inside govet, staticcheck, gocritic, gosec, modernize, testifylint and revive is decided, and a profile runs the ones that are on and no other (for modernize, see Known limits);
 - the generated files match their sources;
-- each profile reports exactly the lines the fixtures mark, and nothing in `fixtures/clean/`;
+- each profile reports exactly the lines the fixtures mark, and nothing in `testdata/fixtures/clean/`;
 - every linter that is on reports at least once, apart from the few listed in the test with the reason;
 - every pick is broken by a fixture, every banned path is reported, and every path a pick keeps is accepted;
-- a defect that two checks know is reported by one linter (`fixtures/flagged/owners.go`);
+- a defect that two checks know is reported by one linter (`testdata/fixtures/flagged/owners.go`);
 - a source file with a mistake does not load: a path banned twice or under another banned path, two picks with one message, settings for a linter that is off;
 - every project a pick cites bans the same thing in the atlas;
 - a `go.mod` on an older Go release is rejected, and so is one with an `exclude`, `godebug` or `ignore` directive;
@@ -238,7 +239,7 @@ The tests prove that:
 
 ## Import bans are exact
 
-depguard matches a pattern as a string prefix: a ban on `github.com/pkg/errors` also bans `github.com/pkg/errorsx`, and a ban on `log` bans `log/slog`. The kit renders every banned path as two rules: the package itself (`path$`) and everything under it (`path/`). `fixtures/clean/imports.go` holds the paths that a prefix match would catch by accident.
+depguard matches a pattern as a string prefix: a ban on `github.com/pkg/errors` also bans `github.com/pkg/errorsx`, and a ban on `log` bans `log/slog`. The kit renders every banned path as two rules: the package itself (`path$`) and everything under it (`path/`). `testdata/fixtures/clean/imports.go` holds the paths that a prefix match would catch by accident.
 
 depguard also tests an import against one rule only, the nearest before it in sorted order. With rules for both `a/b` and `a/b/c`, an import of `a/b/d` is tested against `a/b/c` and passes. A banned path under another banned path therefore does not load.
 

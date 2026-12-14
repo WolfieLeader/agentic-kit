@@ -41,6 +41,7 @@ func passing() map[string]string {
 		"sqlc.yaml":                "version: \"2\"\nsql:\n  - engine: postgresql\n    queries: sql/query.sql\n    schema: sql/schema.sql\n    gen:\n      go:\n        package: db\n        out: internal/db\n        sql_package: pgx/v5\n",
 		"proto/buf.yaml":           "version: v2\nlint:\n  use:\n    - STANDARD\n",
 		"proto/acme/v1/item.proto": "syntax = \"proto3\";\n\npackage acme.v1;\n\nmessage Item {\n  string id = 1;\n}\n",
+		"testdata/sample/go.mod":   "module example.com/sample\n\ngo 1.27.0\n",
 	}
 }
 
@@ -193,6 +194,7 @@ func TestCheckFindsOneDefectPerTool(t *testing.T) {
 		step, file, content string
 	}{
 		{"kit sync", ".golangci.yml", "version: \"2\"\n"},
+		{"modules", "tools/go.mod", "module example.com/app/tools\n\ngo 1.27.0\n"},
 		{"golangci-lint", "lost.go", "package app\n\nimport \"os\"\n\n// Lost drops an error.\nfunc Lost() { os.Remove(\"x\") }\n"},
 		{"kit-vet", "timecmp.go", "package app\n\nimport \"time\"\n\n// Different compares two instants.\nfunc Different(a, b time.Time) bool { return a != b }\n"},
 		{"gitleaks", "deploy.env", "GITHUB_TOKEN=" + secret() + "\n"},
@@ -349,6 +351,7 @@ func TestCheckSkipsWhatIsNotThere(t *testing.T) {
 	for _, name := range []string{
 		".github/workflows/ci.yml", ".github/dependabot.yml", "build.sh", "Dockerfile", "Makefile",
 		"README.md", ".rumdl.toml", "skills/demo/SKILL.md", "migrations/001_init.sql", "sqlc.yaml", "proto/buf.yaml",
+		"testdata/sample/go.mod",
 	} {
 		delete(files, name)
 	}
@@ -362,10 +365,46 @@ func TestCheckSkipsWhatIsNotThere(t *testing.T) {
 		t.Fatalf("kit check -fast: %v\n%s", err, out.String())
 	}
 
-	for _, step := range []string{"lychee", "rumdl", "skills", "hidden text", "actionlint", "zizmor", "shellcheck", "shfmt", "hadolint", "checkmake", "squawk", "migration history", "sqlc", "buf"} {
+	for _, step := range []string{"modules", "lychee", "rumdl", "skills", "hidden text", "actionlint", "zizmor", "shellcheck", "shfmt", "hadolint", "checkmake", "squawk", "migration history", "sqlc", "buf"} {
 		if !strings.Contains(out.String(), "skip  "+step+": ") {
 			t.Errorf("%s was not skipped:\n%s", step, out.String())
 		}
+	}
+}
+
+// TestCheckFindsModulesNoRunReads puts modules around a project in a folder
+// of its repository. A module is read when it is a project of its own or test
+// data; the project's own go.mod is the one the Go steps read.
+func TestCheckFindsModulesNoRunReads(t *testing.T) {
+	t.Parallel()
+
+	const mod = "module example.com/m\n\ngo 1.27.0\n"
+
+	dir := repository(t, "app", map[string]string{
+		"app/go.mod":               mod,
+		"app/agentic-kit.yaml":     "go:\n  role: library\n",
+		"app/gen/go.mod":           mod,
+		"app/testdata/lint/go.mod": mod,
+		"go.mod":                   mod,
+		"tools/go.mod":             mod,
+		"tools/agentic-kit.yaml":   "go:\n  role: cli\n",
+		"testdata/deep/one/go.mod": mod,
+		"mytestdata/go.mod":        mod,
+	})
+
+	c, err := newChecker(t.Context(), filepath.Join(dir, "app"), true, false)
+	if err != nil {
+		t.Fatalf("read the repository: %v", err)
+	}
+
+	err = c.modules(t.Context())
+	if err == nil {
+		t.Fatal("the modules no run reads pass")
+	}
+
+	want := []string{"app/gen/go.mod", "go.mod", "mytestdata/go.mod"}
+	if got := strings.Split(err.Error(), "\n")[1:]; !slices.Equal(got, want) {
+		t.Errorf("reported %v, want %v\n%v", got, want, err)
 	}
 }
 

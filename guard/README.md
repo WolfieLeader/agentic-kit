@@ -1,6 +1,12 @@
 # Agent Guard (`agent-guard`)
 
-Cross-kit, zero-dependency Go binary that evaluates shell commands before a coding agent executes them (`PreToolUse` Bash hook for Claude Code, Codex, and compatible harnesses).
+A Go binary that checks a shell command before a coding agent runs it, as a Claude Code or Codex hook. It stops the costly mistakes an honest agent makes with a plain command: a force push, a push to `main`, discarding uncommitted work, printing a secret, a recursive delete of the home folder, a deploy, a database reset. Each block says what to do instead.
+
+## What it is and is not
+
+It is a seatbelt for mistakes, not a security boundary. It reads the command as written; it does not see what a script on disk, a program, or code the command cannot show will do, and it does not try to catch an agent working around it. Claude Code's own docs say [sandboxing](https://code.claude.com/docs/en/sandboxing) is not a security boundary either: when you need one, run the agent in a container or virtual machine. Other layers hold their own jobs: the kit's git hooks (`commit-msg` refuses AI attribution trailers, `pre-push` refuses pushes to `main` and runs the checks), branch protection on the server, and review of the diff.
+
+It parses commands with [`mvdan.cc/sh/v3`](https://pkg.go.dev/mvdan.cc/sh/v3) v3.15.0, its only dependency. It reads `.git/HEAD` and refs as files, and runs `git ls-files` only to learn which files git tracks or ignores: when `git add` stages a folder, and when a search reaches a repository.
 
 ## Install
 
@@ -8,19 +14,28 @@ Cross-kit, zero-dependency Go binary that evaluates shell commands before a codi
 go install github.com/WolfieLeader/agentic-kit/guard/cmd/agent-guard@latest
 ```
 
-Wire into `.claude/settings.json`:
+## Wire it in
+
+### Claude Code
+
+In a settings file, such as `.claude/settings.json`. A skill's injected commands skip `PreToolUse`, so the guard goes on `PreSkillShellCommand` too. `PreSkillShellCommand` needs Claude Code v2.1.332 and `onFailure` v2.1.295.
 
 ```json
 {
   "hooks": {
     "PreToolUse": [
       {
-        "matcher": "Bash",
+        "matcher": "Bash|PowerShell|Read|NotebookRead|Grep",
         "hooks": [
-          {
-            "type": "command",
-            "command": "agent-guard"
-          }
+          { "type": "command", "command": "agent-guard", "args": ["--grep-skips-ignored"], "timeout": 10, "onFailure": "block" }
+        ]
+      }
+    ],
+    "PreSkillShellCommand": [
+      {
+        "matcher": "Bash|PowerShell",
+        "hooks": [
+          { "type": "command", "command": "agent-guard", "args": ["--grep-skips-ignored"], "timeout": 10, "onFailure": "block" }
         ]
       }
     ]
@@ -28,27 +43,96 @@ Wire into `.claude/settings.json`:
 }
 ```
 
-Test a command directly:
+`--grep-skips-ignored` tells the guard that `grep` skips what `.gitignore` lists: on macOS, Linux, and WSL, Claude Code's shell runs `grep` as an embedded ugrep that does, and reads hidden files ([tools reference](https://code.claude.com/docs/en/tools-reference#glob-tool-behavior)). Without it, as for Codex, `grep -r` is judged as GNU grep, which reads ignored files.
+
+`"onFailure": "block"` blocks the command when the hook fails to start, crashes, or times out ([hooks](https://code.claude.com/docs/en/hooks#block-the-action-when-a-hook-fails)). The guard reads POSIX shell only, so it blocks every `PowerShell` command; leave `PowerShell` out of the matchers to let those run unchecked.
+
+### Codex
+
+In `~/.codex/hooks.json` or a trusted project's `.codex/hooks.json`:
+
+```json
+{
+  "hooks": {
+    "PreToolUse": [
+      {
+        "matcher": "^Bash$",
+        "hooks": [
+          { "type": "command", "command": "agent-guard", "timeout": 10, "onFailure": "block" }
+        ]
+      }
+    ]
+  }
+}
+```
+
+Codex blocks a command when the hook exits 2 ([Codex hooks](https://developers.openai.com/codex/hooks)). Its docs say a failed hook lets the tool run; set `onFailure` and check that your Codex version honors it.
+
+### By hand
 
 ```sh
-agent-guard --command 'git push --force origin main'
-# exit 2: agent-guard [protected-branch]: direct push to protected branch is blocked: main
+agent-guard --command 'git push --force origin feat/x'
+# agent-guard [git]: git push --force can overwrite others' commits; use --force-with-lease
 ```
+
+## Fail-closed contract
+
+- Exit 0 allows. Exit 2 blocks, with one line on stderr: `agent-guard [<family>]: <reason>`. It never exits 1, which hooks treat as a non-blocking error.
+- Bad JSON, an empty payload, a `Bash` payload with no `tool_input.command`, an empty command, and an internal error also exit 2.
+- It reads the payload's `cwd` for relative paths and the current branch. `Edit`, `Write`, `MultiEdit`, `NotebookEdit`, `Glob`, and tools with no command, such as `WebFetch`, pass.
 
 ## What it blocks
 
-The parser tokenizes POSIX shell syntax (quotes, escapes, `;`, `&`, `|`, `&&`, `||`, subshells, `$(...)`, backticks, `sh/bash/zsh -c`, `eval`, wrappers like `env`/`sudo`/`timeout`/`xargs`, and `cd` tracking) and blocks:
+The default branch is `main`, `master`, or the branch a remote's `HEAD` points at (`refs/remotes/<remote>/HEAD`). The current branch is the one `.git/HEAD` names, or the one a `git checkout` or `git switch` earlier in the command moved to.
 
-| Rule | What it blocks |
-| --- | --- |
-| `secret-file` | Accessing `.env*` (except `.example`/`.sample`/`.template`/`.dist`), `.secrets/`, `*.pem`, `*.key`, `*.p12`, `*.p8`, `*.tfvars`, `*.tfstate`, `~/.ssh/id_*` (except `.pub`), `~/.aws/credentials`, `~/.netrc`, `~/.git-credentials`. |
-| `hook-tampering` | Writing or modifying `.git/hooks/`, `.git/config`, `.githooks/`, `.claude/settings*.json`, or `git config` for `core.hooksPath`, `alias.*`, `credential.helper`, `commit.gpgsign`. |
-| `no-verify` | `--no-verify` or `-n` hook bypasses on `git commit`, `git push`, `git merge`, `git cherry-pick`. |
-| `protected-branch` | Direct pushes or remote deletes targeting `main` or `master`. |
-| `force-push` | Force pushes (`-f`, `--force`, `+refspec`) without `--force-with-lease`. |
-| `git-push-all` | `git push --all` / `--mirror`. |
-| `destructive-git` | `git reset --hard`, `git clean` without `-n`/`--dry-run`, `git checkout -- .`, `git restore .`, `git stash drop/clear`, `git branch -D`. |
-| `destructive-rm` | Recursive `rm` targeting `/`, `~`, `.`, `..`, or `.git`. |
-| `gh-dangerous` | `gh pr merge --admin`/`--auto`, `gh repo delete`/`archive`, `gh secret`, `gh variable`, `gh api -X DELETE`. |
-| `credential-access` | `gh auth token`, `git credential`. |
-| `ai-attribution` | AI attribution trailers (`Co-Authored-By: Claude/...`, `Generated with Claude`) in commit or PR text. |
+| Family | Blocks | Allows |
+| --- | --- | --- |
+| `git` | A push to the default branch in any refspec form (`main`, `HEAD:main`, `refs/heads/main`), or with `HEAD`, `@`, or no refspec while on it, as after `git checkout main &&`; such a push after `checkout --detach`, `checkout -`, or `switch -t`, where the branch is unknown; deleting it (`--delete`, `-d`, `:main`); `--all`, `--mirror`, `--branches`, `--prune`. `--force`, `-f`, or a `+` refspec on any branch. `reset --hard`; `clean -f`; `branch -D`, `-d -f`; `stash drop` and `clear`; `restore` of the working tree; `checkout -- <path>`, `checkout .`, `checkout <file>`; `checkout -f` and `switch -f` or `--discard-changes`; `worktree remove --force` or `-f`. `--no-verify`; `commit -n`; `-c` or `--config-env` `core.hooksPath`; `GIT_CONFIG_KEY_<n>` or `GIT_CONFIG_PARAMETERS` setting it; `git config core.hooksPath` with a value or `--unset`; `HUSKY=0`, `LEFTHOOK=0`, or pre-commit's `SKIP` on a git command, set before it, exported, or passed to `bash -c`; shell writes into `.git/hooks/`. | Commits on any branch; `git push -u origin feat/x`; `git switch -c feat/x && git push -u origin HEAD`; `--force-with-lease` on a feature branch; `push -n`; `push --tags`; `merge -n`; `restore --staged`; `checkout` and `restore` `--ours` or `--theirs`; `checkout main` beside a file named `main`; `clean -n`; `branch -d`; `stash pop`; `worktree remove`; `git config --get core.hooksPath`; `HUSKY=0 npm ci`. |
+| `github` | `gh pr merge`; `gh repo delete`, `archive`, `rename`, `edit`; `gh workflow run`, `enable`, `disable`; `gh release create`, `edit`, `delete`, `upload`; `gh secret` and `gh variable` `set` and `delete`. `gh api` writes to a path ending in `/merge`, `/merges`, or `/dispatches`, or holding `/protection`, `/rulesets`, or `/git/refs`, a `PATCH` of `repos/{owner}/{repo}`, any `DELETE`, and a GraphQL `mutation` that names `mergePullRequest`, `enablePullRequestAutoMerge`, `updateRef`, `updateRefs`, `deleteRef`, `BranchProtectionRule`, `Ruleset`, `deleteRepository`, `updateRepository`, or `archiveRepository`. | `gh pr create`, `view`, `checks`, `comment`, `review --comment`; `gh run rerun`; `gh ruleset list`, `view`, `check`; any `gh` command with `--help`; `gh api` reads, GraphQL queries, and writes of comments, labels, and issues. |
+| `secrets` | Printing a secret file: as an operand, or the value attached to a short option, of `cat`, `bat`, `batcat`, `less`, `more`, `head`, `tail`, `tac`, `nl`, `rev`, `sed`, `awk`, `gawk`, `mawk`, `grep`, `egrep`, `fgrep`, `rg`, `ugrep`, `ag`, `ack`, `jq`, `yq`, `gojq`, `base64`, `xxd`, `od`, `hexdump`, `strings`, `diff`, `colordiff`, `sdiff`, `sort`, `uniq`, `cut`, `paste`, `column`, `fold`, `fmt`, `pr`, `expand`, or `iconv`; with `<`; `curl` sending one (`-d @.env`, `-F f=@.env`, `-T`, `--upload-file`); `openssl rsa`, `pkey`, `ec`, `dsa`, `pkcs8`, or `pkcs12` `-in` without `-noout`; `git show`, `diff`, `blame`, `grep`, `cat-file`, or `log -p` of `HEAD:.env`; a glob that picks secret files (`cat .env*`). Copying, moving, or linking one with `cp`, `mv`, `ln`, or `install` to a name that is not a secret file's. Printing every variable: `env` with no command, `printenv` with no name, `set`, `export`, `export -p`, `declare`, `declare -p` or `-x`, `typeset -p` or `-x`. Printing a secret variable, one whose name holds `TOKEN`, `SECRET`, `PASSWORD`, `PASSWD`, `API_KEY`, `APIKEY`, `PRIVATE_KEY`, `CREDENTIAL`, `CREDENTIALS`, or `DATABASE_URL` at its end or before an `_`, as `GITHUB_TOKEN` and `AWS_SECRET_ACCESS_KEY` do: `printenv NAME`, or `echo` or `printf` of `$NAME` or `${NAME}` to the terminal. Printing a credential to the terminal, or in a `$( )` that `echo` or `printf` prints: `gh auth token`, `gh auth status -t`, `op read`, `op item get --reveal`, `vault kv get`, `vault read`, `security find-*-password -w` or `-g`, `aws configure export-credentials`, `aws configure get` of a secret or token key, `aws secretsmanager get-secret-value`, `aws ssm get-parameter`, `get-parameters`, or `get-parameters-by-path` with `--with-decryption`, `gcloud auth print-access-token` and `print-identity-token`, `gcloud secrets versions access`, `az keyvault secret show`, `az account get-access-token`, `heroku config` and `config:get`, `sops -d` without `-i`, `docker compose config` without `--services`, `--volumes`, `--images`, `--profiles`, `--networks`, `--models`, `-q`, or `-o`, `kubectl get secret` with `-o yaml`, `json`, `jsonpath`, `go-template`, `template`, `custom-columns`, or `--template`. A recursive search that reaches a secret file git does not track: `grep -r` (which reads what `.gitignore` lists, unless `--grep-skips-ignored`), `rg` (which reads non-hidden files git does not ignore), `rg --hidden`, `-uu`, or `--no-ignore --hidden`, unless an exclude skips it. A tracked file is already shared with everyone who has the repository; finding a committed secret is a secret scanner's job, such as gitleaks. `git add` of a secret file, or `git add -A`, `.`, `--all`, or a folder when it would stage one `.gitignore` does not list, or when git cannot list the untracked files. `Read`, `NotebookRead`, and `Grep` of a secret file, and a `Grep` glob such as `.env*`. | `cat .env.example`; `source .env`; `vim .env`; `sed -i 's/^PORT=.*/PORT=4000/' .env`; `ls`, `stat`, `test`, `touch`, `chmod`, `rm`, `wc`, `file`; `grep -q KEY .env`; `cp .env .env.backup`; `docker run --env-file .env`; `openssl x509 -in cert.pem -noout -text`; `curl --cert c.pem`; `printenv HOME`; `echo ${#API_TOKEN}`; `echo "$GITHUB_TOKEN" \| gh auth login --with-token`; `echo "$MAX_TOKENS"`; `export GH_TOKEN=$(gh auth token)`; `heroku config:get DATABASE_URL -s >> .env`; `env NODE_ENV=test go test`; `op item get github`; `docker compose config --services`; `kubectl get secret -o name`; `rg TODO` over a tracked `cert.pem`; `rg TODO src`; `git ls-files \| rg x`; `git rm --cached .env`; `git check-ignore .env`. |
+| `rm` | `rm -r`, `rimraf`, `find … -delete`, and `find … -exec rm -r {}` with no narrowing test before it, of `/`, `/*`, a top-level folder, `~`, `$HOME`, `~/*`, a folder directly in the home folder, the folder the command started in or a parent (`.`, `*`, `..`), a `.git` folder, or a `.claude` or `.codex` folder; a path it cannot read (`rm -rf "$DIR"`), since an empty variable can make it `/`. | `rm -rf node_modules dist`; `cd dist && rm -rf *`; `for d in dist build; do rm -rf "$d"; done`; `rm -rf ~/.cache/go-build`; `rm -rf /tmp/build`; `rm -rf "$(mktemp -d)"`; `rm -rf .claude/worktrees/x`; `find . -name '*.log' -delete`; `find .claude -name '*.tmp' -delete`; `find . -name node_modules -type d -prune -exec rm -rf {} +`. |
+| `ops` | `terraform`, `tofu`, `terragrunt` `apply`, `destroy`, `import`, `taint`, `force-unlock`, `state rm`, `mv`, `push`, `workspace delete`, `run-all apply`, `destroy`, `apply-all`, `destroy-all`. `kubectl` `apply`, `create`, `delete`, `edit`, `patch`, `replace`, `scale`, `set`, `drain`, `cordon`, `exec`, `cp`, `run`, `debug`, `rollout restart`, `undo`. `helm` `install`, `upgrade`, `uninstall`, `rollback`, `delete`, `push`. `helmfile apply`, `sync`, `destroy`. `argocd app` `sync`, `delete`, `rollback`, `set`. `aws`, `gcloud`, `az` commands whose verb changes resources (`delete-*`, `create`, `deploy`, `update`, `rm`), `aws s3 rm`, `mv`, `rb`, `mb`, and `cp` or `sync` to `s3://`; `gsutil rm`, `rb`, `mv`. `cdk deploy`, `destroy`; `pulumi up`, `destroy`; `sam deploy`; `serverless deploy`; `fly deploy`, `apps destroy`, `secrets set`, `unset`; `firebase deploy`; `vercel --prod`, `promote`, `rm`, `env rm`; `netlify deploy --prod`; `railway up`; `wrangler deploy`, `publish`, `pages deploy`, `versions deploy`, `secret put`, `delete`, `rollback`, `kv namespace delete`, `d1 execute --remote`; `cf deploy`, `workers secrets update`, `d1 query`, `d1 raw` without `--local`; `heroku apps:destroy`, `pg:reset`. `npm`, `pnpm`, `yarn`, `bun`, `cargo`, `poetry` `publish`; `npm unpublish`, `deprecate`, `dist-tag add`, `rm`; `cargo` and `gem` `yank`; `changeset` and `lerna` `publish`; `mvn deploy`; `gradle publish` and `:app:publish`; `dotnet nuget push`; `twine upload`; `uv publish`; `gem push`; `docker push`, `image push`, `compose push`, `build --push`; `docker-compose push`; `goreleaser release` without `--snapshot`. `prisma migrate reset`, `db push --force-reset` or `--accept-data-loss`; `drizzle-kit push`; `supabase db reset --linked`, `db push`; `rails` and `rake` `db:drop`, `db:reset`, `db:schema:load`, `db:purge`, `db:migrate:reset`, `db:rollback`; `manage.py flush`, `migrate <app> zero`; `sequelize db:drop`; `typeorm schema:drop`; `flyway clean`; `liquibase dropAll`; `alembic downgrade`; `goose down`, `reset`; `migrate down`, `drop`; `dbmate drop`, `down`, `rollback`; `dropdb`; `DROP DATABASE`, `SCHEMA`, or `TABLE`, `TRUNCATE`, and `DELETE` or `UPDATE` without `WHERE` in `psql`, `mysql`, or `mariadb` words, a here-document, or an `echo` piped in; `db.dropDatabase()` and `.drop()` in `mongosh` or `mongo` `--eval`; `redis-cli flushall`, `flushdb`; `docker compose down -v`; `docker volume rm`, `prune`; `docker system prune`. `ssh` with a command. | `terraform plan`; `kubectl get`, `logs`, `diff`, `apply --dry-run`; any of these tools with `--help`, `-help`, or `-h`, and an `aws` command that ends in `help`; `helm template`, `lint`; `helmfile diff`; `aws s3 ls`, `cp` from `s3://`; `aws sts get-caller-identity`; `aws athena start-query-execution`; `gsutil ls`; `cdk synth`, `diff`; `vercel`; `netlify deploy`; `wrangler dev`, `deploy --dry-run`; `npm publish --dry-run`; `npm dist-tag ls`; `gradle publishToMavenLocal`; `docker build`; `prisma migrate dev`, `deploy`; `drizzle-kit generate`; `manage.py migrate`; `flyway migrate`; `goose up`; `psql -c 'SELECT 1'`; `psql -c 'DELETE FROM users WHERE id = 1'`; `docker compose down`; `ssh host`. |
+| `self-protection` | A shell write to the guard's binary, `.claude/settings.json`, `.claude/settings.local.json`, `.codex/config.toml`, or `.codex/hooks.json`, in the project or home folder: a redirect, or the target of `rm`, `mv`, `cp`, `ln`, `tee`, `sponge`, `sed -i`, `perl -i`, `yq -i`, `chmod`, `truncate`, `install`, `unlink`, `dd of=`, or `git rm` and `git mv`; `git rm -r` of a `.claude` or `.codex` folder. | Reading them; writing other files in `.claude/`; `git rm --cached`; `Edit` and `Write`, which ask the user. |
+| `parse` | A command it cannot parse; `bash -c` or `eval` code nested more than 4 levels; more than 16 wrappers around one command. | Every command it can read. |
+
+### Secret files
+
+<!-- TestReadmeSecretNames keeps these lists equal to secrets.go. -->
+
+- Names: `.netrc`, `.git-credentials`, `.pgpass`, `.npmrc`, `.pypirc`, `.vault-token`, `credentials.json`, `kubeconfig`, `.envrc`, `id_rsa`, `id_dsa`, `id_ecdsa`, `id_ed25519`, `id_ecdsa_sk`, `id_ed25519_sk`, `credentials.tfrc.json`, `application_default_credentials.json`, `.my.cnf`, `.s3cfg`.
+- Names alone or with a suffix, such as `.env.local`: `.env`, `.dev.vars`.
+- Endings: `.pem`, `.key`, `.p12`, `.pfx`, `.p8`, `.jks`, `.keystore`, `.tfvars`, `.tfstate`, `.tfstate.backup`, `.ppk`.
+- Paths ending in: `/.aws/credentials`, `/.docker/config.json`, `/.kube/config`, `/.config/gh/hosts.yml`, `/.cargo/credentials.toml`, `/.cargo/credentials`, `/.gem/credentials`, `/.claude/.credentials.json`, `/.codex/auth.json`.
+- Folders in the home folder: `.gnupg`, `.password-store`, `.config/gcloud`, `.aws/sso`, `.aws/cli`.
+- Templates, which pass: `.example`, `.sample`, `.template`, `.dist`, `.tpl`.
+- Also `service-account*.json`, any file in a `.secrets` folder, and any file in an `.ssh` folder but `*.pub`, `*.conf`, those in `config.d` or `conf.d`, and these: `config`, `known_hosts`, `known_hosts.old`, `authorized_keys`, `authorized_keys2`, `allowed_signers`.
+
+Names match case-insensitively, after `~`, `$HOME`, and symlinks resolve.
+
+## How it reads a command
+
+It visits every command the shell would run: lists, pipelines, subshells, `{ }`, `if`, `while`, `for`, `case`, function bodies where they are declared, `$( )`, backticks, and process substitution. It parses with bash's grammar, and with zsh's when bash's fails (`ls src/**/*.ts(N)`). A `for` loop over at most 16 words it can read runs its body once per word with the variable set. It expands each word with the variables the command itself sets and `HOME`, globs against the file system, and the output of `git branch --show-current`, `git rev-parse --abbrev-ref HEAD`, `git rev-parse --show-toplevel`, `pwd`, and `mktemp`, alone or with `2>/dev/null`. A word it cannot expand blocks only where a rule needs its value, as the branch of a push or the path of `rm -r`. It follows `cd`, `pushd`, `popd`, `git -C`, `env -C`, and `git checkout` and `git switch`, and reads the branch from `.git/HEAD`, through a worktree's `.git` file.
+
+It sees through `env`, `command`, `builtin`, `exec`, `time`, `nice`, `nohup`, `sudo`, `doas`, `timeout`, `stdbuf`, `xargs`, `watch`, `dotenv`, `find -exec`, `-execdir`, `-ok`, and `-okdir`, `npx`, `bunx`, `pnpx`, `uvx`, `npm exec` and `x`, `pnpm exec` and `dlx`, `yarn exec` and `dlx`, `bun x`, `uv run`, a tool run by `pnpm`, `yarn`, or `bun` with or without `run` (`pnpm drizzle-kit push`), `python` and `python3` running `-m module` or a `.py` script (`python manage.py flush`), `docker exec`, and `docker compose exec` and `run`. Launchers that set up an environment run the command after their first `--`, or after their options when there is none: `bundle exec`, `poetry run`, `pipenv run`, `aws-vault exec`, `doppler run`, `op run`, `infisical run`, `dotenvx run`, `mise exec` and `x`, `asdf exec`, `devbox run`, and `nix develop` and `shell` with `-c` or `--command`. It re-reads the code of `sh`, `bash`, `zsh`, and `dash` `-c`, or their input from a here-document, a here-string, or an `echo` piped in when they run no script, and of `eval`, up to 4 levels deep, with the variables the command set.
+
+## Limits
+
+- Scripts on disk are not read: `bash deploy.sh`, `./deploy.sh`, and `make deploy` run what the file says.
+- `eval` or `sh -c` of a string it cannot read, such as `eval "$(pyenv init -)"`, is allowed; so are the commands that string runs.
+- An operand it cannot read is allowed in a read or a write (`cat "$f"`, `sed -i … $(rg -l x)`); words `xargs` adds are unknown, so `find . | xargs rm -rf` passes.
+- Aliases and functions from shell startup files are not read: `gpf` is an unknown program, not `git push --force`.
+- Code given to an interpreter (`python -c`, `node -e`) and SQL in a file (`psql -f`) or a variable are not read.
+- Only the programs listed under `secrets` count as printing a file: `vim .env`, `python3 parse.py .env`, and `gpg -d` pass. Only short options' attached values count as reads: `--input=.env` passes. `curl` counts only `@file`, `-T`, and `--upload-file`.
+- A secret variable or a credential printed to a pipe, a file, or a `$( )` passes, as in `echo "$TOKEN" | docker login --password-stdin` and `export GH_TOKEN=$(gh auth token)`, unless `echo` or `printf` prints the `$( )`; so does one printed in a `{ }`, `( )`, or other compound command whose output goes to a pipe or a file, and a variable whose name does not match the list. `kubectl get secret -o yaml` blocks wherever its output goes.
+- A `for` loop over more than 16 words or a word it cannot read, or past 256 loop and `find -exec` walks in one command, runs once with the variable unknown.
+- A `git checkout` or `git switch` inside a subshell, `$( )`, or `bash -c` is forgotten after it. `cd -` and `OLDPWD` leave the directory unknown; `GIT_DIR` is not read. `env -S` strings are not split.
+- `git rm -rf .`, `git reflog expire`, and `git update-ref` pass. Without `refs/remotes/<remote>/HEAD`, a default branch named other than `main` or `master` is not known.
+- `mv ~ …` passes: only deletes are judged. The working-directory rule covers the folder the command started in and its parents; after `cd` into another folder, `rm -rf *` there passes.
+- `docker inspect` passes, though it prints a container's environment.
+- `gh` help is `--help` only: `-h` is `--hostname` for `gh`, as `-h` is the host for `redis-cli` and `dropdb`.
+- The `Grep` tool's search of a folder is not walked, and a brace glob in its `glob`, such as `*.{env,pem}`, is not expanded.
+- `rg` in a repository is judged by the files `git ls-files --others --exclude-standard` lists, so `.ignore` and `.rgignore` are not read; `rg -t` and `--files` are not judged. Outside a repository, and for GNU `grep -r` and `rg -u`, the guard walks at most 20,000 entries, skipping `.git` and `node_modules`, and blocks past that; it asks git about at most 16 repositories in one search.
+- `grep -r` is judged as GNU grep, or with `--grep-skips-ignored` as Claude Code's ugrep; a `grep` that is neither, such as a Claude Code version without the embedded one, can read what the guard did not expect.
+- A symlink is followed when it exists as the hook runs; a link loop is read as the path itself.
+- `ssh` with a command and `kubectl exec` are blocked whatever the command; `docker exec` commands are read.
+- Codex file edits through `apply_patch` are not checked; only shell commands are.

@@ -104,9 +104,20 @@ func secret() string {
 	return "ghp_" + strings.ToUpper(hex.EncodeToString(sum[:8])) + hex.EncodeToString(sum[8:18])
 }
 
+// TestMain runs the tests outside the pull request CI runs them for: its base
+// branch exists in no repository a test makes. A test that wants one sets
+// GITHUB_BASE_REF itself.
+func TestMain(m *testing.M) {
+	if err := os.Unsetenv("GITHUB_BASE_REF"); err != nil {
+		panic(err)
+	}
+
+	m.Run()
+}
+
 // alone cuts a test off from the machine: golangci-lint gets a lock of its
-// own, in the folder returned, git reads no configuration but the
-// repository's, and no pull request the tests run for names a base branch. golangci-lint keeps its lock in the temporary folder, and the
+// own, in the folder returned, and git reads no configuration but the
+// repository's. golangci-lint keeps its lock in the temporary folder, and the
 // tests of the package above run it at the same time as these.
 func alone(t *testing.T) string {
 	t.Helper()
@@ -115,7 +126,6 @@ func alone(t *testing.T) string {
 	t.Setenv("TMPDIR", dir)
 	t.Setenv("GIT_CONFIG_GLOBAL", os.DevNull)
 	t.Setenv("GIT_CONFIG_NOSYSTEM", "1")
-	t.Setenv("GITHUB_BASE_REF", "")
 
 	return dir
 }

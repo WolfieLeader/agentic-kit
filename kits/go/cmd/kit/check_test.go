@@ -871,15 +871,21 @@ func TestSquawkReadsMigrationsAsGooseRuns(t *testing.T) {
 
 	const timeouts = "SET lock_timeout = '1s';\nSET statement_timeout = '5s';\n"
 
+	const vacuum = "-- +goose NO TRANSACTION\n-- +goose Up\n" + timeouts + "VACUUM FULL users;\n"
+
 	tests := []struct {
-		name, content, want string
+		name, config, content, want string
 	}{
-		{"a down section that drops", "-- +goose Up\nCREATE TABLE IF NOT EXISTS items (id bigint PRIMARY KEY);\n\n-- +goose Down\nDROP TABLE items;\n", ""},
-		{"a concurrent index outside a transaction", "-- +goose NO TRANSACTION\n-- +goose Up\n" + timeouts +
+		// squawk v2.75.0 lints for PostgreSQL 15 unless told otherwise
+		// (crates/squawk_linter/src/version.rs), and prefer-repack starts at 19.
+		{"a full vacuum on the newest PostgreSQL", "", vacuum, "migrations/002.sql:5:1: prefer-repack"},
+		{"a full vacuum where .squawk.toml names an older server", "pg_version = \"18.0\"\n", vacuum, ""},
+		{"a down section that drops", "", "-- +goose Up\nCREATE TABLE IF NOT EXISTS items (id bigint PRIMARY KEY);\n\n-- +goose Down\nDROP TABLE items;\n", ""},
+		{"a concurrent index outside a transaction", "", "-- +goose NO TRANSACTION\n-- +goose Up\n" + timeouts +
 			"CREATE INDEX CONCURRENTLY IF NOT EXISTS idx_users_email ON users (email);\n", ""},
-		{"a concurrent index in a transaction", "-- +goose Up\n" + timeouts +
+		{"a concurrent index in a transaction", "", "-- +goose Up\n" + timeouts +
 			"CREATE INDEX CONCURRENTLY IF NOT EXISTS idx_users_email ON users (email);\n", "migrations/002.sql:4:14: ban-concurrent-index-creation-in-transaction"},
-		{"a drop in the up section", "-- +goose Up\n" + timeouts + "DROP TABLE IF EXISTS users;\n\n-- +goose Down\n", "migrations/002.sql:4:1: ban-drop-table"},
+		{"a drop in the up section", "", "-- +goose Up\n" + timeouts + "DROP TABLE IF EXISTS users;\n\n-- +goose Down\n", "migrations/002.sql:4:1: ban-drop-table"},
 	}
 
 	for _, tt := range tests {
@@ -888,6 +894,11 @@ func TestSquawkReadsMigrationsAsGooseRuns(t *testing.T) {
 
 			files := passing()
 			files["migrations/002.sql"] = tt.content
+
+			if tt.config != "" {
+				files[".squawk.toml"] = tt.config
+			}
+
 			dir := repository(t, ".", files)
 
 			c, err := newChecker(t.Context(), dir, true, false)

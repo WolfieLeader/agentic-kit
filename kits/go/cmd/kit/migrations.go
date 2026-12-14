@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"regexp"
 	"strings"
 )
 
@@ -135,13 +136,39 @@ var squawkIncluded = []string{
 	"ban-add-composite-attribute", "ban-detach-inheritance",
 }
 
+// newestPostgres is the newest PostgreSQL release (19.0, 2026-11-19,
+// postgresql.org/support/versioning). squawk v2.75.0 lints for 15.0 unless
+// told otherwise (crates/squawk_linter/src/version.rs), which leaves out the
+// rules of newer releases, such as prefer-repack from 19.
+const newestPostgres = "19.0"
+
+// setsPostgres is a pg_version line in .squawk.toml: the release of the
+// project's server, which the kit leaves to squawk.
+var setsPostgres = regexp.MustCompile(`(?m)^\s*pg_version\s*=`)
+
 func (c *checker) squawk(ctx context.Context, dir, transaction string, files []string) error {
-	config := c.squawkConfig()
+	config, newest := c.squawkConfig(), true
+
 	if config != os.DevNull {
-		config = filepath.Join(c.repo, config)
+		root, err := os.OpenRoot(c.repo)
+		if err != nil {
+			return fmt.Errorf("open the repository: %w", err)
+		}
+
+		data, err := root.ReadFile(config)
+		if err = errors.Join(err, root.Close()); err != nil {
+			return fmt.Errorf("read %s: %w", config, err)
+		}
+
+		config, newest = filepath.Join(c.repo, config), !setsPostgres.Match(data)
 	}
 
-	args := append([]string{"--config", config, "--reporter", "json", "--include", strings.Join(squawkIncluded, ","), transaction}, files...)
+	args := []string{"--config", config, "--reporter", "json", "--include", strings.Join(squawkIncluded, ","), transaction}
+	if newest {
+		args = append(args, "--pg-version", newestPostgres)
+	}
+
+	args = append(args, files...)
 
 	// squawk exits 1 when it finds something, so its report is read either way.
 	stdout, stderr, err := command(ctx, dir, "", "squawk", args...)

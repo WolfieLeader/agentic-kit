@@ -7,7 +7,7 @@ Every linter of golangci-lint v2.16.0 is on or off here, with the reason: 52 on,
 | Linter | Decision | Why | What it checks | On | Named | Off |
 | --- | --- | --- | --- | ---: | ---: | ---: |
 | `arangolint` | off | By its own description it holds opinionated practices for the ArangoDB client, not bugs; a project that uses ArangoDB decides on it then. | Opinionated best practices for arangodb client. | 23 | 2 | 0 |
-| `asasalint` | off | In golangci-lint v2.15.0 it reports a []any passed as one variadic argument only when both functions spell the type interface{}; it misses every case written with any. | Check for pass []any as any in variadic func(...any). | 62 | 42 | 1 |
+| `asasalint` | off | In golangci-lint v2.16.0 it reports a []any passed as one variadic argument only when both functions spell the type interface{}; it misses every case written with any. | Check for pass []any as any in variadic func(...any). | 62 | 42 | 1 |
 | `asciicheck` | on: all | An identifier with a look-alike non-ASCII letter is a different identifier. | Checks that all code identifiers does not have non-ASCII symbols in the name. | 92 | 71 | 0 |
 | `bidichk` | on: all | Bidirectional control characters make code read differently from how it compiles. | Checks for dangerous unicode character sequences. | 78 | 57 | 1 |
 | `bodyclose` | on: all | A response body that is never closed leaks its connection. | Checks whether HTTP response body is closed successfully. | 128 | 109 | 5 |

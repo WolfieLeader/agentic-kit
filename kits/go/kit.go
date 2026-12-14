@@ -9,6 +9,7 @@ import (
 	"fmt"
 	"io"
 	"io/fs"
+	"maps"
 	"regexp"
 	"slices"
 	"strings"
@@ -215,6 +216,17 @@ func (k *Kit) check() error {
 		d := &k.Decisions[i]
 		names = append(names, d.Name)
 		problems = append(problems, checkDecision(d)...)
+		problems = append(problems, k.checkObserved("decisions.yaml: "+d.Name, d.Why))
+	}
+
+	for i := range k.Picks {
+		problems = append(problems, k.checkObserved("picks.yaml: "+k.Picks[i].ID, k.Picks[i].Why))
+	}
+
+	for _, linter := range slices.Sorted(maps.Keys(k.Checks)) {
+		for i, group := range k.Checks[linter] {
+			problems = append(problems, k.checkObserved(fmt.Sprintf("checks.yaml: %s: group %d", linter, i+1), group.Why))
+		}
 	}
 
 	if !slices.IsSorted(names) {
@@ -473,6 +485,22 @@ func (k *Kit) checkSettings() error {
 	}
 
 	return errors.Join(problems...)
+}
+
+// namedRelease is a golangci-lint release a reason names.
+var namedRelease = regexp.MustCompile(`golangci-lint (v[0-9]+\.[0-9]+\.[0-9]+)`)
+
+// checkObserved fails a reason that names a golangci-lint other than the
+// pinned one: a reason is what the pinned release does, and an upgrade checks
+// every reason again.
+func (k *Kit) checkObserved(where, why string) error {
+	for _, named := range namedRelease.FindAllStringSubmatch(why, -1) {
+		if named[1] != k.Version {
+			return fmt.Errorf("%s: why names golangci-lint %s, and the kit pins %s: check the reason on %s", where, named[1], k.Version, k.Version)
+		}
+	}
+
+	return nil
 }
 
 func checkDecision(d *Decision) []error {

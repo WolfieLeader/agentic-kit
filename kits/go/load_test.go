@@ -75,6 +75,11 @@ func TestLoadRejects(t *testing.T) {
 			want: `redis: instead-of names "keydb", which is no pick`,
 		},
 		{
+			name: "a reason observed with another golangci-lint", file: "decisions.yaml",
+			old: "why: \"In golangci-lint v2.16.0 it reports", new: "why: \"In golangci-lint v2.14.1 it reports",
+			want: "decisions.yaml: asasalint: why names golangci-lint v2.14.1, and the kit pins v2.16.0: check the reason on v2.16.0",
+		},
+		{
 			name: "a second document", file: "settings.yaml",
 			new:  "---\nsettings: {}\n",
 			want: "settings.yaml holds more than one YAML document",

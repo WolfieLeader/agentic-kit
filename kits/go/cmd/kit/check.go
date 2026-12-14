@@ -606,17 +606,20 @@ func (c *checker) lintFix(ctx context.Context) error {
 }
 
 // vet runs kit-vet (custom Go static analyzers + x/tools passes omitted from
-// golangci-lint's govet) when installed on PATH or declared as a go.mod tool.
+// golangci-lint's govet): the go.mod tool, or else the one on PATH. Without
+// either it fails, as every other missing tool does.
 func (c *checker) vet(ctx context.Context) error {
-	if _, err := exec.LookPath("kit-vet"); err == nil {
-		return tool(ctx, c.module, "kit-vet", "./...")
-	}
-
+	// The project's go.mod pins its kit-vet; one on PATH may be another release.
 	if c.hasGoModTool("kit-vet") {
 		return tool(ctx, c.module, "go", "tool", "kit-vet", "./...")
 	}
 
-	return inapplicable("kit-vet is not installed (run: go install github.com/WolfieLeader/agentic-kit/kits/go/analyzers/cmd/kit-vet@latest)")
+	if _, err := exec.LookPath("kit-vet"); err == nil {
+		return tool(ctx, c.module, "kit-vet", "./...")
+	}
+
+	return errors.New("kit-vet is not installed, and the kit's own analyzers would go unrun: " +
+		"go get -tool github.com/WolfieLeader/agentic-kit/kits/go/analyzers/cmd/kit-vet (kits/go/analyzers/README.md)")
 }
 
 func (c *checker) hasGoModTool(name string) bool {

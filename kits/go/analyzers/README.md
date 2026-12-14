@@ -5,12 +5,14 @@ Separate Go module holding custom `go/analysis` passes and upstream `golang.org/
 ## Install
 
 ```sh
-# Standalone binary (picked up automatically by `kit check`)
-go install github.com/WolfieLeader/agentic-kit/kits/go/analyzers/cmd/kit-vet@latest
+# Pinned in the project's go.mod as a tool: `kit check` runs this one first
+go get -tool github.com/WolfieLeader/agentic-kit/kits/go/analyzers/cmd/kit-vet
 
-# Or pinned in a project's go.mod as a Go 1.24+ tool
-go get -tool github.com/WolfieLeader/agentic-kit/kits/go/analyzers/cmd/kit-vet@latest
+# Or a standalone binary on PATH, which `kit check` runs when go.mod has none
+go install github.com/WolfieLeader/agentic-kit/kits/go/analyzers/cmd/kit-vet@latest
 ```
+
+`kit check` fails when it finds neither.
 
 Run directly on any module:
 

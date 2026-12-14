@@ -1,0 +1,56 @@
+package main
+
+import (
+	"errors"
+	"os"
+	"strings"
+	"testing"
+)
+
+// fakeTools puts scripts on a PATH of their own: each name runs its script.
+func fakeTools(t *testing.T, scripts map[string]string) {
+	t.Helper()
+
+	bin := t.TempDir()
+
+	root, err := os.OpenRoot(bin)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	for name, script := range scripts {
+		if err = root.WriteFile(name, []byte("#!/bin/sh\n"+script+"\n"), 0o755); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	if err = root.Close(); err != nil {
+		t.Fatal(err)
+	}
+
+	t.Setenv("PATH", bin)
+}
+
+func TestVetFailsWithoutKitVet(t *testing.T) {
+	fakeTools(t, nil)
+
+	c := &checker{module: folder(t, map[string]string{"go.mod": "module example.com/app\n\ngo 1.27\n"})}
+
+	var nothing inapplicable
+	if err := c.vet(t.Context()); err == nil || errors.As(err, &nothing) || !strings.Contains(err.Error(), "go get -tool github.com/WolfieLeader/agentic-kit/kits/go/analyzers/cmd/kit-vet") {
+		t.Errorf("vet without kit-vet = %v, want a failure that says how to add it", err)
+	}
+}
+
+func TestVetRunsTheProjectsKitVet(t *testing.T) {
+	// The project's go.mod pins its kit-vet; another one on PATH is not it.
+	fakeTools(t, map[string]string{"kit-vet": "exit 1", "go": `[ "$1 $2" = "tool kit-vet" ]`})
+
+	c := &checker{module: folder(t, map[string]string{
+		"go.mod": "module example.com/app\n\ngo 1.27\n\ntool github.com/WolfieLeader/agentic-kit/kits/go/analyzers/cmd/kit-vet\n",
+	})}
+
+	if err := c.vet(t.Context()); err != nil {
+		t.Errorf("vet with kit-vet in go.mod = %v, want go tool kit-vet to run", err)
+	}
+}

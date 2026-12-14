@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"crypto/sha256"
+	"encoding/json/v2"
 	"errors"
 	"fmt"
 	"io"
@@ -1233,8 +1234,97 @@ func (c *checker) snapshot(ctx context.Context) (map[string]content, error) {
 // every machine and not only on one abroad.
 const testZone = "Pacific/Chatham"
 
+// tests runs the tests in testZone, and fails a package whose tests did not
+// run. When a TestMain returns without calling m.Run, the test binary exits
+// with the code only m.Run sets, still 0 (go1.27.5,
+// src/cmd/go/internal/load/test.go:884), and go test reports ok. The events
+// of -json show whether a test ran.
 func (c *checker) tests(ctx context.Context) error {
-	return tool(ctx, c.module, "go", "test", "-race", "-count=1", "-shuffle=on", "-exec", "env TZ="+testZone, "./...")
+	stdout, stderr, err := execute(ctx, c.module, "", nil, "go", "test", "-json", "-race", "-count=1", "-shuffle=on", "-exec", "env TZ="+testZone, "./...")
+	text, unrun := readTests(stdout)
+
+	var problems []error
+
+	if err != nil {
+		problems = append(problems, failure(text, stderr, err))
+	}
+
+	for _, pkg := range unrun {
+		problems = append(problems, fmt.Errorf("%s: its TestMain returned before m.Run, so its tests did not run: call m.Run on every path through TestMain", pkg))
+	}
+
+	return errors.Join(problems...)
+}
+
+// testEvent is a line of go test -json: a test event (`go doc test2json`), or
+// a build event, which names its package in ImportPath (`go help buildjson`).
+type testEvent struct {
+	Action  string `json:"Action"`
+	Package string `json:"Package"`
+	Test    string `json:"Test"`
+	Output  string `json:"Output"`
+}
+
+// noTestsToRun is the line m.Run prints when it finds no test to run
+// (go1.27.5, src/testing/testing.go:2607). go test looks for the same line
+// (src/cmd/go/internal/test/test.go:1395).
+const noTestsToRun = "testing: warning: no tests to run\n"
+
+// readTests reads the events of go test -json. It returns the text plain go
+// test prints: the output of a test that failed, everything a package that
+// failed printed, the last line of every other package, and the build's
+// output. It also returns the packages that passed without running m.Run: no
+// test ran, and m.Run did not say it found none.
+func readTests(stream string) (string, []string) {
+	type key struct{ pkg, test string }
+
+	var (
+		events []testEvent
+		failed = map[key]bool{}
+		ran    = map[string]bool{}
+		last   = map[string]int{}
+		passed []string
+	)
+
+	for line := range strings.Lines(stream) {
+		var e testEvent
+		if json.Unmarshal([]byte(line), &e) != nil {
+			e = testEvent{Action: "output", Output: line}
+		}
+
+		switch {
+		case e.Action == "run", e.Output == noTestsToRun:
+			ran[e.Package] = true
+		case e.Action == "fail":
+			failed[key{e.Package, e.Test}] = true
+		case e.Action == "pass" && e.Test == "":
+			passed = append(passed, e.Package)
+		}
+
+		if e.Test == "" && e.Output != "" {
+			last[e.Package] = len(events)
+		}
+
+		events = append(events, e)
+	}
+
+	var text strings.Builder
+
+	for i, e := range events {
+		if e.Package == "" || failed[key{e.Package, e.Test}] || e.Test == "" && last[e.Package] == i {
+			text.WriteString(e.Output)
+		}
+	}
+
+	var unrun []string
+
+	for _, pkg := range passed {
+		if !ran[pkg] {
+			unrun = append(unrun, pkg)
+		}
+	}
+
+	return text.String(), unrun
 }
 
 func (c *checker) dependencies(ctx context.Context) error {

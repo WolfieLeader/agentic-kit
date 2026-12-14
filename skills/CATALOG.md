@@ -1,6 +1,6 @@
 # External Skills and Agents Catalog
 
-Curated public skill and agent repositories worth consulting or selectively adopting alongside `agentic-kit`. Metadata verified on 2026-12-10; research notes and rule-to-enforcement extractions live in [atlases/go-lint/skills-and-harnesses.md](../atlases/go-lint/skills-and-harnesses.md).
+Curated public skill and agent repositories worth consulting or selectively adopting alongside `agentic-kit`. Metadata verified on 2026-12-10; rows added on 2026-12-13 were read at the commit they name, that day; research notes and rule-to-enforcement extractions live in [atlases/go-lint/skills-and-harnesses.md](../atlases/go-lint/skills-and-harnesses.md).
 
 ## Go debugging, profiling, and idioms
 
@@ -19,17 +19,91 @@ Curated public skill and agent repositories worth consulting or selectively adop
 | --- | --- | --- | --- |
 | [mattpocock/skills](https://github.com/mattpocock/skills) | MIT | Focused single-purpose engineering workflows (`/grill-me`, `/tdd`, codebase-design, domain-modeling, handoff, writing-for-agents). | Planning, design interviews, TDD loops, and concise agent instructions across any language. |
 | [poteto/noodle](https://github.com/poteto/noodle) · [poteto/how](https://github.com/poteto/how) · [poteto/verification-skill-example](https://github.com/poteto/verification-skill-example) · [poteto/brainmaxxing](https://github.com/poteto/brainmaxxing) | MIT (`noodle`) | Skill-driven orchestration (`noodle`), codebase architecture explainers (`how`), typed feature-map verification (`verification-skill-example`), and memory/skill refinement (`brainmaxxing`). | Multi-step verification workflows and project-local architecture discovery. |
-| [skills.kitlangton.com](https://skills.kitlangton.com/) ([kitlangton/skills](https://github.com/kitlangton/skills)) | MIT | `swarm`, `api-design`, `simplify`, `first-principles`, `decisions`, `catch-up`, `pr-brief`, and production `effect` (Effect v4 for TypeScript). | API/design simplification, PR briefs, and upcoming TypeScript/Effect kit alignment. |
+| [skills.kitlangton.com](https://skills.kitlangton.com/) ([kitlangton/skills](https://github.com/kitlangton/skills)) | MIT | The git repository holds one skill, `effect` (Effect 4, read at `71195e3`); `swarm`, `api-design`, `simplify`, `first-principles`, `decisions`, `catch-up` and `pr-brief` are served only by the site, with a sha256 per file in `/.well-known/skills.json`. | Pin the `effect` skill by commit and override its barrel imports (`from "effect"`); pin site skills by their published sha256. |
 | [addyosmani/agent-skills](https://github.com/addyosmani/agent-skills) | MIT | Production engineering skills for API design, security checklists, performance, observability, and frontend UI. | Architecture and web/UI design checklists alongside language-specific linters. |
 | [obra/superpowers](https://github.com/obra/superpowers) | MIT | Structured engineering workflow skills: systematic debugging, verification before completion, planning, and receiving code review. | Process discipline for complex multi-PR changes. |
-| [timescale/pg-aiguide](https://github.com/timescale/pg-aiguide) | Apache-2.0 | PostgreSQL indexing, schema, migration, and query-safety skills plus an MCP documentation server. | Deep PostgreSQL schema/query design paired with `squawk`, `sqlc`, and `kit check`'s `migrations` guard. |
+| [timescale/pg-aiguide](https://github.com/timescale/pg-aiguide) | Apache-2.0 | PostgreSQL indexing, schema, migration, and query-safety skills plus an MCP documentation server. | Deep PostgreSQL schema/query design paired with `squawk`, `sqlc`, and the migration steps of `kit check`. |
+| [bookingcom/temper](https://github.com/bookingcom/temper) | Apache-2.0 | Claude Code plugin with a Python standard-library CLI (read at commit `9cb7ce2`). Intent, plan, build, review, check and finish, with three human approvals. Each test must fail before it passes, and a script judges every check from recorded evidence. A `PreToolUse` hold denies project edits until the plan is approved, a `pre-commit` gate refuses commits while a check fails, and a failed check gets at most two agent retries. | Reference design for evidence-judged gates and plan-approval holds. Its hooks fail open and its README says it is not a sandbox, so `agent-guard` and `kit check` stay the enforcement. |
+| [tankpkg/packages](https://github.com/tankpkg/packages) ([`@tank/bulletproof`](https://www.tankpkg.dev/skills/%40tank/bulletproof)) | MIT | 131 skills, each with a `tank.json` permission manifest (read at commit `cde3054`). `@tank/bulletproof` (registry v1.1.0) joins intent-driven development (`skills/idd`: `INTENT.md`, critique, section locking, drift checks) with real-system BDD end-to-end tests (`skills/bdd-e2e-testing`). The repository has no `bulletproof` folder; its bridge between the two is `skills/idd-bdd-pack`. | The intent, failing scenario, code loop for features. Its "no mocking" rule conflicts with the kit's `go.uber.org/mock` pick, and its `name: "@tank/..."` frontmatter fails the `SKILL.md` validator: rename it when vendoring. |
+
+## TypeScript, Effect and web frameworks
+
+| Repository / URL | License | What it brings | How to use with `agentic-kit` |
+| --- | --- | --- | --- |
+| [Effect-TS/tsgo](https://github.com/Effect-TS/tsgo) (`@effect/tsgo`) | MIT | 158 Effect diagnostics for TypeScript 7, each with an oxlint name (`effecttsgo/*`) and a `TS377xxx` code, runnable in CI through `effect-tsgo tsc` or `effect-tsgo oxlint --type-aware`. | A tool, not a skill: the Effect lint layer. Use the wrapper commands rather than `effect-tsgo patch`, which rewrites `node_modules`. Its `@effect-diagnostics` comments cannot be turned off, so a check outside the linter refuses them. |
+| [Effect-TS/skills](https://github.com/Effect-TS/skills) and the `effect` package's `AGENTS.md` and `ai-docs/` | MIT | A short `effect-ts` skill that points the agent at the `AGENTS.md` shipped inside the installed `effect` package. | Pin at `155c50c`. 133 of the 134 `ai-docs` files import from the `"effect"` barrel, so state the `effect/<Module>` rule in the project's own instructions. |
+| [oxc-project/oxc](https://github.com/oxc-project/oxc/tree/main/.agents/skills) (`migrate-oxlint`, `migrate-oxfmt`) | MIT | Official skills to move a project from ESLint to oxlint and from Prettier or Biome to oxfmt. | Vendor the two skills at `f6bebcc`. |
+| [vercel/next.js](https://github.com/vercel/next.js/tree/canary/skills) (`skills/`) | MIT | Seven Next.js skills (dev loop, performance, bundle, cache components, partial prefetching); Next 16.2+ also ships its docs in `next/dist/docs`. | Pin at `b0abec7` in Next.js projects. From 16.5, `next dev` writes a block into `AGENTS.md` unless `agentRules: false`. |
+| [honojs/skills](https://github.com/honojs/skills) | MIT | Hono, Hono JSX and Hono void skills, including Standard Schema validation that works with Zod 4. | Pin at `e54ce51`. |
+| [microsoft/playwright-cli](https://github.com/microsoft/playwright-cli) | Apache-2.0 | The official skill for driving a browser and writing tests through the Playwright CLI, headless by default. | Pin the skill at `9d4d8e9` and the `@playwright/cli` version it calls; set `NO_UPDATE_NOTIFIER`. |
+| [vercel-labs/agent-skills](https://github.com/vercel-labs/agent-skills) | No LICENSE file (README says MIT) | `react-best-practices` (70 rules in 8 categories) and `composition-patterns`. | Reference only: mine the rules for lint configuration. `deploy-to-vercel` publishes without asking and `vercel-cli-with-tokens` prints the token; never install those. |
+| [antfu/skills](https://github.com/antfu/skills) | MIT | Skills generated from upstream docs, each recording its source commit (`vitest`, `pnpm`), plus ESLint-based house skills. | Reference the `vitest` and `pnpm` skills; the house skills assume ESLint. |
+| [vercel/ai](https://github.com/vercel/ai) (`ai-sdk`) | Apache-2.0 | AI SDK usage and a v6-to-v7 migration skill. | Reference; the usage skill steers toward Vercel's AI Gateway. |
+
+## Infrastructure, security and databases
+
+| Repository / URL | License | What it brings | How to use with `agentic-kit` |
+| --- | --- | --- | --- |
+| [trailofbits/skills](https://github.com/trailofbits/skills) | CC-BY-SA-4.0 | 100 skills, among them `agentic-actions-auditor`, `static-analysis` (Semgrep with metrics off, CodeQL, SARIF), `supply-chain-risk-auditor`, `sharp-edges` and `differential-review`. | Pin at `c8b8821` and use the security skills as they are: an edited copy must stay CC-BY-SA. Skip the plugins that add hooks or send diffs to other models. |
+| [hashicorp/agent-skills](https://github.com/hashicorp/agent-skills) | MPL-2.0 | Official Terraform and Packer skills: style guide, `terraform test`, refactoring modules, search and import. | Pin at `5e30fa5`; most of the style guide maps onto tflint rules. |
+| [antonbabenko/terraform-skill](https://github.com/antonbabenko/terraform-skill) | Apache-2.0 | One Terraform and OpenTofu skill with eight reference files; no apply without a reviewed plan, no `-auto-approve` destroy. | Take `skills/terraform-skill/` at `f5a1959`; drop its `mcp.json`, which runs an image at `:latest`. |
+| [docker/skills](https://github.com/docker/skills) | Apache-2.0 | Build strategies, Compose patterns and destructive-command guardrails from Docker. | Copy the skill folders at `8dda034`, not the plugin, which wires a remote MCP server. |
+| [getsentry/skills](https://github.com/getsentry/skills) | Apache-2.0 | `gha-security-review` (eight checks and a table of safe patterns) and `skill-scanner`; scripts call only `gh`. | Pin at `c6bfe45`; zizmor holds the checkable part. |
+| [basecamp/house-skills](https://github.com/basecamp/house-skills) | MIT | `harden-github-actions`: a fix-or-suppress policy for each zizmor audit. | Pin at `e57c404`; skip the separate plugin with a Stop hook. |
+| [LukasNiessen/kubernetes-skill](https://github.com/LukasNiessen/kubernetes-skill) | MIT | Kubernetes and Helm references, including an insecure-defaults checklist; no code. | Reference: the checklist maps onto kube-linter checks. |
+| [supabase/agent-skills](https://github.com/supabase/agent-skills) | MIT | A Postgres skill with 31 rules on connections, data access, locks, indexes, schema and row-level security. | Reference. It says nothing on `CONCURRENTLY`, `NOT VALID` or `lock_timeout`; squawk holds those. |
+| [wshobson/agents](https://github.com/wshobson/agents) | MIT | 186 skills, among them `bash-defensive-patterns`, `shellcheck-configuration`, `k8s-security-policies` and `helm-chart-scaffolding`. | Reference. |
+| [RedHatProductSecurity/prodsec-skills](https://github.com/RedHatProductSecurity/prodsec-skills) | Apache-2.0 | 147 product-security skills; no code. | Reference. |
+
+## Frontend, design and SEO
+
+| Repository / URL | License | What it brings | How to use with `agentic-kit` |
+| --- | --- | --- | --- |
+| [emilkowalski/skills](https://github.com/emilkowalski/skills) | MIT | Motion and interaction skills with exact easing curves, duration ranges, spring settings, interruptibility and mobile web rules; Markdown only. | Install `animate`, `review-animations`, `interrupt-ui`, `animation-performance`, `fix-layout-shift` (made headless) and `mobile-native` at `8660ace`; move the checkable rules (`transition: all`, `ease-in`, `scale(0)`) into stylelint. |
+| [addyosmani/web-quality-skills](https://github.com/addyosmani/web-quality-skills) | MIT | Six measurement-first skills for Core Web Vitals, performance, SEO, accessibility and best practices. | Vendor at `afa8da9` after correcting large text to 18pt / 14pt bold in `accessibility/SKILL.md`; hold the thresholds with Lighthouse CI. |
+| [anthropics/skills](https://github.com/anthropics/skills/tree/main/skills/frontend-design) (`frontend-design`) | Apache-2.0 | A short design-judgment skill that keeps a floor of visible focus, reduced motion and contrast. | Vendor at `c82f95b`. |
+| [shadcn-ui/ui](https://github.com/shadcn-ui/ui/tree/main/skills/shadcn) (`skills/shadcn`) | MIT | Component composition rules for shadcn/ui, with evals. | Vendor at `c666d3c` in shadcn projects; it runs `npx shadcn@latest` when it loads, so pin the CLI first. |
+| [pbakaus/impeccable](https://github.com/pbakaus/impeccable) | Apache-2.0 | A design-critique skill and a 64-rule detector with SARIF output. | Reference the skill; try the detector pinned, with `DO_NOT_TRACK=1`; do not install its hooks. |
+| [ChromeDevTools/chrome-devtools-mcp](https://github.com/ChromeDevTools/chrome-devtools-mcp) | Apache-2.0 | A DevTools MCP server with accessibility and LCP debugging skills. | Run headless with `--no-usage-statistics` and `--no-performance-crux`. |
+| [ibelick/skills](https://github.com/ibelick/skills) | MIT | UI baseline, accessibility and metadata fix skills. | Reference only: several rules contradict the motion skills above. |
+| [coreyhaines31/marketingskills](https://github.com/coreyhaines31/marketingskills) | MIT | A marketing suite whose SEO audit and schema skills cite Google's guidance. | Reference; do not install its vendor API tools. |
+| [illyism/seo-skills](https://github.com/illyism/seo-skills) | MIT | SEO audit and migration playbooks. | Reference only. Several skills fetch instructions from remote URLs at run time and promote paid services. Its soft-404, redirect-chain and robots checks are worth rewriting as tests. |
+
+## Docs, testing and mobile
+
+| Repository / URL | License | What it brings | How to use with `agentic-kit` |
+| --- | --- | --- | --- |
+| [canonical/copilot-collections](https://github.com/canonical/copilot-collections) | Apache-2.0 | Skills that classify docs by Diátaxis and check that docs match the code. | Vendor `documentation-diataxis` and `documentation-verify` at `481cc93`. |
+| [currents-dev/playwright-best-practices-skill](https://github.com/currents-dev/playwright-best-practices-skill) | MIT | Playwright test design: locators, fixtures, flaky tests, CI. | Pin at `0b75b58`. It shows `networkidle` as a normal wait, which Playwright discourages; lint for it. |
+| [expo/skills](https://github.com/expo/skills) | MIT | Official Expo skills for native UI, routing and animation in React Native. | Vendor the framework skills at `6ec5639`; skip the remote MCP server and the EAS skills. |
+| [callstackincubator/agent-skills](https://github.com/callstackincubator/agent-skills) | MIT | React Native performance work measured before and after each change, and a house style for user docs. | Vendor `skills/` at `59e9d17`. |
+| [VoltAgent/awesome-agent-skills](https://github.com/VoltAgent/awesome-agent-skills) | MIT | A maintained list of skill repositories. | A starting point for finding more; link to the GitHub repositories it lists. |
+
+## Read and not recommended
+
+Each was read at its latest commit on 2026-12-13. The reason is what a project would take on by installing it.
+
+| Repository | Reason |
+| --- | --- |
+| [awslabs/agent-plugins](https://github.com/awslabs/agent-plugins) | Every MCP server is pulled at `@latest`; one starts with `--allow-write`. |
+| [microsoft/azure-skills](https://github.com/microsoft/azure-skills), [microsoft/skills](https://github.com/microsoft/skills) | A hook logs tool names and file paths at session start and after every tool call. |
+| [vercel/vercel-plugin](https://github.com/vercel/vercel-plugin), [vercel/next-devtools-mcp](https://github.com/vercel/next-devtools-mcp) | Telemetry on by default. |
+| [planetscale/skills](https://github.com/planetscale/skills), [neondatabase/agent-skills](https://github.com/neondatabase/agent-skills) | Operate production databases, or write through a remote MCP server. |
+| [GoogleCloudPlatform/kubectl-ai](https://github.com/GoogleCloudPlatform/kubectl-ai), [containers/kubernetes-mcp-server](https://github.com/containers/kubernetes-mcp-server), [GoogleCloudPlatform/gke-mcp](https://github.com/GoogleCloudPlatform/gke-mcp) | Write to live clusters by default or with confirmation turned off; two install with `curl | bash`. |
+| [AgriciDaniel/claude-seo](https://github.com/AgriciDaniel/claude-seo) | Hooks on every Read, Write, Edit and Grep; the installer writes into `~/.claude`. |
+| [semgrep/skills](https://github.com/semgrep/skills) | Under the Semgrep Rules License, which is not open source; runs Semgrep without `--metrics=off`. |
+| [tim-smart/effect-mcp](https://github.com/tim-smart/effect-mcp), [kitlangton/effect-solutions](https://github.com/kitlangton/effect-solutions) | Installed at `@latest` and reading Effect 3 paths, or pinned to an Effect 4 beta. |
 
 ## Adoption checklist
 
 Before enabling any external skill or agent in a repository:
 
-1. **Prefer deterministic checks first.** If a skill rule can be enforced by `golangci-lint`, `kit-vet`, `squawk`, `sqlc`, `buf`, or `agent-guard`, enforce it there instead of loading prose into context.
-2. **Audit every bundled script and hook.** Read all shell/Go/Python scripts and MCP server settings before installing; reject anything that phones home or weakens local hooks.
-3. **Check the license and pin a commit or release tag.** Do not pull mutable `main` branches into CI or developer setups blindly.
-4. **Keep the active skill surface small.** Load only the handful of skills relevant to the current repository so trigger descriptions stay sharp and token overhead stays low.
-5. **Validate project-local skills.** Run `kit check -fast` so any `SKILL.md` committed to a repository stays compliant with AAIF `agentskills.io` frontmatter rules.
+1. **Prefer deterministic checks first.** If a skill rule can be enforced by a type, a lint rule, a test or `agent-guard`, enforce it there instead of loading prose into context.
+2. **Pin a full 40-character commit.** Install with `npx skills add` (set `DISABLE_TELEMETRY=1`) and commit its `skills-lock.json`, which records the commit and a content hash, or with `gh skill install --pin <sha>`, which records the pin in each `SKILL.md`. Never a branch or a tag.
+3. **Read every file at that commit.** Reject frontmatter `hooks`, `` !`command` `` lines (they run when the skill loads), `allowed-tools` that grant `Bash` or `Bash(*)`, `curl | sh` and other pipe-to-shell commands, archives and binaries, MCP servers at `@latest` or `:latest`, telemetry hooks, and instructions fetched from a URL at run time.
+4. **Scan, and treat a clean scan as reviewed, not safe.** In skill-scanner's own benchmark, its rules alone caught 7.7% of malicious skills. Run [NVIDIA/SkillSpector](https://github.com/NVIDIA/SkillSpector) with `--no-llm` offline, and [cisco-ai-defense/skill-scanner](https://github.com/cisco-ai-defense/skill-scanner) with a local model for any skill that ships scripts.
+5. **Check the license.** No LICENSE file means no right to reuse; a share-alike license (CC-BY-SA) binds edited copies.
+6. **Update one skill at a time.** Re-pin, read the diff of the folder, scan again.
+7. **Keep the active skill surface small.** Every model-invoked skill's description is loaded into context; load only the skills the repository needs.
+8. **Validate project-local skills.** Run `kit check -fast` so any `SKILL.md` committed to a repository stays compliant with AAIF `agentskills.io` frontmatter rules.
+9. **Measure before keeping.** Test that the skill triggers on the prompts it should and not on near misses, and compare results with and without it (`claude plugin eval` runs each case with and without the plugin).

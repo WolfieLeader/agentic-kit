@@ -35,7 +35,7 @@ linters:
     why: "By its own description it holds opinionated practices for the ArangoDB client, not bugs; a project that uses ArangoDB decides on it then."
   - name: asasalint
     state: off
-    why: "In golangci-lint v2.15.0 it reports a []any passed as one variadic argument only when both functions spell the type interface{}; it misses every case written with any."
+    why: "In golangci-lint v2.16.0 it reports a []any passed as one variadic argument only when both functions spell the type interface{}; it misses every case written with any."
   - name: asciicheck
     state: on
     why: "An identifier with a look-alike non-ASCII letter is a different identifier."

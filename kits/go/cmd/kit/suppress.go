@@ -9,13 +9,15 @@ import (
 	"regexp"
 	"slices"
 	"strings"
+	"unicode"
 )
 
 // A suppression is a comment that turns a tool's finding off inside the file it
 // is in, where a review of the tool's configuration never sees it. Where the
 // configuration can hold an exception for one file, the comment is refused and
 // the message names that place. Where it cannot, the comment must name what it
-// turns off and say why. gitleaks and hadolint are told to read none of theirs.
+// turns off and say why. gitleaks and hadolint are told to read none of theirs,
+// and hadolint's other comments are refused too.
 
 // A judge returns the problem with each line of a file, by index, that holds a
 // suppression the kit refuses.
@@ -55,9 +57,15 @@ var (
 	bufIgnore = eachLine(refused(regexp.MustCompile(`buf:lint:ignore\b`),
 		"buf lint ignore", "lint.ignore_only in buf.yaml"))
 
-	// rumdl reads markdownlint's comments as well as its own.
-	markdownIgnore = outsideCode(refused(regexp.MustCompile(`<!--\s*(?:rumdl|markdownlint)-(?:disable|configure-file)`),
-		"Markdown lint ignore", "per-file-ignores in .rumdl.toml"))
+	// --disable-ignore-pragma leaves hadolint reading `# hadolint shell=`,
+	// which turns every ShellCheck rule off for a shell it does not check
+	// (src/Hadolint/Pragma.hs, Rule/Shellcheck.hs at v2.16.1).
+	hadolintComment = eachLine(refused(regexp.MustCompile(`^\s*#\s*hadolint\s`),
+		"hadolint", ".hadolint.yaml"))
+
+	// rumdl reads markdownlint's comments and prettier-ignore as well as its
+	// own (src/inline_config.rs at v0.4.1).
+	markdownDirective = regexp.MustCompile(`^(?:(?:rumdl|markdownlint)-(?:disable|configure-file)|prettier-ignore)`)
 )
 
 var (
@@ -65,36 +73,78 @@ var (
 	codeSpan  = regexp.MustCompile("`[^`]*`")
 )
 
-// outsideCode judges the lines of a Markdown file outside its code blocks and
-// code spans, where a comment is text and turns nothing off.
-func outsideCode(problem func(line string) string) judge {
-	return func(lines []string) map[int]string {
-		found := map[int]string{}
-		fence := ""
+// outsideCodeLines returns the lines of a Markdown file with its code blocks
+// and code spans blanked, where a comment is text and turns nothing off.
+func outsideCodeLines(lines []string) []string {
+	prose := make([]string, len(lines))
+	fence := ""
 
-		for i, line := range lines {
-			if m := codeFence.FindStringSubmatch(line); m != nil {
-				switch fence {
-				case "":
-					fence = m[1]
-				case m[1]:
-					fence = ""
-				}
-
-				continue
+	for i, line := range lines {
+		if m := codeFence.FindStringSubmatch(line); m != nil {
+			switch fence {
+			case "":
+				fence = m[1]
+			case m[1]:
+				fence = ""
 			}
 
-			if fence != "" {
-				continue
-			}
-
-			if p := problem(codeSpan.ReplaceAllString(line, "")); p != "" {
-				found[i] = p
-			}
+			continue
 		}
 
-		return found
+		if fence == "" {
+			prose[i] = codeSpan.ReplaceAllString(line, "")
+		}
 	}
+
+	return prose
+}
+
+// markdownIgnore refuses the comments that turn rumdl's rules off. rumdl
+// reads a comment's directive after `<!--` and any white space, line breaks and
+// a blockquote's `>` included (comment_body in src/inline_config.rs), so a
+// comment is read across lines.
+func markdownIgnore(lines []string) map[int]string {
+	found := map[int]string{}
+	prose := outsideCodeLines(lines)
+
+	for i, line := range prose {
+		for rest := line; ; {
+			_, after, ok := strings.Cut(rest, "<!--")
+			if !ok {
+				break
+			}
+
+			if markdownDirective.MatchString(directiveText(after, prose[i+1:])) {
+				found[i] = "inline Markdown lint ignore comment: move the exception to per-file-ignores in .rumdl.toml"
+			}
+
+			rest = after
+		}
+	}
+
+	return found
+}
+
+// directiveText is a comment's text from its first character that is not white
+// space, on the line it opens or on the lines after it.
+func directiveText(after string, next []string) string {
+	if body := strings.TrimLeftFunc(after, commentSpace); body != "" {
+		return body
+	}
+
+	for _, line := range next {
+		if body := strings.TrimLeftFunc(line, func(r rune) bool { return commentSpace(r) || r == '>' }); body != "" {
+			return body
+		}
+	}
+
+	return ""
+}
+
+// commentSpace is white space inside a comment to rumdl: Unicode White_Space
+// and U+FEFF (is_comment_space in src/inline_config.rs).
+func commentSpace(r rune) bool {
+	return unicode.Is(unicode.White_Space, r) || r == '\uFEFF'
 }
 
 var (
@@ -114,13 +164,11 @@ var shellcheckIgnore = eachLine(func(line string) string {
 
 	directive, reason, _ := strings.Cut(m[1], "#")
 
-	d := shellcheckDisable.FindStringSubmatch(directive)
-	if d == nil {
-		return ""
-	}
-
-	if !shellcheckCodes.MatchString(d[1]) || strings.TrimSpace(reason) == "" {
-		return "shellcheck disable directive: name the codes and the reason, as in # shellcheck disable=SC2086 # why"
+	// One directive can hold several disable= keys, and each counts.
+	for _, d := range shellcheckDisable.FindAllStringSubmatch(directive, -1) {
+		if !shellcheckCodes.MatchString(d[1]) || strings.TrimSpace(reason) == "" {
+			return "shellcheck disable directive: name the codes and the reason, as in # shellcheck disable=SC2086 # why"
+		}
 	}
 
 	return ""
@@ -135,6 +183,14 @@ var (
 // turns off and a reason. squawk's configuration can only turn a rule off for
 // every migration, so the exception for one statement stays in the file.
 var squawkIgnore = eachLine(func(line string) string {
+	// In any comment, it reads every statement of the file as if no
+	// transaction held it (has_disable_assume_in_transaction in
+	// crates/squawk_linter/src/ignore.rs).
+	if strings.Contains(line, "squawk-disable-assume-in-transaction") {
+		return "squawk-disable-assume-in-transaction: kit check reads each migration as goose runs it; " +
+			"a migration that must run outside a transaction says so with -- +goose NO TRANSACTION"
+	}
+
 	m := squawkComment.FindStringSubmatch(line)
 	if m == nil {
 		return ""

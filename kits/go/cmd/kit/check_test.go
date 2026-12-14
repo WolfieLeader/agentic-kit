@@ -2,6 +2,7 @@ package main
 
 import (
 	"bytes"
+	"cmp"
 	"crypto/sha256"
 	"encoding/hex"
 	"os"
@@ -874,18 +875,22 @@ func TestSquawkReadsMigrationsAsGooseRuns(t *testing.T) {
 	const vacuum = "-- +goose NO TRANSACTION\n-- +goose Up\n" + timeouts + "VACUUM FULL users;\n"
 
 	tests := []struct {
-		name, config, content, want string
+		name, config, content, want, file string
 	}{
 		// squawk v2.75.0 lints for PostgreSQL 15 unless told otherwise
 		// (crates/squawk_linter/src/version.rs), and prefer-repack starts at 19.
-		{"a full vacuum on the newest PostgreSQL", "", vacuum, "migrations/002.sql:5:1: prefer-repack"},
-		{"a full vacuum where .squawk.toml names an older server", "pg_version = \"18.0\"\n", vacuum, ""},
-		{"a down section that drops", "", "-- +goose Up\nCREATE TABLE IF NOT EXISTS items (id bigint PRIMARY KEY);\n\n-- +goose Down\nDROP TABLE items;\n", ""},
+		{"a full vacuum on the newest PostgreSQL", "", vacuum, "migrations/002.sql:5:1: prefer-repack", ""},
+		{"a full vacuum where .squawk.toml names an older server", "pg_version = \"18.0\"\n", vacuum, "", ""},
+		{"a down section that drops", "", "-- +goose Up\nCREATE TABLE IF NOT EXISTS items (id bigint PRIMARY KEY);\n\n-- +goose Down\nDROP TABLE items;\n", "", ""},
 		{"a concurrent index outside a transaction", "", "-- +goose NO TRANSACTION\n-- +goose Up\n" + timeouts +
-			"CREATE INDEX CONCURRENTLY IF NOT EXISTS idx_users_email ON users (email);\n", ""},
+			"CREATE INDEX CONCURRENTLY IF NOT EXISTS idx_users_email ON users (email);\n", "", ""},
 		{"a concurrent index in a transaction", "", "-- +goose Up\n" + timeouts +
-			"CREATE INDEX CONCURRENTLY IF NOT EXISTS idx_users_email ON users (email);\n", "migrations/002.sql:4:14: ban-concurrent-index-creation-in-transaction"},
-		{"a drop in the up section", "", "-- +goose Up\n" + timeouts + "DROP TABLE IF EXISTS users;\n\n-- +goose Down\n", "migrations/002.sql:4:1: ban-drop-table"},
+			"CREATE INDEX CONCURRENTLY IF NOT EXISTS idx_users_email ON users (email);\n", "migrations/002.sql:4:14: ban-concurrent-index-creation-in-transaction", ""},
+		{"a drop in the up section", "", "-- +goose Up\n" + timeouts + "DROP TABLE IF EXISTS users;\n\n-- +goose Down\n", "migrations/002.sql:4:1: ban-drop-table", ""},
+		// squawk reads a name as a glob: unescaped, this one matches nothing.
+		{"a drop in a file whose name is a glob", "", "-- +goose Up\n" + timeouts + "DROP TABLE IF EXISTS users;\n", "migrations/002_[wip].sql:4:1: ban-drop-table", "migrations/002_[wip].sql"},
+		{"a comment that turns the transaction off", "", "-- +goose Up\n-- squawk-disable-assume-in-transaction\n" + timeouts +
+			"CREATE INDEX CONCURRENTLY IF NOT EXISTS idx_users_email ON users (email);\n", "migrations/002.sql:2: squawk-disable-assume-in-transaction", ""},
 	}
 
 	for _, tt := range tests {
@@ -893,7 +898,7 @@ func TestSquawkReadsMigrationsAsGooseRuns(t *testing.T) {
 			t.Parallel()
 
 			files := passing()
-			files["migrations/002.sql"] = tt.content
+			files[cmp.Or(tt.file, "migrations/002.sql")] = tt.content
 
 			if tt.config != "" {
 				files[".squawk.toml"] = tt.config

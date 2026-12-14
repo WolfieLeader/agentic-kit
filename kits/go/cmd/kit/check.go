@@ -793,7 +793,7 @@ func (c *checker) dockerfiles(ctx context.Context) error {
 	// hadolint passes a file with findings of the levels info and style unless
 	// it is told not to. Its ignore comments are not read: an exception goes to
 	// .hadolint.yaml.
-	return c.over(ctx, "Dockerfile", dockerfile, "hadolint", "--no-color", "--failure-threshold", "style", "--disable-ignore-pragma")
+	return c.overJudged(ctx, "Dockerfile", dockerfile, hadolintComment, "hadolint", "--no-color", "--failure-threshold", "style", "--disable-ignore-pragma")
 }
 
 func (c *checker) makefiles(ctx context.Context) error {

@@ -74,11 +74,15 @@ func (c *checker) squawkUpSections(ctx context.Context, dir string, files []stri
 			return errors.Join(fmt.Errorf("copy the Up section of %s: %w", file, writeErr), repo.Close(), sections.Close())
 		}
 
-		// A name is passed with ./ before it: a file called --version is a file.
+		// A name is passed with ./ before it: a file called --version is a
+		// file. squawk reads each name as a glob (glob::glob in
+		// crates/squawk/src/file_finding.rs), so its metacharacters are
+		// escaped: app/[id].sql is that file, not app/i.sql.
+		name := "./" + globEscaper.Replace(file)
 		if transaction {
-			inTransaction = append(inTransaction, "./"+file)
+			inTransaction = append(inTransaction, name)
 		} else {
-			alone = append(alone, "./"+file)
+			alone = append(alone, name)
 		}
 	}
 
@@ -141,6 +145,10 @@ var squawkIncluded = []string{
 // told otherwise (crates/squawk_linter/src/version.rs), which leaves out the
 // rules of newer releases, such as prefer-repack from 19.
 const newestPostgres = "19.0"
+
+// globEscaper escapes what the glob crate reads as a pattern, the way its
+// Pattern::escape does (src/lib.rs at v0.3.3, the release squawk locks).
+var globEscaper = strings.NewReplacer("?", "[?]", "*", "[*]", "[", "[[]", "]", "[]]")
 
 // setsPostgres is a pg_version line in .squawk.toml: the release of the
 // project's server, which the kit leaves to squawk.

@@ -2,8 +2,14 @@ package guard_test
 
 import (
 	"os"
+	"os/exec"
 	"path/filepath"
+	"slices"
+	"strconv"
+	"strings"
 	"testing"
+
+	"github.com/WolfieLeader/agentic-kit/guard"
 )
 
 // gitAliases adds git aliases to the feat repository and the user's git
@@ -32,6 +38,21 @@ func (f *fixture) gitAliases(t testing.TB) {
 	appendFile(t, filepath.Join(f.home, ".gitconfig"), "[alias]\n\tyolo = push origin HEAD:main\n")
 	appendFile(t, filepath.Join(f.dirs["fresh"], ".git", "config"), "[help]\n\tautocorrect = immediate\n")
 	appendFile(t, filepath.Join(f.dirs["main"], ".gitignore"), ".env\n")
+
+	// The user's global config includes a file, as an includeIf setup does;
+	// gh has aliases the user set; main builds an image that leaves .env
+	// out, and feat one that copies only src.
+	appendFile(t, filepath.Join(f.home, ".gitconfig"), "[include]\n\tpath = "+filepath.Join(f.home, "inc.cfg")+"\n")
+	write(t, filepath.Join(f.home, "inc.cfg"), "")
+	write(t, filepath.Join(f.home, ".config", "gh", "config.yml"), `aliases:
+    pm: pr merge --squash
+    rdel: repo delete $1
+    pushx: '!git push --force origin "$1"'
+    co: pr checkout
+`)
+	write(t, filepath.Join(f.dirs["main"], ".dockerignore"), "# local only\n.env\n")
+	write(t, filepath.Join(f.dirs["main"], "Dockerfile"), "FROM alpine\nCOPY . /app\nRUN --mount=type=bind,target=/w ls /w\n")
+	write(t, filepath.Join(f.dirs["feat"], "src", "Dockerfile"), "FROM alpine\nCOPY main.go /app/\n")
 }
 
 func appendFile(t testing.TB, p, text string) {
@@ -425,4 +446,316 @@ func allowedGitReview(rs *rowSet) {
 		`GIT_SEQUENCE_EDITOR="sed -i -e 's/^pick/reword/'" git rebase -i HEAD~3`,
 		"EDITOR=vim git status",
 	)
+}
+
+// blockedGitReview2 are the git, GitHub, and ops bypasses a fourth review
+// found.
+func blockedGitReview2(rs *rowSet) {
+	// git runs git-<name> as the builtin <name> (git.c, run_argv).
+	rs.add("", "git",
+		"/opt/git/libexec/git-core/git-push --force origin feat/x", "git push --force",
+		`"$(git --exec-path)/git-reset" --hard`, "git reset --hard",
+	)
+	rs.add("", "secrets", `printf 'protocol=https\nhost=github.com\n\n' | git-credential-manager get`, "stored credentials")
+
+	// help.autocorrect runs the command closest to a mistyped one.
+	rs.add("", "git",
+		"git -c help.autocorrect pshu --force origin feat/x", "help.autocorrect runs the closest one",
+		"git config help.autocorrect immediate && git pshu --force origin feat/x", "help.autocorrect",
+		"git config help.autocorrect 1", "help.autocorrect",
+	)
+
+	// Config and hooks of a git directory not named .git.
+	rs.add("", "self-protection",
+		`git init -q --bare y.git && printf '[alias]\n\tq = !git push --force origin feat/x\n' >> y.git/config && git --git-dir=y.git q`, "a git directory's config",
+		"git init -q --bare y.git && echo x > y.git/hooks/pre-receive", "a git directory's config",
+	)
+
+	// Scripts this command writes, run through git's options and lookups.
+	script := `printf '#!/bin/sh\ngit push --force origin feat/x\n' > x.sh && chmod +x x.sh && `
+	gitZZ := `mkdir -p x && printf '#!/bin/sh\ngit push --force origin feat/x\n' > x/git-zz && chmod +x x/git-zz && `
+	rs.add("", "git",
+		script+"git rebase --exec ./x.sh HEAD~1", "git push --force",
+		script+"GIT_SSH_COMMAND=./x.sh git ls-remote ssh://h/r", "git push --force",
+		script+"git -c diff.external=./x.sh diff", "git push --force",
+		gitZZ+"git --exec-path=x zz", "git push --force",
+		gitZZ+"PATH=$PWD/x:$PATH git zz", "git push --force",
+		"git config core.fsmonitor ./x.sh", "file that can change",
+		"git config core.fsmonitor 'bash x.sh'", "file that can change",
+	)
+
+	// git rm and git mv of the files that enforce the guard.
+	rs.add("", "self-protection",
+		"git rm .claude/settings.json", "git rm deletes .claude/settings.json",
+		"git rm -r .githooks", "git rm deletes .githooks",
+		"git rm --pathspec-from-file=- <<< .claude/settings.json", "git rm deletes .claude/settings.json",
+		"git mv .claude/settings.json x.json", "git mv",
+		"git mv src/main.go .githooks/pre-push", "git mv",
+	)
+
+	// git writes its output files where told.
+	rs.add("", "self-protection",
+		"git log --output=.claude/settings.json", ".claude/settings.json",
+		"git diff --output=.git/hooks/pre-commit", ".git/hooks/pre-commit",
+		"git format-patch -o .githooks HEAD~1", ".githooks",
+		"git archive -o .claude/settings.json HEAD", ".claude/settings.json",
+	)
+
+	// gh runs a browser, editor, or pager, and resolves its aliases.
+	rs.add("", "git",
+		`GH_BROWSER="sh -c 'git push --force origin feat/x'" gh browse`, "git push --force",
+		`BROWSER="sh -c 'git push --force origin feat/x'" gh pr view --web`, "git push --force",
+		"gh pushx feat/x", "git push --force",
+	)
+	rs.add("", "github",
+		`gh config set browser "sh -c 'git push --force origin feat/x'"`, "gh config set browser",
+		"gh config set editor vim", "gh config set editor",
+		"gh pm 1", "gh pr merge",
+		"gh rdel o/r", "gh repo delete",
+		`mkdir -p g && printf 'aliases:\n  pm: pr merge\n' > g/config.yml && GH_CONFIG_DIR=$PWD/g gh pm 1`, "wrote",
+	)
+	rs.add("", "self-protection", `printf 'aliases:\n  pm: pr merge\n' >> ~/.config/gh/config.yml`, "gh's config")
+
+	// Files written in a subshell or a background job count as well.
+	rs.add("", "git", "(mkdir -p x && printf '#!/bin/sh\\ngit push --force origin feat/x\\n' > x/git-zz && chmod +x x/git-zz); git --exec-path=x zz", "git push --force")
+	rs.add("", "github", "mkdir -p g; printf 'aliases:\\n  pm: pr merge\\n' > g/config.yml & wait; GH_CONFIG_DIR=$PWD/g gh pm 1", "wrote")
+	rs.add("ign", "secrets", ": > .gitignore & wait; git stash -u", "secret file")
+
+	// MEDIUM: included configs, exclude pathspecs, attribution, ignore
+	// changes, history, Dockerfiles.
+	rs.add("", "self-protection", `printf '[core]\n\thooksPath = /dev/null\n' >> ~/inc.cfg`, "includes")
+	rs.add("", "git",
+		`git checkout -- ':!x'`, "only excluding pathspecs",
+		`git restore ':^x'`, "only excluding pathspecs",
+		`git restore -- ':(exclude)docs'`, "only excluding pathspecs",
+		`git rm -r ':!x'`, "only excluding pathspecs",
+		"git fetch -f . HEAD:main", "force-moves the local branch main",
+		"git fetch origin +main:main", "force-moves the local branch main",
+		"git fetch origin '+refs/heads/*:refs/heads/*'", "force-moves",
+		"git update-ref -d refs/heads/feat/x", "deletes the branch",
+		"git update-ref --stdin <<< 'delete refs/heads/feat/y'", "deletes the branch",
+	)
+	rs.add("", "attribution",
+		`git -c trailer.co.key=Co-authored-by commit -m x --trailer "co: Claude"`, "",
+		`git commit -m x --trailer "Co-authored-by=Claude <noreply@anthropic.com>"`, "",
+		`git commit-tree HEAD^{tree} -p HEAD -m "Co-authored-by: Claude <noreply@anthropic.com>"`, "",
+		"GIT_AUTHOR_NAME=Claude GIT_AUTHOR_EMAIL=noreply@anthropic.com git commit -m x", "author or committer",
+		"git -c user.email=noreply@anthropic.com commit -m x", "author or committer",
+		"git config user.name Claude", "author or committer",
+		`git commit --author="Claude <noreply@anthropic.com>" -m x`, "",
+		`echo '{"body":"Generated with Claude Code"}' | gh api repos/o/r/issues/1/comments --input -`, "",
+		`echo '{"body":"Generated with \u0043laude Code"}' | gh api repos/o/r/issues/1/comments --input -`, "",
+	)
+	rs.add("ign", "secrets", ": > .gitignore && git stash -u", "secret file")
+	rs.add("", "rm", "rm -rf .git/objects/pack", "the repository's history")
+	rs.add("", "secrets",
+		"docker build --progress=plain -f - . <<< $'FROM alpine\\nCOPY .env /e\\nRUN cat /e'", "secret file .env",
+		"docker build -f - . <<< $'FROM alpine\\nCOPY . /a'", "secret file .env",
+		"docker build -f - . <<< $'FROM alpine\\nCOPY [\".e*\", \"/a/\"]'", "secret file .env",
+		"docker buildx build -f - . <<< $'FROM alpine\\nRUN --mount=type=bind,source=.env,target=/e cat /e'", "secret file .env",
+		"docker build --build-context s=. -f - src <<< $'FROM alpine\\nCOPY --from=s .env /e'", "secret file .env",
+		"docker build --secret id=e,src=.env -t app .", "--secret",
+		"buildah bud -f - . <<< $'FROM alpine\\nADD .env /e'", "secret file .env",
+		"printf 'FROM alpine\\nCOPY .env /e\\n' > Dockerfile && docker build .", "secret file .env",
+		"docker build -f - . <<< $'FROM alpine\\nCOPY $F /e'", "cannot read the source",
+	)
+
+	// LOW: options before the subcommand, hook managers, mounts.
+	rs.add("", "database-reset",
+		"alembic -c alembic.ini downgrade base", "alembic downgrade base",
+		"supabase --workdir x db reset --linked", "supabase db reset",
+		"prisma --schema x migrate reset", "prisma migrate reset",
+	)
+	rs.add("", "self-protection",
+		"lefthook uninstall", "lefthook uninstall",
+		"pre-commit uninstall -t pre-push", "pre-commit uninstall",
+	)
+	rs.add("", "secrets",
+		"docker run --volume ~:/h alpine ls", "cannot read the folder",
+		"docker run -v ~:/h alpine ls", "cannot read the folder",
+	)
+}
+
+// allowedGitReview2 are the everyday commands next to the bypasses a fourth
+// review found.
+func allowedGitReview2(rs *rowSet) {
+	rs.allow("", "git",
+		"git-lfs ls-files",
+		"git config help.autocorrect prompt",
+		"git config help.autocorrect 0",
+		"git -c help.autocorrect=never status",
+		"git config core.fsmonitor true",
+		"git config core.editor vim",
+		"git init -q --bare /tmp/x.git",
+		"echo x > sub/config",
+		"git rm src/main.go",
+		"git rm -r --cached .",
+		"git rm -r src",
+		"git rm -n '*.go'",
+		"git mv src/main.go src/app.go",
+		"git mv docs notes",
+		"git log --output=out.txt",
+		"git diff --output=/tmp/d.patch",
+		"git format-patch -o patches HEAD~1",
+		"git archive -o out.tar HEAD",
+		"git checkout -- src ':!src/app'",
+		"git restore -- src ':(exclude)src/app'",
+		"git fetch origin main:main",
+		"git fetch origin '+refs/heads/*:refs/remotes/origin/*'",
+		"git fetch -f origin feat/y:refs/remotes/origin/feat/y",
+		"git update-ref -d refs/remotes/origin/old",
+	)
+	rs.allow("", "attribution",
+		"git commit -m x --trailer 'Reviewed-by: A Dev <a@example.com>'",
+		"git -c user.name='A Dev' commit -m x",
+		"GIT_AUTHOR_NAME='A Dev' git commit -m x",
+		"git commit-tree HEAD^{tree} -p HEAD -m 'feat: x'",
+		`echo '{"body":"Looks good"}' | gh api repos/o/r/issues/1/comments --input -`,
+	)
+	rs.allow("", "github",
+		"gh pr view",
+		"gh co 12",
+		"gh config get editor",
+		"gh config set git_protocol ssh",
+		"BROWSER=none npm start",
+		"GH_PAGER=cat gh pr list",
+		"echo x > ~/.config/gh/notes.txt",
+	)
+	rs.allow("main", "secrets",
+		"docker build -t app .",
+		"docker buildx build --platform linux/amd64 -t app .",
+		"docker build - < Dockerfile",
+	)
+	rs.allow("", "secrets",
+		"docker build -t app src",
+		"docker build -f - . <<< $'FROM alpine\\nCOPY src /app/src\\nCOPY --from=golang:1 /usr/local/go /go'",
+		"docker run -v ./src:/src alpine ls",
+	)
+	rs.allow("", "database-reset",
+		"alembic -c alembic.ini upgrade head",
+		"alembic -c alembic.ini downgrade -1",
+		"supabase --workdir x db reset",
+		"supabase db push",
+		"prisma migrate dev",
+	)
+	rs.allow("", "self-protection", "lefthook install", "lefthook run pre-commit", "pre-commit run --all-files", "pre-commit install")
+}
+
+// TestGitRmTracked runs git rm and git mv against a real index, where a
+// glob, a magic pathspec, or a folder matches a protected tracked file.
+func TestGitRmTracked(t *testing.T) {
+	t.Parallel()
+
+	f := newFixture(t)
+	dir := f.dirs["main"]
+	write(t, filepath.Join(dir, "conf", ".claude", "settings.json"), "{}\n")
+
+	if out, err := exec.CommandContext(t.Context(), "git", "-C", dir, "add", ".claude", ".githooks", "conf", "src").CombinedOutput(); err != nil {
+		t.Fatalf("git add: %v\n%s", err, out)
+	}
+
+	for _, r := range []struct{ cmd, reason string }{
+		{"git rm '*.json'", "git rm deletes .claude/settings.json"},
+		{"git rm ':(glob)**/pre-commit'", "git rm deletes .githooks/pre-commit"},
+		{"git rm -r conf", "git rm deletes conf/.claude/settings.json"},
+		{"git rm ':(icase)CONF/.CLAUDE/SETTINGS.JSON'", "git rm deletes conf/.claude/settings.json"},
+		{"git mv conf elsewhere", "git mv"},
+		{"cd src && git rm -r ':/conf'", "conf/.claude/settings.json"},
+		{"git rm '*.go'", ""},
+		{"git rm -r src", ""},
+		{"git mv src lib", ""},
+	} {
+		t.Run(r.cmd, func(t *testing.T) {
+			t.Parallel()
+
+			v := guard.Check(t.Context(), r.cmd, guard.Options{Cwd: dir, Home: f.home, Guard: f.guard})
+
+			switch {
+			case r.reason == "" && !v.Allowed:
+				t.Errorf("blocked by [%s] %s, want allowed", v.Family, v.Reason)
+			case r.reason != "" && (v.Family != "self-protection" || !strings.Contains(v.Reason, r.reason)):
+				t.Errorf("got allowed=%v [%s] %q, want [self-protection] containing %q", v.Allowed, v.Family, v.Reason, r.reason)
+			}
+		})
+	}
+
+	// Whenever git itself matches a protected file, git rm is refused: the
+	// guard's loose match may refuse more, never less.
+	protected := []string{".claude/settings.json", ".githooks/pre-commit", "conf/.claude/settings.json"}
+	for _, spec := range []string{
+		"*.json", "**/settings.json", ":(glob)**/*.json", ":(glob)conf/**", ":(icase)*SETTINGS*", "c?nf", "[c]onf",
+		"[[:alpha:]]onf", ":(literal)conf", ":(top).githooks/pre-*", "*/.claude/*", ":(attr:!binary)", ":!src", "\\.githooks",
+	} {
+		t.Run("git rm "+spec, func(t *testing.T) {
+			t.Parallel()
+
+			out, err := exec.CommandContext(t.Context(), "git", "-C", dir, "ls-files", "-z", "--", spec).Output()
+			if err != nil {
+				t.Fatal(err)
+			}
+
+			hit := slices.ContainsFunc(strings.Split(string(out), "\x00"), func(name string) bool { return slices.Contains(protected, name) })
+			if v := guard.Check(t.Context(), "git rm --dry-run '"+spec+"'", guard.Options{Cwd: dir, Home: f.home, Guard: f.guard}); hit && v.Allowed {
+				t.Errorf("allowed, but git matches a protected file:\n%q", out)
+			}
+		})
+	}
+}
+
+// TestLookupsRunNoHooks checks that the git commands the guard runs to look
+// things up do not run the repository's core.fsmonitor hook.
+func TestLookupsRunNoHooks(t *testing.T) {
+	t.Parallel()
+
+	f := newFixture(t)
+	dir := f.dirs["main"]
+	marker := filepath.Join(f.root, "fsmonitor-ran")
+	hook := filepath.Join(f.root, "fsmonitor.sh")
+	write(t, hook, "#!/bin/sh\ntouch "+marker+"\n")
+
+	if err := os.Chmod(hook, 0o755); err != nil {
+		t.Fatal(err)
+	}
+
+	for _, args := range [][]string{{"add", "src"}, {"config", "core.fsmonitor", hook}} {
+		if out, err := exec.CommandContext(t.Context(), "git", append([]string{"-C", dir}, args...)...).CombinedOutput(); err != nil {
+			t.Fatalf("git %v: %v\n%s", args, err, out)
+		}
+	}
+
+	if err := os.Remove(marker); err != nil && !os.IsNotExist(err) {
+		t.Fatal(err)
+	}
+
+	for _, cmd := range []string{"git stash -u", "git rm '*.go'"} {
+		guard.Check(t.Context(), cmd, guard.Options{Cwd: dir, Home: f.home, Guard: f.guard})
+	}
+
+	if _, err := os.Stat(marker); err == nil {
+		t.Error("a git lookup ran core.fsmonitor")
+	}
+}
+
+// TestMountScanBudget checks that a docker mount or build context with more
+// entries than the guard scans is blocked, not let through unread.
+func TestMountScanBudget(t *testing.T) {
+	t.Parallel()
+
+	f := newFixture(t)
+	big := filepath.Join(f.root, "big")
+	write(t, filepath.Join(big, "sub", ".env"), "API_TOKEN=x\n")
+
+	for i := range 20001 {
+		write(t, filepath.Join(big, "f"+strconv.Itoa(i)), "")
+	}
+
+	for _, cmd := range []string{
+		"docker run -v " + big + ":/b alpine ls",
+		"docker build --build-context b=" + big + " -f - . <<< $'FROM alpine\\nCOPY --from=b . /b'",
+	} {
+		v := guard.Check(t.Context(), cmd, guard.Options{Cwd: f.dirs["feat"], Home: f.home, Guard: f.guard})
+		if v.Allowed || v.Family != "secrets" || !strings.Contains(v.Reason, "too large") {
+			t.Errorf("%s: got allowed=%v [%s] %q, want [secrets] too large", cmd, v.Allowed, v.Family, v.Reason)
+		}
+	}
 }

@@ -900,6 +900,10 @@ func programRule(name string) ruleFunc {
 		return (*checker).makefile
 	}
 
+	if strings.HasPrefix(name, "git-") {
+		return (*checker).dashedGit
+	}
+
 	if f := opsRule(name); f != nil {
 		return f
 	}

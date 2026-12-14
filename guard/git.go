@@ -27,19 +27,32 @@ func gitConfigEnv(name string) error {
 	return nil
 }
 
-// commandEnv are variables whose value git, ssh, or another program runs as
-// a shell command. git-difftool--helper evals GIT_DIFFTOOL_EXTCMD, which
-// git difftool -x sets.
+// commandEnv are variables whose value git, gh, ssh, or another program
+// runs as a shell command. git-difftool--helper evals GIT_DIFFTOOL_EXTCMD,
+// which git difftool -x sets, and gh runs GH_BROWSER or BROWSER, GH_EDITOR,
+// and GH_PAGER (gh help environment).
 var commandEnv = []string{
 	"GIT_PAGER", "PAGER", "GIT_SSH_COMMAND", "GIT_SSH", "GIT_EXTERNAL_DIFF", "GIT_EDITOR", "GIT_SEQUENCE_EDITOR",
-	"EDITOR", "VISUAL", "GIT_ASKPASS", "SSH_ASKPASS", "GIT_PROXY_COMMAND", "GIT_DIFFTOOL_EXTCMD",
+	"EDITOR", "VISUAL", "GIT_ASKPASS", "SSH_ASKPASS", "GIT_PROXY_COMMAND", "GIT_DIFFTOOL_EXTCMD", "GH_BROWSER",
+	"BROWSER", "GH_EDITOR", "GH_PAGER",
 }
+
+// identityEnv are the variables that name a commit's author or committer;
+// git takes the address from EMAIL when no other names one
+// (git-commit-tree(1), Commit Information; ident.c).
+var identityEnv = []string{"GIT_AUTHOR_NAME", "GIT_AUTHOR_EMAIL", "GIT_COMMITTER_NAME", "GIT_COMMITTER_EMAIL", "EMAIL"}
 
 // envVar checks a variable a command sets: git config injection is blocked,
 // and a value some program runs as a command is checked as one.
-func (c *checker) envVar(name, value, dir string) error {
+func (c *checker) envVar(name, value, dir string, st *state) error {
 	if err := gitConfigEnv(name); err != nil {
 		return err
+	}
+
+	if slices.Contains(identityEnv, name) {
+		if err := aiIdentity(name, value); err != nil {
+			return err
+		}
 	}
 
 	// GIT_ALLOW_PROTOCOL is a colon-separated list of the protocols git may
@@ -56,13 +69,35 @@ func (c *checker) envVar(name, value, dir string) error {
 		return nil
 	}
 
-	return c.commandValue(name, value, dir)
+	return c.commandValue(name, value, dir, st)
+}
+
+// aiIdentity blocks naming an AI tool as a commit's author or committer.
+func aiIdentity(what, value string) error {
+	name, email, _ := strings.Cut(value, "<")
+	name = strings.Trim(name, " \t'\".,;")
+	email = strings.Trim(email, " \t<>")
+
+	if aiName.MatchString(name) || aiEmail.MatchString(name) || aiEmail.MatchString(email) {
+		return deny(famAttrib, "%s %s makes an AI tool the commit's author or committer; commit as the user", what, value)
+	}
+
+	return nil
+}
+
+// identityKey reports whether a git config key names a commit's author or
+// committer (git-config(1), user.name and author.name).
+func identityKey(key string) bool {
+	section, name, _ := strings.Cut(strings.ToLower(key), ".")
+
+	return (section == "user" || section == "author" || section == "committer") && (name == "name" || name == "email")
 }
 
 // commandValue checks a setting whose value a program runs as a shell
-// command, such as core.pager or GIT_SSH_COMMAND. A leading ! marks a shell
-// command in git's alias and submodule.<name>.update values.
-func (c *checker) commandValue(what, value, dir string) error {
+// command, such as core.pager or GIT_SSH_COMMAND, in a shell that knows the
+// files this command wrote. A leading ! marks a shell command in git's
+// alias and submodule.<name>.update values.
+func (c *checker) commandValue(what, value, dir string, st *state) error {
 	if strings.TrimSpace(value) == unresolved {
 		return deny(famParse, "cannot read the command %s runs", what)
 	}
@@ -72,10 +107,17 @@ func (c *checker) commandValue(what, value, dir string) error {
 		return deny(famAttrib, "the command %s runs credits an AI tool (%s)", what, credit)
 	}
 
-	st := c.start()
-	st.cwd = dir
+	// The program runs as a child process: it sees no shell functions, and
+	// $1 and the rest are its own.
+	sub := st.clone()
+	sub.cwd = dir
+	sub.params, sub.paramsKnown = nil, true
 
-	return c.script(strings.TrimPrefix(strings.TrimSpace(value), "!"), st)
+	for k, fn := range sub.funcs {
+		sub.funcs[k] = function{body: fn.body}
+	}
+
+	return c.script(strings.TrimPrefix(strings.TrimSpace(value), "!"), sub)
 }
 
 // protectedGitKey reports whether setting a git config key can bypass hooks,
@@ -202,6 +244,8 @@ type gitCall struct {
 	args   []field
 	dir    string
 	gitDir string
+	// execPath is the --exec-path=<dir> git looks up git-<name> programs in.
+	execPath string
 	// config holds the -c and --config-env settings as key, value pairs.
 	config [][2]string
 }
@@ -256,6 +300,8 @@ func (g *gitCall) global(name, value string) error {
 		g.dir = absPath(g.dir, value)
 	case "--git-dir":
 		g.gitDir = value
+	case "--exec-path":
+		g.execPath = value
 	case "-c", "--config-env":
 		key, v, err := configSetting("git "+name, value)
 		if err != nil {
@@ -272,9 +318,14 @@ func (g *gitCall) global(name, value string) error {
 	return nil
 }
 
-// configSetting checks a key=value setting git -c or git clone -c makes.
+// configSetting checks a key=value setting git -c or git clone -c makes. A
+// key without "=" has no value, which git reads as true (config.c
+// git_config_parse_parameter; parse.c git_parse_maybe_bool_text).
 func configSetting(what, value string) (string, string, error) {
-	key, v, _ := strings.Cut(value, "=")
+	key, v, hasValue := strings.Cut(value, "=")
+	if !hasValue {
+		v = "true"
+	}
 	if isUnresolved(key) {
 		return key, v, deny(famGit, "cannot read the git config %s sets: %s", what, value)
 	}
@@ -292,6 +343,20 @@ func configSetting(what, value string) (string, string, error) {
 
 // git applies the git rules.
 func (c *checker) git(cmd *command, st *state) error {
+	return c.gitCommand(cmd, st, true)
+}
+
+// dashedGit checks git-<name> as git <name>: git runs a builtin called by
+// its dashed name as the builtin, without aliases (git.c cmd_main,
+// "git-xxxx" is the same as "git xxxx"), and a helper such as
+// git-credential-osxkeychain is what git <name> runs.
+func (c *checker) dashedGit(cmd *command, st *state) error {
+	sub := strings.TrimPrefix(baseName(cmd.args[0].s), "git-")
+
+	return c.gitCommand(cmd.with(slices.Concat([]field{{s: "git"}, {s: sub}}, cmd.args[1:])), st, false)
+}
+
+func (c *checker) gitCommand(cmd *command, st *state, aliases bool) error {
 	g, err := c.gitCall(cmd, st)
 	if err != nil {
 		return err
@@ -309,8 +374,14 @@ func (c *checker) git(cmd *command, st *state) error {
 		return deny(famGit, "cannot read the git subcommand %s", wordText(g.sub))
 	}
 
-	if judged, err := c.gitAlias(g, cmd, st); judged || err != nil {
+	if err := c.gitWrites(g); err != nil {
 		return err
+	}
+
+	if aliases {
+		if judged, err := c.gitAlias(g, cmd, st); judged || err != nil {
+			return err
+		}
 	}
 
 	if f := gitRule(g.sub.s); f != nil {
@@ -329,11 +400,13 @@ func (c *checker) git(cmd *command, st *state) error {
 // command, and the config a new repository gets.
 func (c *checker) gitSetup(g gitCall, cmd *command, st *state) error {
 	for _, kv := range g.config {
-		if commandGitKey(kv[0]) {
-			if err := c.commandValue("git -c "+kv[0], kv[1], g.dir); err != nil {
-				return err
-			}
+		if err := c.configArg("git -c "+kv[0], kv[0], kv[1], g.dir, st, false); err != nil {
+			return err
 		}
+	}
+
+	if err := c.writtenGitDir(g, st); err != nil {
+		return err
 	}
 
 	for _, v := range []string{"HOME", "XDG_CONFIG_HOME"} {
@@ -343,7 +416,7 @@ func (c *checker) gitSetup(g gitCall, cmd *command, st *state) error {
 		}
 	}
 
-	if err := c.gitCommandOptions(g); err != nil {
+	if err := c.gitCommandOptions(g, st); err != nil {
 		return err
 	}
 
@@ -382,17 +455,7 @@ func gitEditor(g gitCall, cmd *command, st *state) error {
 // git_editor). VISUAL and EDITOR are taken even where the user's
 // core.editor would win.
 func commandEditor(g gitCall, cmd *command, st *state) (string, bool) {
-	get := func(name string) (string, bool) {
-		if v, ok := cmd.env[name]; ok {
-			return v, true
-		}
-
-		v, ok := st.vars[name]
-
-		return v, ok
-	}
-
-	if v, ok := get("GIT_EDITOR"); ok {
+	if v, ok := cmdVar(cmd, st, "GIT_EDITOR"); ok {
 		return v, true
 	}
 
@@ -402,11 +465,22 @@ func commandEditor(g gitCall, cmd *command, st *state) (string, bool) {
 		}
 	}
 
-	if v, ok := get("VISUAL"); ok {
+	if v, ok := cmdVar(cmd, st, "VISUAL"); ok {
 		return v, true
 	}
 
-	return get("EDITOR")
+	return cmdVar(cmd, st, "EDITOR")
+}
+
+// cmdVar returns a variable cmd sees: set for the command, or in the shell.
+func cmdVar(cmd *command, st *state, name string) (string, bool) {
+	if v, ok := cmd.env[name]; ok {
+		return v, true
+	}
+
+	v, ok := st.vars[name]
+
+	return v, ok
 }
 
 // editorOpens reports whether git opens the editor on a message:
@@ -460,11 +534,9 @@ func hookSkips(sub string, cmd *command, st *state) error {
 	}
 
 	value := func(name string) string {
-		if v, ok := cmd.env[name]; ok {
-			return v
-		}
+		v, _ := cmdVar(cmd, st, name)
 
-		return st.vars[name]
+		return v
 	}
 
 	switch {
@@ -519,6 +591,12 @@ func gitRule(sub string) gitRuleFunc {
 		return (*checker).gitRunsCommands
 	case "rm":
 		return (*checker).gitRm
+	case "mv":
+		return (*checker).gitMv
+	case "commit-tree":
+		return (*checker).gitCommitTree
+	case "fetch":
+		return (*checker).gitFetch
 	case "add", "update-index", "hash-object":
 		return (*checker).gitAdd
 	case "notes":
@@ -562,7 +640,7 @@ var gitMessageSubs = []string{"commit", "tag", "merge", "notes", "stash", "commi
 
 // gitCommandOptions checks the option values a subcommand runs as commands,
 // and blocks ext:: URLs, which run the command they name.
-func (c *checker) gitCommandOptions(g gitCall) error {
+func (c *checker) gitCommandOptions(g gitCall, st *state) error {
 	if !slices.Contains(gitMessageSubs, g.sub.s) {
 		for _, a := range g.args {
 			if extURL(a.s, g.sub.s == "config") {
@@ -578,7 +656,7 @@ func (c *checker) gitCommandOptions(g gitCall) error {
 
 	args := expandLong(g.args, spec.long)
 	for _, f := range parseArgs(args, optSpec{short: spec.short, long: spec.long}).values(spec.long...) {
-		if err := c.commandValue("git "+g.sub.s+" "+f.name, f.value, g.dir); err != nil {
+		if err := c.commandValue("git "+g.sub.s+" "+f.name, f.value, g.dir, st); err != nil {
 			return err
 		}
 	}
@@ -624,7 +702,7 @@ func (c *checker) gitRunsCommands(g gitCall, cmd *command, st *state) error {
 		if i := slices.Index(args, "foreach"); i >= 0 {
 			rest := slices.DeleteFunc(slices.Clone(args[i+1:]), func(s string) bool { return s == "--recursive" || s == "-q" || s == "--quiet" })
 
-			return c.commandValue("git submodule foreach", strings.Join(rest, " "), g.dir)
+			return c.commandValue("git submodule foreach", strings.Join(rest, " "), g.dir, st)
 		}
 	case "bisect":
 		if len(g.args) > 1 && g.args[0].s == "run" {
@@ -639,7 +717,7 @@ func (c *checker) gitRunsCommands(g gitCall, cmd *command, st *state) error {
 		}})
 		for _, f := range a.flags {
 			if strings.HasSuffix(f.name, "-filter") && f.name != "--subdirectory-filter" {
-				if err := c.commandValue("git filter-branch "+f.name, f.value, g.dir); err != nil {
+				if err := c.commandValue("git filter-branch "+f.name, f.value, g.dir, st); err != nil {
 					return err
 				}
 			}
@@ -668,30 +746,50 @@ func (c *checker) gitUpdateRef(g gitCall, cmd *command, st *state) error {
 		return err
 	}
 
-	for _, words := range records {
-		for _, w := range words {
-			if isProtectedBranch(shortRef(w)) {
-				return deny(famGit, "git update-ref changes the protected branch %s", shortRef(w))
-			}
-		}
-
-		// HEAD stands for the branch it points to, unless --no-deref.
-		if len(words) > 0 && (words[0] == "HEAD" || words[0] == "@") && !a.has("--no-deref") {
-			if b, _, _ := c.branchOf(g.dir, g.gitDir, st); isProtectedBranch(b) {
-				return deny(famGit, "git update-ref %s changes the protected branch %s", words[0], b)
-			}
+	for _, rec := range records {
+		if err := c.updateRefRecord(g, a, rec[0], rec[1:], st); err != nil {
+			return err
 		}
 	}
 
 	return nil
 }
 
-// updateRefRecords returns what git update-ref changes, each a ref and its
-// values: the operands, or with --stdin each line, <command> SP <ref> ...,
-// NUL-separated with -z.
+// updateRefRecord checks one change git update-ref makes: verb, then the
+// ref and its values.
+func (c *checker) updateRefRecord(g gitCall, a argv, verb string, words []string, st *state) error {
+	// Deleting a branch drops its unmerged work, as git branch -D does.
+	if strings.HasSuffix(verb, "delete") && len(words) > 0 && strings.HasPrefix(words[0], "refs/heads/") {
+		return deny(famGit, "git update-ref deletes the branch %s, unmerged work included; use git branch -d", shortRef(words[0]))
+	}
+
+	for _, w := range words {
+		if isProtectedBranch(shortRef(w)) {
+			return deny(famGit, "git update-ref changes the protected branch %s", shortRef(w))
+		}
+	}
+
+	// HEAD stands for the branch it points to, unless --no-deref.
+	if len(words) > 0 && (words[0] == "HEAD" || words[0] == "@") && !a.has("--no-deref") {
+		if b, _, _ := c.branchOf(g.dir, g.gitDir, st); isProtectedBranch(b) {
+			return deny(famGit, "git update-ref %s changes the protected branch %s", words[0], b)
+		}
+	}
+
+	return nil
+}
+
+// updateRefRecords returns what git update-ref changes, each a command, a
+// ref, and its values: the operands, or with --stdin each line, <command>
+// SP <ref> ..., NUL-separated with -z.
 func updateRefRecords(a argv, cmd *command) ([][]string, error) {
 	if !a.has("--stdin") {
-		return [][]string{strs(a.pos)}, nil
+		verb := "update"
+		if a.has("-d") {
+			verb = "delete"
+		}
+
+		return [][]string{append([]string{verb}, strs(a.pos)...)}, nil
 	}
 
 	if cmd.stdin == nil || !cmd.stdin.known {
@@ -702,7 +800,7 @@ func updateRefRecords(a argv, cmd *command) ([][]string, error) {
 
 	for rec := range strings.FieldsFuncSeq(cmd.stdin.text, func(r rune) bool { return r == 0 || r == '\n' }) {
 		if words := strings.Fields(rec); len(words) > 1 {
-			records = append(records, words[1:])
+			records = append(records, words)
 		}
 	}
 
@@ -801,26 +899,6 @@ func (c *checker) gitIndexToTree(g gitCall, _ *command, _ *state) error {
 	return c.checkoutSpecs(g, a.pos)
 }
 
-// gitRm blocks git rm -r of the whole working tree.
-func (c *checker) gitRm(g gitCall, _ *command, _ *state) error {
-	a := parseArgs(g.args, optSpec{long: []string{"--pathspec-from-file"}})
-	if a.has("--cached") || !a.has("-r") {
-		return nil
-	}
-
-	for _, s := range a.pos {
-		if isUnresolved(s.s) {
-			return deny(famGit, "cannot read the path %s that git rm -r deletes", wordText(s))
-		}
-
-		if c.wholeTreeSpec(s.s, g.dir, g.gitDir) {
-			return deny(famGit, "git rm -r %s deletes every tracked file", s.s)
-		}
-	}
-
-	return nil
-}
-
 // gitAdd blocks staging a secret file, which puts it into a commit and into
 // git diff output.
 // gitAdd blocks storing a secret file in git: git add, git update-index
@@ -892,7 +970,7 @@ var gitSpecs = map[string]optSpec{
 	"switch":      {short: "cC", long: []string{"--create", "--force-create", "--orphan", "--conflict"}},
 	"restore":     {short: "s", long: []string{"--source", "--conflict", "--pathspec-from-file"}},
 	"branch":      {short: "ut", long: []string{"--set-upstream-to", "--contains", "--no-contains", "--merged", "--no-merged", "--points-at", "--sort", "--format", "--color"}},
-	"tag":         {short: "mFu", long: []string{"--message", "--file", "--local-user", "--cleanup", "--sort", "--format", "--contains", "--points-at"}},
+	"tag":         {short: "mFu", long: []string{"--message", "--file", "--local-user", "--cleanup", "--sort", "--format", "--contains", "--points-at", "--trailer"}},
 	"config":      {short: "f", long: []string{"--file", "--blob", "--type", "--default", "--comment", "--value"}},
 	"stash":       {short: "m", long: []string{"--message", "--pathspec-from-file"}},
 }
@@ -984,6 +1062,20 @@ func (s *state) repoTop(dir string) (string, bool) {
 	return r.top, ok
 }
 
+// newGitDir remembers the git directory git init or git clone makes outside
+// a .git folder: a bare repository, a mirror, --separate-git-dir, or
+// GIT_DIR (git-init(1), git-clone(1)).
+func (c *checker) newGitDir(g gitCall, a argv, dir string) {
+	switch sep, _ := a.value("--separate-git-dir"); {
+	case a.has("--bare") || g.sub.s == "clone" && a.has("--mirror"):
+		c.gitDirs = append(c.gitDirs, absPath(g.dir, dir))
+	case sep != "":
+		c.gitDirs = append(c.gitDirs, absPath(g.dir, sep))
+	case g.gitDir != "":
+		c.gitDirs = append(c.gitDirs, absPath(g.dir, g.gitDir))
+	}
+}
+
 // trackRepo checks the config git clone or git init writes into the
 // repository it makes, and remembers the repository: its branch, unknown
 // unless given, and whether it has a commit yet.
@@ -1010,10 +1102,8 @@ func (c *checker) trackRepo(g gitCall, st *state) error {
 			return err
 		}
 
-		if commandGitKey(key) {
-			if err := c.commandValue("git clone "+f.name+" "+key, v, g.dir); err != nil {
-				return err
-			}
+		if err := c.configArg("git clone "+f.name+" "+key, key, v, g.dir, st, true); err != nil {
+			return err
 		}
 	}
 
@@ -1034,6 +1124,7 @@ func (c *checker) trackRepo(g gitCall, st *state) error {
 		branch = unresolved
 	}
 
+	c.newGitDir(g, a, dir)
 	st.newRepo(absPath(g.dir, dir), branch, g.sub.s == "clone")
 
 	return nil
@@ -1200,9 +1291,13 @@ func (c *checker) gitCommit(g gitCall, cmd *command, st *state) error {
 		return err
 	}
 
-	for _, t := range a.values("--trailer") {
-		if aiCredit(strings.Replace(t.value, "=", ":", 1)) != "" {
-			return deny(famAttrib, "the commit trailer %q credits an AI tool", t.value)
+	if err := trailerCredit(a.values("--trailer")); err != nil {
+		return err
+	}
+
+	for _, f := range a.values("--author") {
+		if err := aiIdentity("git commit --author", f.value); err != nil {
+			return err
 		}
 	}
 
@@ -1212,6 +1307,63 @@ func (c *checker) gitCommit(g gitCall, cmd *command, st *state) error {
 
 	if top, ok := st.repoTop(g.dir); ok && g.gitDir == "" {
 		st.born[top] = true
+	}
+
+	return nil
+}
+
+// trailerCredit blocks a --trailer whose value is an AI tool, whatever its
+// key: trailer.<alias>.key and a key's prefix can stand for Co-authored-by
+// (git-interpret-trailers(1), trailer.<key-alias>.key; trailer.c
+// token_matches_item).
+func trailerCredit(trailers []flagArg) error {
+	for _, t := range trailers {
+		i := strings.IndexAny(t.value, ":=")
+		if aiCredit(strings.Replace(t.value, "=", ":", 1)) != "" || i >= 0 && aiCredit("Co-authored-by: "+t.value[i+1:]) != "" {
+			return deny(famAttrib, "the trailer %q credits an AI tool", t.value)
+		}
+	}
+
+	return nil
+}
+
+// gitCommitTree checks the message of git commit-tree: -m, -F, or standard
+// input when neither is given (builtin/commit-tree.c).
+func (c *checker) gitCommitTree(g gitCall, cmd *command, st *state) error {
+	a := parseArgs(g.args, optSpec{short: "pmF"})
+
+	files := a.values("-F")
+	if !a.has("-m", "-F") {
+		files = append(files, flagArg{name: "-F", value: "-", hasValue: true})
+	}
+
+	return c.attribution("commit message", g.args, files, g.dir, cmd, st)
+}
+
+// gitFetch blocks git fetch that force-moves a local protected branch: a
+// refspec with + or --force whose destination is one, or a glob over
+// refs/heads (git-fetch(1), <refspec>). Without force, git only
+// fast-forwards it.
+func (c *checker) gitFetch(g gitCall, _ *command, _ *state) error {
+	a := parseArgs(g.args, optSpec{short: "jo", long: []string{
+		"--depth", "--deepen", "--shallow-since", "--shallow-exclude", "--refmap", "--server-option", "--upload-pack",
+		"--jobs", "--negotiation-tip", "--filter", "--submodule-prefix", "--recurse-submodules-default",
+	}})
+	if a.has("--multiple") || len(a.pos) < 2 {
+		return nil
+	}
+
+	force := a.has("-f", "--force")
+
+	for _, spec := range a.pos[1:] {
+		_, dst, ok := strings.Cut(strings.TrimPrefix(spec.s, "+"), ":")
+		if !ok || !force && !strings.HasPrefix(spec.s, "+") {
+			continue
+		}
+
+		if b := shortRef(dst); isProtectedBranch(b) || hasGlob(dst) && strings.HasPrefix(dst, "refs/heads/") {
+			return deny(famGit, "git fetch %s force-moves the local branch %s; fetch into a remote-tracking branch", spec.s, b)
+		}
 	}
 
 	return nil
@@ -1236,7 +1388,7 @@ func (c *checker) gitOnBranch(g gitCall, cmd *command, st *state) error {
 	}
 
 	for _, x := range a.values("-x", "--exec") {
-		if err := c.commandValue("git rebase --exec", x.value, g.dir); err != nil {
+		if err := c.commandValue("git rebase --exec", x.value, g.dir, st); err != nil {
 			return err
 		}
 	}
@@ -1317,18 +1469,30 @@ func (c *checker) gitClean(g gitCall, _ *command, _ *state) error {
 }
 
 // wholeTreeSpec reports whether a pathspec covers the whole working tree or
-// a glob of it.
+// a glob of it. Long magic, as in :(glob), counts as a glob; an excluding
+// pathspec only takes paths away.
 func (c *checker) wholeTreeSpec(spec, dir, gitDir string) bool {
-	s := strings.TrimSuffix(spec, "/")
+	magic, path := pathspecMagic(spec)
+	s := strings.TrimSuffix(path, "/")
 
 	switch {
-	case s == "." || s == "" || s == ":/" || s == ":" || strings.HasPrefix(s, ":("):
+	case slices.Contains(magic, "exclude"):
+		return false
+	case slices.ContainsFunc(magic, func(m string) bool { return m != "top" && m != "literal" }):
+		// glob, icase, and attr magic may match across the tree.
 		return true
-	case hasGlob(s):
+	case s == "." || s == "" || hasGlob(s) && !slices.Contains(magic, "literal"):
 		return true
 	}
 
 	p := absPath(dir, s)
+	if slices.Contains(magic, "top") {
+		p = ""
+		if r, ok := findRepo(dir); ok {
+			p = absPath(r.top, s)
+		}
+	}
+
 	if p == "" || gitDir != "" {
 		return false
 	}
@@ -1386,12 +1550,16 @@ func (c *checker) gitCheckout(g gitCall, _ *command, st *state) error {
 // checkoutSpecs blocks pathspecs that discard changes across the working
 // tree or overwrite the files that enforce the guard.
 func (c *checker) checkoutSpecs(g gitCall, specs []field) error {
+	if allExclude(specs) {
+		return deny(famGit, "git %s with only excluding pathspecs discards changes across the rest of the working tree", g.sub.s)
+	}
+
 	for _, s := range specs {
 		if c.wholeTreeSpec(s.s, g.dir, g.gitDir) {
 			return deny(famGit, "git %s %s discards changes across the working tree", g.sub.s, s.s)
 		}
 
-		if what := c.protected(absPath(g.dir, s.s)); what != "" {
+		if what := c.protected(c.specPath(g, s.s)); what != "" {
 			return deny(famSelf, "git %s %s overwrites %s", g.sub.s, s.s, what)
 		}
 	}
@@ -1459,11 +1627,35 @@ func (c *checker) gitStash(g gitCall, _ *command, st *state) error {
 		if hit, ok := c.reach(top, &treeScan{verb: "git stash --all"}); ok && top != "" {
 			return deny(famSecrets, "git stash --all stores the secret file %s in git; stash without --all, or ask the user", displayPath(g.dir, hit))
 		}
+	case untracked && c.ignoreChanged(g.dir, st):
+		// The ignore rules on disk are not the ones git stash will read.
+		top, _ := st.repoTop(g.dir)
+		if hit, ok := c.reach(top, &treeScan{verb: "git stash --include-untracked"}); ok && top != "" {
+			return deny(famSecrets, "git stash --include-untracked stores the secret file %s in git once this command changed what git ignores; ask the user", displayPath(g.dir, hit))
+		}
 	case untracked:
 		return c.stashUntracked(g, st)
 	}
 
 	return nil
+}
+
+// ignoreChanged reports whether this command wrote a file that says what git
+// ignores in the repository that holds dir: a .gitignore, .git/info/exclude,
+// or the default core.excludesFile (gitignore(5)).
+func (c *checker) ignoreChanged(dir string, st *state) bool {
+	top, _ := st.repoTop(dir)
+
+	for _, p := range c.writtenFiles(st) {
+		switch {
+		case filepath.Base(p) == ".gitignore" && within(p, top),
+			strings.HasSuffix(filepath.ToSlash(p), "/.git/info/exclude"),
+			c.home != "" && p == filepath.Join(c.home, ".config", "git", "ignore"):
+			return true
+		}
+	}
+
+	return false
 }
 
 // stashUntracked blocks git stash --include-untracked when an untracked
@@ -1475,7 +1667,7 @@ func (c *checker) stashUntracked(g gitCall, st *state) error {
 		return nil
 	}
 
-	out, err := c.gitOutput(lookupUntracked, top, "", "for the untracked files git stash --include-untracked stores")
+	out, err := c.gitOutput(gitNeed{kind: lookupUntracked, dir: top}, "for the untracked files git stash --include-untracked stores")
 	if err != nil {
 		return err
 	}
@@ -1526,7 +1718,7 @@ var (
 	configWriteFlags = []string{"--add", "--replace-all", "--unset", "--unset-all", "--rename-section", "--remove-section"}
 )
 
-func (c *checker) gitConfig(g gitCall, cmd *command, _ *state) error {
+func (c *checker) gitConfig(g gitCall, cmd *command, st *state) error {
 	a, err := gitArgs(g)
 	if err != nil {
 		return err
@@ -1570,24 +1762,55 @@ func (c *checker) gitConfig(g gitCall, cmd *command, _ *state) error {
 		return nil
 	}
 
-	if protectedGitKey(keys[0].s) {
-		return deny(famGit, "git config writes %s, which guards hooks and commands", keys[0].s)
+	key := keys[0].s
+	if protectedGitKey(key) {
+		return deny(famGit, "git config writes %s, which guards hooks and commands", key)
 	}
 
-	if len(keys) > 1 && enablesExt(keys[0].s, keys[1].s) {
-		return deny(famGit, "git config %s %s lets an ext:: URL run any command", keys[0].s, keys[1].s)
+	if len(keys) < 2 {
+		return nil
 	}
 
-	if commandGitKey(keys[0].s) && len(keys) > 1 {
-		return c.commandValue("git config "+keys[0].s, keys[1].s, g.dir)
+	value := keys[1].s
+
+	switch {
+	case enablesExt(key, value):
+		return deny(famGit, "git config %s %s lets an ext:: URL run any command", key, value)
+	case strings.EqualFold(key, "help.autocorrect") && autocorrectRuns(value, false):
+		return deny(famGit, "git config help.autocorrect %s makes git run the command closest to a mistyped one; set it to prompt or show", value)
 	}
 
-	return nil
+	return c.configArg("git config "+key, key, value, g.dir, st, true)
+}
+
+// configArg checks a config value this command gives git: an identity, and
+// a command git runs, judged in the command's state and, when saved for
+// later, refused if its program can change after this check.
+func (c *checker) configArg(what, key, value, dir string, st *state, saved bool) error {
+	if identityKey(key) {
+		return aiIdentity(what, value)
+	}
+
+	if !commandGitKey(key) {
+		return nil
+	}
+
+	if saved {
+		if err := c.savedScript(what, value, dir); err != nil {
+			return err
+		}
+	}
+
+	return c.commandValue(what, value, dir, st)
 }
 
 func (c *checker) gitTag(g gitCall, cmd *command, st *state) error {
 	a := parseArgs(g.args, gitSpecs["tag"])
 	if err := c.attribution("tag message", g.args, a.values("-F", "--file"), g.dir, cmd, st); err != nil {
+		return err
+	}
+
+	if err := trailerCredit(a.values("--trailer")); err != nil {
 		return err
 	}
 

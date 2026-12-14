@@ -859,7 +859,7 @@ var prompts = []string{"PS0", "PS1", "PS2", "PS3", "PS4", "PROMPT", "PROMPT2", "
 // bash runs when it reads it as arithmetic, a prompt that runs commands,
 // and PROMPT_COMMAND, which an interactive bash runs before each prompt.
 func (c *checker) setVar(name, value, dir string, st *state) error {
-	if err := c.envVar(name, value, dir); err != nil {
+	if err := c.envVar(name, value, dir, st); err != nil {
 		return err
 	}
 

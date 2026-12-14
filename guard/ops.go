@@ -57,6 +57,26 @@ func opsRule(name string) ruleFunc {
 		return (*checker).database
 	case "pwsh", "powershell":
 		return (*checker).powershell
+	case "lefthook", "pre-commit":
+		return (*checker).hookUninstall
+	}
+
+	return nil
+}
+
+// hookUninstall blocks lefthook uninstall and pre-commit uninstall, which
+// remove the git hooks they installed (lefthook.dev, "lefthook uninstall";
+// pre-commit.com, "pre-commit uninstall").
+func (c *checker) hookUninstall(cmd *command, _ *state) error {
+	name := baseName(cmd.args[0].s)
+
+	sub := parseArgs(cmd.args[1:], optSpec{short: "c", long: []string{"--config", "--hook-type"}}).operand(0)
+	if isUnresolved(sub) {
+		return deny(famSelf, "cannot read the %s subcommand", name)
+	}
+
+	if sub == "uninstall" {
+		return deny(famSelf, "%s uninstall removes the repository's git hooks; ask the user", name)
 	}
 
 	return nil
@@ -312,13 +332,19 @@ var imageSpec = optSpec{short: "sdf", long: []string{
 }}
 
 // images covers the registry writes of crane, skopeo, and buildah.
-func (c *checker) images(cmd *command, _ *state) error {
+func (c *checker) images(cmd *command, st *state) error {
 	name := baseName(cmd.args[0].s)
 	a := parseArgs(cmd.args[1:], imageSpec)
 	sub, sub2 := a.operand(0), a.operand(1)
 
 	if isUnresolved(sub) {
 		return deny(famDeploy, "cannot read the %s subcommand", name)
+	}
+
+	if i := slices.IndexFunc(cmd.args, func(f field) bool { return f.s == sub }); name == "buildah" && (sub == "bud" || sub == "build") {
+		if err := c.imageBuild(name, cmd.args[i+1:], cmd, st); err != nil {
+			return err
+		}
 	}
 
 	dest := ""
@@ -528,6 +554,7 @@ func (c *checker) database(cmd *command, st *state) error {
 		"--username", "--path", "--database", "-path", "-database", "-source",
 	}})
 	sub, sub2 := a.operand(0), a.operand(1)
+	words := strs(a.pos)
 
 	if m := sqlDrop(c.executedSQL(name, sub, sub2, a, cmd, st)); m != "" {
 		return deny(famDatabase, "%s runs %s, which deletes data", name, m)
@@ -542,11 +569,11 @@ func (c *checker) database(cmd *command, st *state) error {
 		return deny(famDatabase, "migrate drop or down deletes data")
 	case name == "prisma" && a.has("--accept-data-loss"):
 		return deny(famDatabase, "prisma --accept-data-loss applies changes that delete data")
-	case name == "prisma" && sub == "migrate" && sub2 == "reset":
+	case name == "prisma" && hasRun(words, "migrate", "reset"):
 		return deny(famDatabase, "prisma migrate reset drops the database")
-	case name == "prisma" && sub == "db" && sub2 == "push" && a.has("--force-reset"):
+	case name == "prisma" && hasRun(words, "db", "push") && a.has("--force-reset"):
 		return deny(famDatabase, "prisma db push --force-reset drops the database")
-	case name == "supabase" && sub == "db" && sub2 == "reset" && a.has("--linked", "--db-url"):
+	case name == "supabase" && hasRun(words, "db", "reset") && a.has("--linked", "--db-url"):
 		return deny(famDatabase, "supabase db reset against a linked or remote database deletes its data")
 	case name == "drizzle-kit" && (strings.HasPrefix(sub, "push") || strings.HasPrefix(sub, "drop")):
 		return deny(famDatabase, "drizzle-kit %s changes the database schema without a migration", sub)
@@ -648,7 +675,7 @@ func frameworkReset(name string, args []string) string {
 	// database (sqlx-cli opt.rs, db is an alias; diesel database --help).
 	pos := slices.DeleteFunc(slices.Clone(args), func(a string) bool { return strings.HasPrefix(a, "-") })
 	switch {
-	case name == "alembic" && slices.Equal(pos, []string{"downgrade", "base"}):
+	case name == "alembic" && hasRun(pos, "downgrade", "base"):
 		return "alembic downgrade base"
 	case (name == "sqlx" || name == "diesel") && len(pos) >= 2 && (pos[0] == "database" || pos[0] == "db" && name == "sqlx") &&
 		(pos[1] == "reset" || pos[1] == "drop"):
@@ -656,6 +683,19 @@ func frameworkReset(name string, args []string) string {
 	}
 
 	return ""
+}
+
+// hasRun reports whether words holds run as consecutive words, as a
+// subcommand path does after global options whose values the guard does
+// not list.
+func hasRun(words []string, run ...string) bool {
+	for i := 0; i+len(run) <= len(words); i++ {
+		if slices.Equal(words[i:i+len(run)], run) {
+			return true
+		}
+	}
+
+	return false
 }
 
 // redis blocks redis-cli commands that delete every key.
@@ -726,6 +766,12 @@ func (c *checker) docker(cmd *command, st *state) error {
 	sub := rest[0].s
 	if isUnresolved(sub) {
 		return deny(famDocker, "cannot read the %s subcommand", name)
+	}
+
+	if b, ok := buildArgs(rest); ok {
+		if err := c.imageBuild(name, b, cmd, st); err != nil {
+			return err
+		}
 	}
 
 	a := parseArgs(rest[1:], optSpec{short: "ftvepwu", long: []string{"--filter", "--tag", "--file", "--platform", "--volume", "--mount", "--env", "--name", "--network", "--user", "--workdir", "--entrypoint"}})
@@ -921,6 +967,12 @@ func mountPaths(flag, value string) (string, string) {
 func (c *checker) secretMount(name, flag, value, dir string) error {
 	src, dst := mountPaths(flag, value)
 
+	// The source may be the home directory: bash expands -v ~:/h, ending
+	// the tilde prefix at the colon (bash(1), "Tilde Expansion").
+	if isUnresolved(src) {
+		return deny(famSecrets, "cannot read the folder %s run %s mounts; name it as a plain path", name, flag)
+	}
+
 	isPath := strings.HasPrefix(src, "/") || strings.HasPrefix(src, ".") || strings.HasPrefix(src, "~")
 	if !isPath || dst == "" || isUnresolved(dst) {
 		return nil
@@ -935,7 +987,12 @@ func (c *checker) secretMount(name, flag, value, dir string) error {
 		return deny(famSecrets, "%s run %s mounts the home directory, secrets included; mount only what the container needs", name, flag)
 	}
 
-	if hit := c.renamedSecret(p, dst); hit != "" {
+	hit, done := c.renamedSecret(p, dst)
+
+	switch {
+	case !done:
+		return deny(famSecrets, "%s run %s mounts %s, too large to check for secret files; mount only what the container needs", name, flag, displayPath(dir, p))
+	case hit != "":
 		return deny(famSecrets, "%s run %s shows the container the secret file %s under another name; ask the user", name, flag, displayPath(dir, hit))
 	}
 
@@ -944,23 +1001,28 @@ func (c *checker) secretMount(name, flag, value, dir string) error {
 
 // renamedSecret returns a secret file at src, or under it, that is no
 // longer secret by name at the matching path under dst. The mount source
-// itself follows symlinks; files inside it are read as they are stored.
-func (c *checker) renamedSecret(src, dst string) string {
+// itself follows symlinks; files inside it are read as they are stored. It
+// reports false when the scan budget runs out first.
+func (c *checker) renamedSecret(src, dst string) (string, bool) {
 	fi, err := os.Stat(src)
 	if err != nil {
-		return ""
+		return "", true
 	}
 
 	if !fi.IsDir() {
 		if c.isSecret(src) && !c.secretPath(dst) {
-			return src
+			return src, true
 		}
 
-		return ""
+		return "", true
 	}
 
 	queue := []string{""}
-	for len(queue) > 0 && c.budget > 0 {
+	for len(queue) > 0 {
+		if c.budget <= 0 {
+			return "", false
+		}
+
 		rel := queue[0]
 		queue = queue[1:]
 
@@ -977,12 +1039,12 @@ func (c *checker) renamedSecret(src, dst string) string {
 			case e.IsDir() && e.Name() != ".git" && e.Name() != "node_modules":
 				queue = append(queue, r)
 			case !e.IsDir() && c.secretPath(filepath.Join(src, r)) && !c.secretPath(path.Join(dst, filepath.ToSlash(r))):
-				return filepath.Join(src, r)
+				return filepath.Join(src, r), true
 			}
 		}
 	}
 
-	return ""
+	return "", true
 }
 
 // hostMount says what a volume or mount gives the container of the host, or

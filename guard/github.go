@@ -2,8 +2,10 @@ package guard
 
 import (
 	"encoding/json/v2"
+	"path/filepath"
 	"regexp"
 	"slices"
+	"strconv"
 	"strings"
 )
 
@@ -118,6 +120,13 @@ var ghBlocked = map[string][]string{
 
 // gh applies the GitHub CLI rules.
 func (c *checker) gh(cmd *command, st *state) error {
+	return c.ghWith(cmd, st, 0)
+}
+
+// maxGHAliases bounds the gh aliases one command expands through.
+const maxGHAliases = 8
+
+func (c *checker) ghWith(cmd *command, st *state, depth int) error {
 	args := cmd.args[1:]
 	a := parseArgs(args, optSpec{short: "R", long: []string{"--repo", "--hostname"}})
 
@@ -126,10 +135,21 @@ func (c *checker) gh(cmd *command, st *state) error {
 		return deny(famGitHub, "cannot read the gh subcommand in %s", strings.Join(strs(a.pos[:min(2, len(a.pos))]), " "))
 	}
 
+	if err := c.ghAlias(a, args, cmd, st, depth); err != nil {
+		return err
+	}
+
 	rest := ghRest(args, group, sub)
 
 	if slices.Contains(ghBlocked[group], sub) {
 		return deny(famGitHub, "gh %s %s changes the repository, its automation, or the account", group, sub)
+	}
+
+	// gh runs the browser, editor, and pager its config names (gh help
+	// environment; gh config set --help).
+	if key := parseArgs(rest, optSpec{short: "h", long: []string{"--host"}}).operand(0); group == "config" && sub == "set" &&
+		slices.Contains([]string{"browser", "editor", "pager"}, key) {
+		return deny(famGitHub, "gh config set %s saves a command gh runs later, out of the guard's sight; set GH_%s on the command instead", key, strings.ToUpper(key))
 	}
 
 	if group == "repo" && sub == "clone" {
@@ -167,6 +187,331 @@ func (c *checker) gh(cmd *command, st *state) error {
 	}
 
 	return nil
+}
+
+// ghAlias checks the command a gh alias stands for. gh adds each alias in
+// its config.yml as a command, unless it would shadow one of gh's own; the
+// rules for the command as written run as well (pkg/cmd/root/root.go and
+// alias.go at gh v2.107.0). An alias runs its expansion with $1… replaced
+// by the arguments, or with them appended, and an expansion that starts
+// with ! runs as sh -c <expansion> -- <arguments>.
+func (c *checker) ghAlias(a argv, args []field, cmd *command, st *state, depth int) error {
+	dir, err := c.ghConfigDir(cmd, st)
+	if err != nil || dir == "" {
+		return err
+	}
+
+	text, found := readSmall(filepath.Join(dir, "config.yml"))
+	if !found {
+		return nil
+	}
+
+	aliases, ok := ghAliases(text)
+	if !ok {
+		return deny(famGitHub, "cannot read the gh aliases in %s; run the command an alias stands for", filepath.Join(dir, "config.yml"))
+	}
+
+	name, rest := ghAliasCall(aliases, a, args)
+	if name == "" {
+		return nil
+	}
+
+	if depth >= maxGHAliases {
+		return deny(famGitHub, "gh %s expands through more than %d aliases", name, maxGHAliases)
+	}
+
+	expansion := aliases[name]
+	if script, shell := strings.CutPrefix(expansion, "!"); shell {
+		params := []field{{s: "sh"}}
+		if len(rest) > 0 {
+			params = append([]field{{s: "--"}}, rest...)
+		}
+
+		return c.nestedScript("gh "+name, script, params, cmd, st, shellMode{child: true})
+	}
+
+	if ghLingering.MatchString(ghFill(expansion, rest)) {
+		// gh stops: the alias needs more arguments than it was given.
+		return nil
+	}
+
+	words, read := ghExpand(expansion, rest)
+	if !read {
+		return deny(famGitHub, "cannot read the command the gh alias %s stands for: %s", name, expansion)
+	}
+
+	return c.ghWith(cmd.with(slices.Concat([]field{{s: "gh"}}, words)), st, depth+1)
+}
+
+// ghAliasCall returns the alias the command's leading words name, the
+// longest when names nest, and the arguments after it, or "".
+func ghAliasCall(aliases map[string]string, a argv, args []field) (string, []field) {
+	name, n := "", 0
+
+	for k := range aliases {
+		words, ok := splitCmdline(strings.TrimSpace(k))
+		if ok && len(words) > n && len(words) <= len(a.pos) && slices.EqualFunc(words, a.pos[:len(words)], func(x, y field) bool { return x.s == y.s }) {
+			name, n = k, len(words)
+		}
+	}
+
+	for i, seen := 0, 0; i < len(args) && n > 0; i++ {
+		if args[i].s == a.pos[seen].s {
+			if seen++; seen == n {
+				return name, args[i+1:]
+			}
+		}
+	}
+
+	return name, nil
+}
+
+// ghLingering matches a $N an alias's arguments did not fill.
+var ghLingering = regexp.MustCompile(`\$\d`)
+
+// ghExpand expands a gh alias as gh's expandAlias does, splitting it into
+// words with the quotes and backslashes google/shlex reads; a word that
+// starts with # starts a comment.
+func ghExpand(expansion string, args []field) ([]field, bool) {
+	extra := args[ghFilled(expansion, args):]
+	expansion = ghFill(expansion, args)
+
+	words, ok := splitCmdline(strings.TrimSpace(expansion))
+	if !ok {
+		return nil, false
+	}
+
+	if i := slices.IndexFunc(words, func(w field) bool { return strings.HasPrefix(w.s, "#") }); i >= 0 {
+		if strings.Contains(expansion, "\n") {
+			// The comment ends at the line's end; the guard's split
+			// does not see lines, so let the caller refuse it.
+			return nil, false
+		}
+
+		words = words[:i]
+	}
+
+	return slices.Concat(words, extra), true
+}
+
+// ghFilled returns how many arguments gh puts into $1… before the
+// expansion has no $ left; gh appends the rest.
+func ghFilled(expansion string, args []field) int {
+	for i, a := range args {
+		if !strings.Contains(expansion, "$") {
+			return i
+		}
+
+		expansion = strings.ReplaceAll(expansion, "$"+strconv.Itoa(i+1), a.s)
+	}
+
+	return len(args)
+}
+
+// ghFill replaces $1… in a gh alias with its arguments.
+func ghFill(expansion string, args []field) string {
+	for i, a := range args[:ghFilled(expansion, args)] {
+		expansion = strings.ReplaceAll(expansion, "$"+strconv.Itoa(i+1), a.s)
+	}
+
+	return expansion
+}
+
+// ghConfigDir returns the folder gh reads config.yml from: GH_CONFIG_DIR,
+// $XDG_CONFIG_HOME/gh, or ~/.config/gh (go-gh v2.17.1 pkg/config
+// ConfigDir). It blocks a folder this command wrote into, whose aliases,
+// browser, editor, and pager the guard cannot check, or one it cannot
+// read.
+func (c *checker) ghConfigDir(cmd *command, st *state) (string, error) {
+	look := func(name string) string {
+		if v, ok := cmdVar(cmd, st, name); ok {
+			return v
+		}
+
+		return c.getenv(name)
+	}
+
+	dir := ""
+
+	switch {
+	case look("GH_CONFIG_DIR") != "":
+		dir = look("GH_CONFIG_DIR")
+	case look("XDG_CONFIG_HOME") != "":
+		dir = filepath.Join(look("XDG_CONFIG_HOME"), "gh")
+	case c.home != "":
+		dir = filepath.Join(c.home, ".config", "gh")
+	}
+
+	if isUnresolved(dir) {
+		return "", deny(famGitHub, "cannot read the folder gh reads its config and aliases from")
+	}
+
+	dir = absPath(cmd.dir, dir)
+
+	for _, p := range c.writtenFiles(st) {
+		if within(p, dir) {
+			return "", deny(famGitHub, "gh reads its config and aliases from %s, which this command wrote; ask the user", displayPath(cmd.dir, dir))
+		}
+	}
+
+	return dir, nil
+}
+
+// ghConfigFile reports whether p is a config.yml gh reads its aliases and
+// the browser, editor, and pager it runs from.
+func (c *checker) ghConfigFile(p string) bool {
+	if filepath.Base(p) != "config.yml" {
+		return false
+	}
+
+	var dirs []string
+	if d := c.getenv("GH_CONFIG_DIR"); d != "" {
+		dirs = append(dirs, d)
+	}
+
+	if x := c.getenv("XDG_CONFIG_HOME"); x != "" {
+		dirs = append(dirs, filepath.Join(x, "gh"))
+	}
+
+	if c.home != "" {
+		dirs = append(dirs, filepath.Join(c.home, ".config", "gh"))
+	}
+
+	return slices.ContainsFunc(dirs, func(d string) bool { return filepath.Dir(p) == absPath(c.cwd, d) })
+}
+
+// ghAliases reads the aliases map of gh's config.yml in the form gh writes
+// it: aliases: at the left edge, then one name: expansion per line, all
+// indented alike, plain or quoted. It reports false for YAML it does not
+// read, such as a flow map or a block scalar.
+func ghAliases(text string) (map[string]string, bool) {
+	out := map[string]string{}
+	in, indent := false, ""
+
+	for line := range strings.SplitSeq(text, "\n") {
+		line = strings.TrimRight(line, "\r")
+
+		trimmed := strings.TrimSpace(line)
+		if trimmed == "" || strings.HasPrefix(trimmed, "#") {
+			continue
+		}
+
+		lead := line[:len(line)-len(strings.TrimLeft(line, " \t"))]
+		if lead == "" {
+			key, value, _ := strings.Cut(line, ":")
+			in = strings.Trim(strings.TrimSpace(key), `'"`) == "aliases"
+
+			if v := strings.TrimSpace(value); in && v != "" && v != "{}" && !strings.HasPrefix(v, "#") {
+				return nil, false
+			}
+
+			indent = ""
+
+			continue
+		}
+
+		if !in {
+			continue
+		}
+
+		if indent == "" {
+			indent = lead
+		}
+
+		key, value, ok := yamlKey(trimmed)
+		if lead != indent || !ok {
+			return nil, false
+		}
+
+		v, ok := yamlScalar(value)
+		if !ok {
+			return nil, false
+		}
+
+		out[key] = v
+	}
+
+	return out, true
+}
+
+// yamlKey splits a name: value line whose name may be quoted.
+func yamlKey(line string) (string, string, bool) {
+	if q := line[0]; q == '\'' || q == '"' {
+		end := strings.IndexByte(line[1:], q)
+		if end < 0 || !strings.HasPrefix(line[end+2:], ":") || q == '"' && strings.Contains(line[1:end+1], `\`) {
+			return "", "", false
+		}
+
+		return line[1 : end+1], line[end+3:], true
+	}
+
+	key, value, ok := strings.Cut(line, ": ")
+	if !ok {
+		key, ok = strings.CutSuffix(line, ":")
+	}
+
+	return strings.TrimSpace(key), value, ok
+}
+
+// yamlScalar reads a one-line YAML value: plain, up to a comment, or in
+// single or double quotes.
+func yamlScalar(v string) (string, bool) {
+	v = strings.TrimSpace(v)
+	if v == "" {
+		return "", true
+	}
+
+	switch v[0] {
+	case '\'':
+		var b strings.Builder
+
+		for i := 1; i < len(v); i++ {
+			switch {
+			case v[i] != '\'':
+				b.WriteByte(v[i])
+			case i+1 < len(v) && v[i+1] == '\'':
+				b.WriteByte('\'')
+				i++
+			default:
+				return b.String(), yamlRest(v[i+1:])
+			}
+		}
+
+		return "", false
+	case '"':
+		var b strings.Builder
+
+		for i := 1; i < len(v); i++ {
+			switch ch := v[i]; {
+			case ch == '"':
+				return b.String(), yamlRest(v[i+1:])
+			case ch != '\\':
+				b.WriteByte(ch)
+			case i+1 < len(v) && strings.IndexByte(`"\/`, v[i+1]) >= 0:
+				b.WriteByte(v[i+1])
+				i++
+			default:
+				return "", false
+			}
+		}
+
+		return "", false
+	case '|', '>', '[', '{', '!', '&', '*', '%', '@', '`':
+		return "", false
+	}
+
+	if i := strings.Index(v, " #"); i >= 0 {
+		v = v[:i]
+	}
+
+	return strings.TrimSpace(v), true
+}
+
+// yamlRest reports whether only a comment follows a quoted YAML value.
+func yamlRest(s string) bool {
+	s = strings.TrimSpace(s)
+
+	return s == "" || strings.HasPrefix(s, "#")
 }
 
 // ghRest returns the arguments after gh's group and subcommand words.
@@ -347,9 +692,41 @@ func (c *checker) ghAPITexts(fields, inputs []flagArg, cmd *command, st *state) 
 		}
 
 		texts = append(texts, text)
+		texts = append(texts, jsonStrings(text)...)
 	}
 
 	return texts, nil
+}
+
+// jsonStrings returns the strings in a JSON document, decoded, so that a
+// body's escaped newlines and quotes read as text.
+func jsonStrings(text string) []string {
+	var doc any
+	if err := json.Unmarshal([]byte(text), &doc); err != nil {
+		return nil
+	}
+
+	var out []string
+
+	var walk func(any)
+	walk = func(v any) {
+		switch v := v.(type) {
+		case string:
+			out = append(out, v)
+		case []any:
+			for _, e := range v {
+				walk(e)
+			}
+		case map[string]any:
+			for _, e := range v {
+				walk(e)
+			}
+		}
+	}
+
+	walk(doc)
+
+	return out
 }
 
 func ghGraphQL(texts []string) error {

@@ -276,6 +276,12 @@ func (c *checker) protectedPath(p string) string {
 		return "Claude Code managed settings"
 	case base == ".codex" || ((parent == ".codex" || strings.HasPrefix(slash, "/etc/codex/")) && slices.Contains([]string{"hooks.json", "config.toml", "requirements.toml"}, base)):
 		return "Codex hook config"
+	case c.gitDirFile(p):
+		return "a git directory's config, hooks, or refs"
+	case c.includedConfig(p):
+		return "a file the git config includes"
+	case c.ghConfigFile(p):
+		return "gh's config and aliases"
 	}
 
 	return ""
@@ -668,13 +674,20 @@ func (c *checker) hooksPathDirs(dir string) []string {
 	}
 
 	files = append(files, "/etc/gitconfig")
+	configs, depth := len(files), map[string]int{}
 
 	var dirs []string
 
-	for _, f := range files {
-		text, ok := readSmall(f)
+	for i := 0; i < len(files); i++ {
+		text, ok := readSmall(files[i])
 		if !ok {
 			continue
+		}
+
+		for _, inc := range c.includePaths(files[i], text, depth[files[i]]) {
+			if !slices.Contains(files, inc) {
+				files, depth[inc] = append(files, inc), depth[files[i]]+1
+			}
 		}
 
 		for _, v := range gitConfigValues(text, "core", "hookspath") {
@@ -691,6 +704,7 @@ func (c *checker) hooksPathDirs(dir string) []string {
 	}
 
 	c.hookDirs[dir] = dirs
+	c.includes[dir] = files[configs:]
 
 	return dirs
 }

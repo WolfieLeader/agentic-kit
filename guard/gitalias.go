@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"errors"
+	"maps"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -61,6 +62,7 @@ const (
 	lookupAliases   = "aliases"
 	lookupCommands  = "commands"
 	lookupUntracked = "untracked"
+	lookupTracked   = "tracked"
 )
 
 // gitNeed asks Check to run a git lookup in dir and walk the command again.
@@ -70,7 +72,9 @@ type gitNeed struct {
 
 func (n *gitNeed) Error() string { return "the guard has to ask git first" }
 
-func (n *gitNeed) id() string { return n.kind + "\x00" + n.dir + "\x00" + n.gitDir }
+func (n *gitNeed) id() string {
+	return n.kind + "\x00" + n.dir + "\x00" + n.gitDir
+}
 
 // maxGitLookups bounds the git commands one hook call runs.
 const maxGitLookups = 4
@@ -86,11 +90,16 @@ func (l *gitLookup) fetch(ctx context.Context, n *gitNeed, home string) error {
 
 	var cmd *exec.Cmd
 
+	// Reading the index runs core.fsmonitor when it names a hook
+	// (read-cache.c:1980 and fsmonitor.c:792-822 at git v2.56.1); the
+	// guard's own lookups run nothing.
 	switch n.kind {
 	case lookupCommands:
 		cmd = exec.CommandContext(ctx, "git", "--list-cmds=main,others")
 	case lookupUntracked:
-		cmd = exec.CommandContext(ctx, "git", "ls-files", "-z", "--others", "--exclude-standard")
+		cmd = exec.CommandContext(ctx, "git", "-c", "core.fsmonitor=false", "ls-files", "-z", "--others", "--exclude-standard")
+	case lookupTracked:
+		cmd = exec.CommandContext(ctx, "git", "-c", "core.fsmonitor=false", "ls-files", "-z", "--cached")
 	default:
 		cmd = exec.CommandContext(ctx, "git", "config", "-z", "--get-regexp", `^(alias\..+|help\.autocorrect)$`)
 	}
@@ -111,10 +120,10 @@ func (l *gitLookup) fetch(ctx context.Context, n *gitNeed, home string) error {
 	return nil
 }
 
-// gitOutput returns what git printed for a lookup in dir, or a *gitNeed
-// that has Check run it. what describes the lookup in a block.
-func (c *checker) gitOutput(kind, dir, gitDir, what string) (string, error) {
-	n := &gitNeed{kind: kind, dir: dir, gitDir: gitDir}
+// gitOutput returns what git printed for a lookup, or a *gitNeed that has
+// Check run it. what describes the lookup in a block.
+func (c *checker) gitOutput(need gitNeed, what string) (string, error) {
+	n := &need
 
 	r, ok := c.gitInfo.results[n.id()]
 	switch {
@@ -144,8 +153,21 @@ func (c *checker) gitAlias(g gitCall, cmd *command, st *state) (bool, error) {
 		return false, nil
 	}
 
-	if _, err := exec.LookPath("git-" + sub); err == nil && !deprecated {
-		return false, nil
+	if !deprecated {
+		p, err := c.gitExternal(sub, g, cmd, st)
+
+		switch {
+		case err != nil:
+			return true, err
+		case p == "":
+		case c.wrote(p, st):
+			// git runs the program this command wrote.
+			_, err := c.run(cmd.with(slices.Concat([]field{{s: p}}, g.args)), st.clone())
+
+			return true, err
+		default:
+			return false, nil
+		}
 	}
 
 	if slices.Contains(c.gitInfo.chain, sub) {
@@ -195,11 +217,73 @@ func (c *checker) gitAlias(g gitCall, cmd *command, st *state) (bool, error) {
 	return true, c.git(cmd.with(args), st)
 }
 
+// gitExternal finds the git-<sub> program git runs for sub: in the exec
+// path, then in PATH, which git puts after it (git.c execv_dashed_external;
+// exec-cmd.c setup_path), as this command sets them. It returns "" when
+// there is none, and blocks when a part of the path it cannot read may
+// hold one this command wrote.
+func (c *checker) gitExternal(sub string, g gitCall, cmd *command, st *state) (string, error) {
+	name := "git-" + sub
+	execPath, set := cmdVar(cmd, st, "GIT_EXEC_PATH")
+	if g.execPath != "" {
+		execPath, set = g.execPath, true
+	}
+
+	path, ok := cmdVar(cmd, st, "PATH")
+	if !ok {
+		path = c.getenv("PATH")
+	}
+
+	var dirs []string
+	if set {
+		dirs = append(dirs, execPath)
+	}
+
+	dirs = append(dirs, filepath.SplitList(path)...)
+
+	for _, d := range dirs {
+		if isUnresolved(d) {
+			for _, p := range c.writtenFiles(st) {
+				if filepath.Base(p) == name {
+					return "", deny(famGit, "cannot read the path git looks up %s in, and this command wrote one", name)
+				}
+			}
+
+			continue
+		}
+
+		p := absPath(cmd.dir, filepath.Join(d, name))
+		if c.wrote(p, st) {
+			return p, nil
+		}
+
+		if fi, err := os.Stat(p); err == nil && fi.Mode().IsRegular() && fi.Mode()&0o111 != 0 {
+			return p, nil
+		}
+	}
+
+	return "", nil
+}
+
+// hasFile reports whether this command wrote p.
+// writtenFiles returns the files this command wrote earlier, in this shell,
+// a subshell, a pipeline stage, a background job, or a child shell.
+func (c *checker) writtenFiles(st *state) []string {
+	out := slices.Collect(maps.Keys(st.files))
+
+	return slices.AppendSeq(out, maps.Keys(c.writes))
+}
+
+// wrote reports whether this command wrote p earlier.
+func (c *checker) wrote(p string, st *state) bool {
+	return len(c.versions(p, st)) > 0
+}
+
 // autocorrect blocks a subcommand that is neither a git command nor an
 // alias while help.autocorrect would run the closest one (help.c
 // help_unknown_cmd), unless a git-<name> program answers to it.
 func (c *checker) autocorrect(sub string) error {
-	out, err := c.gitOutput(lookupCommands, c.cwd, "", "for its commands to check git "+sub)
+	out, err := c.gitOutput(gitNeed{kind: lookupCommands, dir: c.cwd}, "for its commands to check git "+sub)
 	if err != nil {
 		return err
 	}
@@ -240,8 +324,7 @@ func aliasText(entries []configEntry, name string) (string, bool) {
 }
 
 // autocorrects reports whether help.autocorrect makes git run the command
-// closest to an unknown one: true, immediate, or a number of tenths of a
-// second other than 0 (help.c parse_autocorrect; prompt asks a terminal).
+// closest to an unknown one, with the last setting winning.
 func autocorrects(entries []configEntry, overrides [][2]string) bool {
 	value, bare := "0", false
 
@@ -257,6 +340,14 @@ func autocorrects(entries []configEntry, overrides [][2]string) bool {
 		}
 	}
 
+	return autocorrectRuns(value, bare)
+}
+
+// autocorrectRuns reports whether a help.autocorrect value runs the guessed
+// command: a key with no value, true, immediate, or a number of tenths of a
+// second other than 0 (help.c parse_autocorrect and git_unknown_cmd_config;
+// prompt asks a terminal, and git has none here).
+func autocorrectRuns(value string, bare bool) bool {
 	if bare {
 		return true
 	}
@@ -334,7 +425,7 @@ func (c *checker) aliasConfig(g gitCall) ([]configEntry, error) {
 		gitDir = absPath(g.dir, g.gitDir)
 	}
 
-	out, err := c.gitOutput(lookupAliases, dir, gitDir, "for the aliases to check git "+g.sub.s)
+	out, err := c.gitOutput(gitNeed{kind: lookupAliases, dir: dir, gitDir: gitDir}, "for the aliases to check git "+g.sub.s)
 	if err != nil {
 		return nil, err
 	}

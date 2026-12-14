@@ -238,6 +238,12 @@ type checker struct {
 	// scripts counts the scripts written earlier being run, to bound a
 	// script that runs itself.
 	scripts int
+	// gitDirs are the git directories outside a .git folder that this
+	// command makes.
+	gitDirs []string
+	// includes holds the files the git config includes, by the directory
+	// whose config hooksPathDirs read.
+	includes map[string][]string
 }
 
 const (
@@ -251,7 +257,8 @@ func newChecker(opts Options) *checker {
 	c := &checker{
 		cwd: opts.Cwd, home: opts.Home, calls: map[string]int{}, expanding: map[string]bool{}, budget: scanBudget,
 		startup: opts.Startup, hookDirs: map[string][]string{}, real: map[string]string{}, gitInfo: &gitLookup{},
-		writes: map[string][]stream{},
+		writes:   map[string][]stream{},
+		includes: map[string][]string{},
 	}
 
 	if c.cwd == "" {

@@ -984,7 +984,7 @@ func (c *checker) wholeTree(p, dir string) string {
 		return "the working directory or a parent of it"
 	case filepath.Base(p) == ".git":
 		return "the repository's .git directory"
-	case filepath.Base(parent) == ".git" && (filepath.Base(p) == "objects" || filepath.Base(p) == "refs"):
+	case filepath.Base(parent) == ".git" && filepath.Base(p) == "refs", strings.Contains(filepath.ToSlash(p)+"/", "/.git/objects/"):
 		return "the repository's history"
 	case filepath.Dir(parent) == "/" && !slices.Contains(scratchRoots, filepath.Base(parent)):
 		return "a system directory"

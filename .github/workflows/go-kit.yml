@@ -45,6 +45,10 @@ jobs:
           kit check -fast
           go mod tidy -diff
           go test -race -count=1 -shuffle=on ./...
+      # The guard's startup tests run zsh, Claude Code's usual shell; the
+      # runner image has bash only.
+      - name: Install zsh
+        run: sudo apt-get update -qq && sudo apt-get install -y -qq --no-install-recommends zsh
       - name: Check guard module
         working-directory: guard
         run: |

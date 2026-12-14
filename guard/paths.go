@@ -262,6 +262,9 @@ func (c *checker) protectedPath(p string) string {
 		return "git hooks"
 	case strings.Contains(slash, "/.git/") && (base == "config" || base == "config.worktree"):
 		return "the repository's git config"
+	case strings.Contains(slash, "/.git/") && (base == "HEAD" || base == "packed-refs") || strings.Contains(slash+"/", "/.git/refs/"):
+		// The guard reads the current branch from HEAD and the refs.
+		return "the repository's HEAD and branches"
 	case c.home != "" && (p == filepath.Join(c.home, ".gitconfig") || p == filepath.Join(c.home, ".config", "git", "config")),
 		p == "/etc/gitconfig":
 		return "the global git config"

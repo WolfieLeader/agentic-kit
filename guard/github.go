@@ -55,6 +55,10 @@ func (c *checker) attribution(kind string, args []field, files []flagArg, dir st
 	}
 
 	for _, f := range files {
+		if hit, ok := c.secretArg(dir, f.value); ok && f.value != "-" {
+			return deny(famSecrets, "the %s comes from the secret file %s; keep it out of git or ask the user", kind, hit)
+		}
+
 		text, ok := c.textFile(f.value, dir, cmd, st)
 		if !ok {
 			return deny(famAttrib, "cannot read the %s file %s", kind, f.value)
@@ -103,6 +107,10 @@ var ghBlocked = map[string][]string{
 	"ssh-key":   {"add", "delete"},
 	"gpg-key":   {"add", "delete"},
 	"secret":    {"set", "delete", "remove"},
+	"project":   {"delete", "field-delete", "item-delete"},
+	"cache":     {"delete"},
+	"codespace": {"delete"},
+	"cs":        {"delete"},
 	"variable":  {"set", "delete", "remove"},
 	"release":   {"create", "delete", "edit", "upload", "delete-asset"},
 	"alias":     {"set", "import"},

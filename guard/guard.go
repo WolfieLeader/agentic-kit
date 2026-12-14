@@ -13,6 +13,7 @@
 package guard
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"os"
@@ -79,8 +80,9 @@ const (
 )
 
 // Check parses command and decides whether it may run in the directory and
-// for the user that opts describe.
-func Check(command string, opts Options) (v Verdict) {
+// for the user that opts describe. ctx bounds the git commands it runs to
+// read git aliases.
+func Check(ctx context.Context, command string, opts Options) (v Verdict) {
 	defer func() {
 		if r := recover(); r != nil {
 			v = Verdict{Family: famInternal, Reason: oneLine(fmt.Sprintf("internal error while checking the command: %v", r))}
@@ -91,8 +93,29 @@ func Check(command string, opts Options) (v Verdict) {
 		opts.Startup = opts.Startup.claudeCode()
 	}
 
+	looked := &gitLookup{}
+
+	for {
+		c, err := checkShell(command, opts, looked)
+
+		need, ok := errors.AsType[*gitNeed](err)
+		if !ok {
+			return verdict(err)
+		}
+
+		if err := looked.fetch(ctx, need, c.home); err != nil {
+			return verdict(err)
+		}
+	}
+}
+
+// checkShell walks command once, and again as the system grep when the
+// command may replace Claude Code's grep. A *gitNeed error asks the caller
+// to run a git command and walk again.
+func checkShell(command string, opts Options, looked *gitLookup) (*checker, error) {
 	c := newChecker(opts)
 	c.ugrepShell = opts.ClaudeCodeShell
+	c.gitInfo = looked
 	err := c.script(command, c.start())
 
 	if c.ugrepUsed && c.grepChanged {
@@ -100,10 +123,11 @@ func Check(command string, opts Options) (v Verdict) {
 		// first pass let through runs again, as in a loop: check it as the
 		// system grep.
 		c = newChecker(opts)
+		c.gitInfo = looked
 		err = c.script(command, c.start())
 	}
 
-	return verdict(err)
+	return c, err
 }
 
 // CheckFile decides whether a file tool, such as Read, Edit, Write,
@@ -205,6 +229,8 @@ type checker struct {
 	// the paths resolve has resolved.
 	hookDirs map[string][]string
 	real     map[string]string
+	// gitInfo holds what the guard learned from git.
+	gitInfo *gitLookup
 }
 
 const (
@@ -217,7 +243,7 @@ const (
 func newChecker(opts Options) *checker {
 	c := &checker{
 		cwd: opts.Cwd, home: opts.Home, calls: map[string]int{}, expanding: map[string]bool{}, budget: scanBudget,
-		startup: opts.Startup, hookDirs: map[string][]string{}, real: map[string]string{},
+		startup: opts.Startup, hookDirs: map[string][]string{}, real: map[string]string{}, gitInfo: &gitLookup{},
 	}
 
 	if c.cwd == "" {

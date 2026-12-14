@@ -103,14 +103,14 @@ func TestStartup(t *testing.T) {
 			}
 
 			for _, r := range blocked {
-				v := guard.Check(f.expand(r.cmd), guard.Options{Cwd: f.dirs["feat"], Home: f.home, Guard: f.guard, Startup: s})
+				v := guard.Check(t.Context(), f.expand(r.cmd), guard.Options{Cwd: f.dirs["feat"], Home: f.home, Guard: f.guard, Startup: s})
 				if v.Allowed || v.Family != r.family || !strings.Contains(v.Reason, r.reason) {
 					t.Errorf("%s: got %+v, want %s block with %q", r.cmd, v, r.family, r.reason)
 				}
 			}
 
 			for _, cmd := range []string{"gst", "ll", "ls src", "cd src && ls", "ggf() { echo; }; ggf"} {
-				if v := guard.Check(cmd, guard.Options{Cwd: f.dirs["feat"], Home: f.home, Guard: f.guard, Startup: s}); !v.Allowed {
+				if v := guard.Check(t.Context(), cmd, guard.Options{Cwd: f.dirs["feat"], Home: f.home, Guard: f.guard, Startup: s}); !v.Allowed {
 					t.Errorf("%s: blocked %+v, want allowed", cmd, v)
 				}
 			}
@@ -139,7 +139,7 @@ func TestStartupCache(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	if v := guard.Check("grhh", guard.Options{Startup: s}); v.Allowed {
+	if v := guard.Check(t.Context(), "grhh", guard.Options{Startup: s}); v.Allowed {
 		t.Error("grhh allowed from the saved table, want blocked")
 	}
 
@@ -149,7 +149,7 @@ func TestStartupCache(t *testing.T) {
 	}
 
 	for _, cmd := range []string{"echo > " + quote(saved[0]), "rm -f " + quote(saved[0]), "touch " + quote(cache)} {
-		if v := guard.Check(cmd, guard.Options{Startup: s}); v.Allowed || !strings.Contains(v.Reason, "aliases and functions") {
+		if v := guard.Check(t.Context(), cmd, guard.Options{Startup: s}); v.Allowed || !strings.Contains(v.Reason, "aliases and functions") {
 			t.Errorf("%s: got %+v, want blocked", cmd, v)
 		}
 	}
@@ -194,11 +194,11 @@ func TestStartupFails(t *testing.T) {
 			t.Errorf("%s: took %v", tc.shell, took)
 		}
 
-		if v := guard.Check("git status", guard.Options{Startup: s}); !v.Allowed {
+		if v := guard.Check(t.Context(), "git status", guard.Options{Startup: s}); !v.Allowed {
 			t.Errorf("%s: git status blocked %+v", tc.shell, v)
 		}
 
-		if v := guard.Check("git reset --hard", guard.Options{Startup: s}); v.Allowed {
+		if v := guard.Check(t.Context(), "git reset --hard", guard.Options{Startup: s}); v.Allowed {
 			t.Errorf("%s: git reset --hard allowed", tc.shell)
 		}
 	}

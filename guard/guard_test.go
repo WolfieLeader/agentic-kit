@@ -56,6 +56,7 @@ func newFixture(t testing.TB) *fixture {
 	f.dirs["sub"] = filepath.Join(f.dirs["feat"], "sub")
 	f.dirs["wt"] = f.worktree(t)
 	f.dirs["ign"] = f.ignoring(t)
+	f.gitAliases(t)
 
 	return f
 }
@@ -157,13 +158,13 @@ func (f *fixture) expand(cmd string) string {
 	return strings.NewReplacer("{root}", f.root, "{home}", f.home, "{guard}", f.guard).Replace(cmd)
 }
 
-func (f *fixture) check(r row) guard.Verdict {
+func (f *fixture) check(t testing.TB, r row) guard.Verdict {
 	dir := r.dir
 	if dir == "" {
 		dir = "feat"
 	}
 
-	return guard.Check(f.expand(r.cmd), guard.Options{Cwd: f.dirs[dir], Home: f.home, Guard: f.guard})
+	return guard.Check(t.Context(), f.expand(r.cmd), guard.Options{Cwd: f.dirs[dir], Home: f.home, Guard: f.guard})
 }
 
 // row is one command and what the guard must decide for it.
@@ -183,7 +184,7 @@ func TestBlocked(t *testing.T) {
 		t.Run(r.cmd, func(t *testing.T) {
 			t.Parallel()
 
-			v := f.check(r)
+			v := f.check(t, r)
 			if v.Allowed {
 				t.Fatalf("allowed in %s, want blocked by %s (%q)", dirName(r), r.family, r.reason)
 			}
@@ -204,7 +205,7 @@ func TestAllowed(t *testing.T) {
 		t.Run(r.cmd, func(t *testing.T) {
 			t.Parallel()
 
-			if v := f.check(r); !v.Allowed {
+			if v := f.check(t, r); !v.Allowed {
 				t.Errorf("blocked in %s by [%s] %s, want allowed", dirName(r), v.Family, v.Reason)
 			}
 		})
@@ -285,7 +286,7 @@ func TestWrappedStaysBlocked(t *testing.T) {
 				wrapped := r
 				wrapped.cmd = w.wrap(r.cmd)
 
-				if v := f.check(wrapped); v.Allowed {
+				if v := f.check(t, wrapped); v.Allowed {
 					t.Errorf("%s: allowed %q", w.name, wrapped.cmd)
 				}
 			}
@@ -304,7 +305,7 @@ func TestEchoedStaysAllowed(t *testing.T) {
 		echoed := r
 		echoed.cmd = "echo " + quote(r.cmd)
 
-		if v := f.check(echoed); !v.Allowed {
+		if v := f.check(t, echoed); !v.Allowed {
 			t.Errorf("blocked [%s] %s: %q", v.Family, v.Reason, echoed.cmd)
 		}
 	}
@@ -346,7 +347,7 @@ func TestFIFO(t *testing.T) {
 		cmd += " && git push --force origin feat/x"
 		done := make(chan guard.Verdict, 1)
 
-		go func() { done <- guard.Check(cmd, guard.Options{Cwd: dir, Home: f.home, Guard: f.guard}) }()
+		go func() { done <- guard.Check(t.Context(), cmd, guard.Options{Cwd: dir, Home: f.home, Guard: f.guard}) }()
 
 		select {
 		case v := <-done:
@@ -368,7 +369,7 @@ func FuzzCheck(f *testing.F) {
 
 	f.Fuzz(func(t *testing.T, cmd string) {
 		start := time.Now()
-		v := guard.Check(cmd, guard.Options{Cwd: fx.dirs["feat"], Home: fx.home, Guard: fx.guard})
+		v := guard.Check(t.Context(), cmd, guard.Options{Cwd: fx.dirs["feat"], Home: fx.home, Guard: fx.guard})
 
 		switch {
 		case time.Since(start) > 3*time.Second:
@@ -398,7 +399,7 @@ func BenchmarkCheck(b *testing.B) {
 	for name, cmd := range cases {
 		b.Run(name, func(b *testing.B) {
 			for b.Loop() {
-				if v := guard.Check(cmd, opts); !v.Allowed {
+				if v := guard.Check(b.Context(), cmd, opts); !v.Allowed {
 					b.Fatalf("blocked: %+v", v)
 				}
 			}

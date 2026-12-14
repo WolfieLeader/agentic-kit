@@ -59,7 +59,7 @@ func TestSecretSpellings(t *testing.T) {
 		for _, s := range shell {
 			for _, p := range printers {
 				cmd := p + " " + s
-				if v := guard.Check(cmd, opts); v.Allowed != want || !want && v.Family != "secrets" {
+				if v := guard.Check(t.Context(), cmd, opts); v.Allowed != want || !want && v.Family != "secrets" {
 					t.Errorf("%s: %q gave %+v, want allowed=%v", rel, cmd, v, want)
 				}
 			}
@@ -134,9 +134,12 @@ func fileRows() []fileRow {
 		{tool: "Write", path: "{root}/feat/.githooks/pre-commit", blocked: true, self: true},
 		{tool: "Write", path: "{guard}", blocked: true, self: true},
 		{tool: "Edit", path: "~/.gitconfig", blocked: true, self: true},
+		{tool: "Write", path: "{root}/feat/.git/HEAD", blocked: true, self: true},
+		{tool: "Edit", path: "{root}/feat/.git/refs/heads/main", blocked: true, self: true},
 		{tool: "Write", path: "{root}/feat/.claude/notes.md"},
 		{tool: "Edit", path: "{root}/feat/.claude/commands/review.md"},
 		{tool: "Read", path: "{root}/feat/.git/config"},
+		{tool: "Read", path: "{root}/feat/.git/HEAD"},
 		{tool: "Grep", path: "{root}/feat/.git/hooks"},
 		{tool: "Read", path: "{root}/feat/.env.example"},
 		{tool: "Read", path: "{root}/feat/.env.sample"},
@@ -228,7 +231,7 @@ func TestClaudeCodeGrep(t *testing.T) {
 		t.Run(tc.cmd, func(t *testing.T) {
 			t.Parallel()
 
-			v := guard.Check(tc.cmd, opts)
+			v := guard.Check(t.Context(), tc.cmd, opts)
 
 			family := tc.family
 			if family == "" {
@@ -317,7 +320,7 @@ func TestInheritedConfig(t *testing.T) {
 				return ""
 			}}
 
-			v := guard.Check(f.expand(tc.cmd), opts)
+			v := guard.Check(t.Context(), f.expand(tc.cmd), opts)
 
 			switch {
 			case tc.family == "" && !v.Allowed:
@@ -357,7 +360,7 @@ func TestNestedRepository(t *testing.T) {
 	write(t, filepath.Join(inner, ".env"), fakeEnv)
 
 	opts := guard.Options{Cwd: outer, Home: f.home, Guard: f.guard}
-	if v := guard.Check("rg --hidden TODO vendor", opts); v.Allowed || v.Family != "secrets" {
+	if v := guard.Check(t.Context(), "rg --hidden TODO vendor", opts); v.Allowed || v.Family != "secrets" {
 		t.Errorf("rg: got %+v, want blocked by secrets", v)
 	}
 
@@ -366,7 +369,7 @@ func TestNestedRepository(t *testing.T) {
 	}
 
 	opts.ClaudeCodeShell = true
-	if v := guard.Check("grep -rn TODO .", opts); !v.Allowed {
+	if v := guard.Check(t.Context(), "grep -rn TODO .", opts); !v.Allowed {
 		t.Errorf("Claude Code grep: blocked by [%s] %s, want allowed", v.Family, v.Reason)
 	}
 }
@@ -400,12 +403,12 @@ func TestClaudeCodeGrepAlias(t *testing.T) {
 	}
 
 	opts := guard.Options{Cwd: f.dirs["ign"], Home: f.home, Guard: f.guard, Startup: st, ClaudeCodeShell: true}
-	if v := guard.Check("grep -rn TODO .", opts); !v.Allowed {
+	if v := guard.Check(t.Context(), "grep -rn TODO .", opts); !v.Allowed {
 		t.Errorf("Claude Code: blocked by [%s] %s, want allowed", v.Family, v.Reason)
 	}
 
 	opts.ClaudeCodeShell = false
-	if v := guard.Check("grep -rn TODO .", opts); v.Allowed {
+	if v := guard.Check(t.Context(), "grep -rn TODO .", opts); v.Allowed {
 		t.Error("system grep through the alias: allowed, want blocked")
 	}
 }

@@ -817,6 +817,10 @@ func runnerBin(cmd *command, args []field, spec optSpec) *command {
 		bin = bin[:at]
 	}
 
+	if b, ok := packageBins[bin]; ok {
+		bin = b
+	}
+
 	rest = slices.Clone(rest)
 	rest[0] = field{s: baseName(bin), w: rest[0].w}
 

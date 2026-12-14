@@ -1,6 +1,8 @@
 package guard
 
 import (
+	"os"
+	"path"
 	"path/filepath"
 	"regexp"
 	"slices"
@@ -36,18 +38,22 @@ func opsRule(name string) ruleFunc {
 	switch name {
 	case "terraform", "tofu", "terragrunt":
 		return (*checker).terraform
-	case "helm", "kubectl", "argocd", "oc":
+	case "helm", "kubectl", "kubecolor", "argocd", "oc":
 		return (*checker).cluster
 	case "pulumi", "cdk", "aws", "sam", "serverless", "sls", "sst", "helmfile":
 		return (*checker).cloud
 	case "npm", "pnpm", "yarn", "bun", "cargo", "twine", "uv", "poetry", "gem", "goreleaser", "wrangler", "fly", "flyctl",
-		"vercel", "changeset", "lerna", "firebase", "netlify", "jsr", "semantic-release", "mvn", "mvnw", "gradle", "gradlew",
-		"dotnet":
+		"vercel", "changeset", "lerna", "firebase", "netlify", "ntl", "jsr", "semantic-release", "mvn", "mvnw", "gradle",
+		"gradlew", "dotnet":
 		return (*checker).publish
+	case "buildah", "skopeo", "crane":
+		return (*checker).images
 	case "docker", "podman", "docker-compose", "podman-compose", "nerdctl":
 		return (*checker).docker
 	case "dropdb", "psql", "mysql", "mariadb", "prisma", "supabase", "drizzle-kit", "goose", "pg_restore", "mysqladmin",
-		"migrate", "redis-cli", "sqlite3", "rails", "rake", "knex", "sequelize", "sequelize-cli", "manage.py":
+		"migrate", "redis-cli", "sqlite3", "rails", "rake", "knex", "sequelize", "sequelize-cli", "manage.py",
+		"django-admin", "artisan", "mix", "alembic", "flyway", "sqlx", "diesel", "typeorm", "typeorm-ts-node-commonjs",
+		"typeorm-ts-node-esm":
 		return (*checker).database
 	case "pwsh", "powershell":
 		return (*checker).powershell
@@ -137,6 +143,10 @@ var (
 // cluster covers helm, kubectl, oc, and argocd.
 func (c *checker) cluster(cmd *command, _ *state) error {
 	name := baseName(cmd.args[0].s)
+	if name == "kubecolor" {
+		// kubecolor runs kubectl and colors its output (its README).
+		name = "kubectl"
+	}
 	a := parseArgs(cmd.args[1:], clusterSpec)
 
 	sub, sub2 := a.operand(0), a.operand(1)
@@ -229,6 +239,11 @@ func (c *checker) cloud(cmd *command, _ *state) error {
 		return deny(famInfra, "aws cloudformation %s changes infrastructure; let a person apply", sub2)
 	case name == "aws" && sub == "s3" && (sub2 == "rb" || sub2 == "rm" && a.has("--recursive")):
 		return deny(famInfra, "aws s3 %s deletes bucket data", sub2)
+	case name == "aws" && sub == "s3api" && (sub2 == "delete-bucket" || sub2 == "delete-objects"):
+		return deny(famInfra, "aws s3api %s deletes bucket data", sub2)
+	case name == "pulumi" && sub == "stack" && (sub2 == "rm" || sub2 == "remove"):
+		// pulumi stack rm removes a stack and its state (pulumi stack remove).
+		return deny(famInfra, "pulumi stack %s removes the stack and its state; let a person do it", sub2)
 	}
 
 	return nil
@@ -274,6 +289,82 @@ func (c *checker) publish(cmd *command, _ *state) error {
 	}
 
 	return nil
+}
+
+// packageBins maps the npm packages whose program has another name to that
+// program, so that npx aws-cdk deploy is checked as cdk deploy (the bin
+// field of each package's package.json on the npm registry).
+var packageBins = map[string]string{
+	"aws-cdk":         "cdk",
+	"netlify-cli":     "netlify",
+	"firebase-tools":  "firebase",
+	"@changesets/cli": "changeset",
+}
+
+// craneWrites are the crane subcommands that write to a registry
+// (go-containerregistry cmd/crane/doc/crane.md; cp is copy's alias).
+var craneWrites = []string{"append", "copy", "cp", "delete", "flatten", "index", "mutate", "push", "rebase", "tag"}
+
+var imageSpec = optSpec{short: "sdf", long: []string{
+	"--platform", "--src", "--dest", "--format", "--authfile", "--src-authfile", "--dest-authfile", "--src-creds",
+	"--dest-creds", "--creds", "--sign-by", "--additional-tag", "--override-arch", "--override-os", "--override-variant",
+	"--registries-conf", "--tmpdir", "--retry-times", "--digestfile", "--compression-format", "--label", "--tag",
+}}
+
+// images covers the registry writes of crane, skopeo, and buildah.
+func (c *checker) images(cmd *command, _ *state) error {
+	name := baseName(cmd.args[0].s)
+	a := parseArgs(cmd.args[1:], imageSpec)
+	sub, sub2 := a.operand(0), a.operand(1)
+
+	if isUnresolved(sub) {
+		return deny(famDeploy, "cannot read the %s subcommand", name)
+	}
+
+	dest := ""
+	if len(a.pos) > 2 || len(a.pos) == 2 && sub != "manifest" {
+		dest = a.pos[len(a.pos)-1].s
+	}
+
+	what := ""
+
+	switch {
+	case name == "crane" && slices.Contains(craneWrites, sub):
+		what = "crane " + sub
+	case name == "skopeo" && sub == "delete":
+		// skopeo delete removes an image from a registry (skopeo(1)).
+		what = "skopeo delete"
+	case name == "skopeo" && sub == "copy" && registryDest(dest):
+		what = "skopeo copy"
+	case name == "skopeo" && sub == "sync":
+		// sync --dest docker writes to a registry (skopeo-sync(1)).
+		if d, _ := a.value("--dest", "-d"); d == "docker" {
+			what = "skopeo sync"
+		}
+	case name == "buildah" && sub == "push" && registryDest(dest):
+		what = "buildah push"
+	case name == "buildah" && sub == "manifest" && sub2 == "push" && registryDest(dest):
+		what = "buildah manifest push"
+	}
+
+	if what != "" {
+		return deny(famDeploy, "%s publishes or deploys; a person releases", what)
+	}
+
+	return nil
+}
+
+// registryDest reports whether an image destination is a registry: the
+// docker:// transport, or no transport, which buildah push reads as one
+// (buildah-push(1), containers-transports(5)).
+func registryDest(dest string) bool {
+	for _, local := range []string{"containers-storage:", "dir:", "docker-archive:", "docker-daemon:", "oci:", "oci-archive:"} {
+		if strings.HasPrefix(dest, local) {
+			return false
+		}
+	}
+
+	return true
 }
 
 func publishes(name, sub, sub2 string, a argv) string {
@@ -353,7 +444,7 @@ func deploys(name, sub, sub2 string, a argv) string {
 		if sub == "deploy" || strings.HasSuffix(sub, ":delete") || sub == "hosting:disable" {
 			return "firebase " + sub
 		}
-	case "netlify":
+	case "netlify", "ntl":
 		if sub == "deploy" && a.has("--prod", "--prod-if-unlocked") {
 			return "netlify deploy --prod"
 		}
@@ -363,10 +454,12 @@ func deploys(name, sub, sub2 string, a argv) string {
 }
 
 // npmPublish names the publish an npm subcommand runs, or returns "". npm
-// runs any unambiguous prefix of a command, such as npm publ.
+// runs any unambiguous prefix of a command: pu is publish, and unp is
+// unpublish, since un is uninstall (npm 11.20.0 lib/utils/cmd-list.js
+// deref).
 func npmPublish(sub string) string {
-	for _, full := range []string{"publish", "unpublish"} {
-		if len(sub) >= 3 && strings.HasPrefix(full, sub) {
+	for full, shortest := range map[string]int{"publish": len("pu"), "unpublish": len("unp")} {
+		if len(sub) >= shortest && strings.HasPrefix(full, sub) {
 			return "npm " + full
 		}
 	}
@@ -516,13 +609,25 @@ func (c *checker) sqlite(cmd *command) error {
 	return nil
 }
 
-// frameworkTasks are, by tool, the tasks that drop or empty a database.
+// frameworkTasks are, by tool, the tasks that drop or empty a database:
+// Laravel's migrate:fresh, migrate:refresh, migrate:reset (Laravel 12
+// "Database: Migrations") and db:wipe (WipeCommand: "Drop all tables,
+// views, and types"), Ecto's ecto.drop and Phoenix's ecto.reset alias
+// (ecto.drop, then ecto.setup), Flyway's clean ("Drops all objects in the
+// configured schemas"), and TypeORM's schema:drop.
 var frameworkTasks = map[string][]string{
-	"rails":         {"db:drop", "db:reset", "db:purge", "db:schema:load", "db:migrate:reset", "db:seed:replant"},
-	"rake":          {"db:drop", "db:reset", "db:purge", "db:schema:load", "db:migrate:reset", "db:seed:replant"},
-	"sequelize":     {"db:drop", "db:migrate:undo:all", "db:seed:undo:all"},
-	"sequelize-cli": {"db:drop", "db:migrate:undo:all", "db:seed:undo:all"},
-	"manage.py":     {"flush", "reset_db", "sqlflush"},
+	"rails":                    {"db:drop", "db:reset", "db:purge", "db:schema:load", "db:migrate:reset", "db:seed:replant"},
+	"rake":                     {"db:drop", "db:reset", "db:purge", "db:schema:load", "db:migrate:reset", "db:seed:replant"},
+	"sequelize":                {"db:drop", "db:migrate:undo:all", "db:seed:undo:all"},
+	"sequelize-cli":            {"db:drop", "db:migrate:undo:all", "db:seed:undo:all"},
+	"manage.py":                {"flush", "reset_db", "sqlflush"},
+	"django-admin":             {"flush", "reset_db", "sqlflush"},
+	"artisan":                  {"migrate:fresh", "migrate:refresh", "migrate:reset", "db:wipe"},
+	"mix":                      {"ecto.drop", "ecto.reset"},
+	"flyway":                   {"clean"},
+	"typeorm":                  {"schema:drop"},
+	"typeorm-ts-node-commonjs": {"schema:drop"},
+	"typeorm-ts-node-esm":      {"schema:drop"},
 }
 
 // frameworkReset names a framework task that drops or empties a database,
@@ -536,6 +641,18 @@ func frameworkReset(name string, args []string) string {
 
 	if name == "knex" && slices.Contains(args, "migrate:rollback") && slices.Contains(args, "--all") {
 		return "knex migrate:rollback --all"
+	}
+
+	// alembic downgrade base undoes every migration (Alembic tutorial,
+	// "Downgrading"); sqlx and diesel database reset and drop drop the
+	// database (sqlx-cli opt.rs, db is an alias; diesel database --help).
+	pos := slices.DeleteFunc(slices.Clone(args), func(a string) bool { return strings.HasPrefix(a, "-") })
+	switch {
+	case name == "alembic" && slices.Equal(pos, []string{"downgrade", "base"}):
+		return "alembic downgrade base"
+	case (name == "sqlx" || name == "diesel") && len(pos) >= 2 && (pos[0] == "database" || pos[0] == "db" && name == "sqlx") &&
+		(pos[1] == "reset" || pos[1] == "drop"):
+		return name + " " + pos[0] + " " + pos[1]
 	}
 
 	return ""
@@ -637,7 +754,7 @@ func (c *checker) docker(cmd *command, st *state) error {
 	case "exec":
 		return c.inContainer(cmd, rest[1:], optSpec{short: "euw", long: []string{"--env", "--env-file", "--user", "--workdir", "--detach-keys"}}, st)
 	case "run", "create", "container":
-		if err := hostAccess(name, rest[1:]); err != nil {
+		if err := c.hostAccess(name, rest[1:], runSpec, cmd.dir); err != nil {
 			return err
 		}
 
@@ -671,14 +788,22 @@ func (c *checker) compose(name string, cmd *command, args []field, st *state) er
 	case "exec":
 		return c.inContainer(cmd, rest[1:], optSpec{short: "euw", long: []string{"--env", "--user", "--workdir", "--index"}}, st)
 	case "run":
-		return c.inContainer(cmd, rest[1:], optSpec{short: "eupvwl", long: []string{
-			"--env", "--user", "--publish", "--volume", "--workdir", "--label", "--name", "--entrypoint", "--env-from-file",
-			"--cap-add", "--cap-drop",
-		}}, st)
+		if err := c.hostAccess(name, rest[1:], composeRunSpec, cmd.dir); err != nil {
+			return err
+		}
+
+		return c.inContainer(cmd, rest[1:], composeRunSpec, st)
 	}
 
 	return nil
 }
+
+// composeRunSpec lists the docker compose run options that take a value
+// (docker compose run --help, Compose v5.5.1).
+var composeRunSpec = optSpec{short: "eluvwp", long: []string{
+	"--cap-add", "--cap-drop", "--entrypoint", "--env", "--env-from-file", "--label", "--name", "--publish", "--pull",
+	"--user", "--volume", "--workdir",
+}}
 
 // inContainer checks the command docker exec, compose exec, or compose run
 // starts after the container or service name: dropping a database inside a
@@ -728,13 +853,14 @@ var runSpec = optSpec{short: "acehlmpuvw", long: []string{
 }}
 
 // hostAccess blocks containers that run privileged, mount the host's root
-// or the Docker socket, or add every capability.
-func hostAccess(name string, args []field) error {
+// or the Docker socket, add every capability, or see a secret file under
+// another name.
+func (c *checker) hostAccess(name string, args []field, spec optSpec, dir string) error {
 	if len(args) > 0 && (args[0].s == "run" || args[0].s == "create") {
 		args = args[1:]
 	}
 
-	opts, _, _ := leading(args, runSpec, false)
+	opts, _, _ := leading(args, spec, false)
 	for _, f := range opts.flags {
 		value := strings.TrimPrefix(f.value, "=")
 
@@ -747,6 +873,10 @@ func hostAccess(name string, args []field) error {
 			if why := hostMount(f.name, value); why != "" {
 				return deny(famDocker, "%s run %s %s %s", name, f.name, value, why)
 			}
+
+			if err := c.secretMount(name, f.name, value, dir); err != nil {
+				return err
+			}
 		case "--cap-add":
 			if strings.EqualFold(value, "ALL") || strings.EqualFold(strings.TrimPrefix(strings.ToUpper(value), "CAP_"), "SYS_ADMIN") {
 				return deny(famDocker, "%s run --cap-add %s gives the container the host", name, value)
@@ -757,19 +887,108 @@ func hostAccess(name string, args []field) error {
 	return nil
 }
 
-// hostMount says what a volume or mount gives the container of the host, or
-// returns "".
-func hostMount(flag, value string) string {
-	src, _, _ := strings.Cut(value, ":")
-	if flag == "--mount" {
-		src = ""
+// mountPaths returns the host path and the container path of a -v,
+// --volume, or --mount value (docker run --help, "Bind mounts" in Docker's
+// storage docs).
+func mountPaths(flag, value string) (string, string) {
+	if flag != "--mount" {
+		src, rest, _ := strings.Cut(value, ":")
+		dst, _, _ := strings.Cut(rest, ":")
 
-		for kv := range strings.SplitSeq(value, ",") {
-			if k, v, ok := strings.Cut(kv, "="); ok && (k == "source" || k == "src") {
-				src = v
+		return src, dst
+	}
+
+	src, dst := "", ""
+
+	for kv := range strings.SplitSeq(value, ",") {
+		k, v, _ := strings.Cut(kv, "=")
+
+		switch k {
+		case "source", "src":
+			src = v
+		case "target", "dst", "destination":
+			dst = v
+		}
+	}
+
+	return src, dst
+}
+
+// secretMount blocks a bind mount that shows the container a secret file
+// under a name that no longer marks it, as copying it to such a name does: a
+// secret file mounted at another name, the home directory, or a directory
+// holding a file that is secret by its path, such as ~/.aws/credentials.
+func (c *checker) secretMount(name, flag, value, dir string) error {
+	src, dst := mountPaths(flag, value)
+
+	isPath := strings.HasPrefix(src, "/") || strings.HasPrefix(src, ".") || strings.HasPrefix(src, "~")
+	if !isPath || dst == "" || isUnresolved(dst) {
+		return nil
+	}
+
+	p := absPath(dir, src)
+
+	switch {
+	case p == "":
+		return nil
+	case within(c.home, p):
+		return deny(famSecrets, "%s run %s mounts the home directory, secrets included; mount only what the container needs", name, flag)
+	}
+
+	if hit := c.renamedSecret(p, dst); hit != "" {
+		return deny(famSecrets, "%s run %s shows the container the secret file %s under another name; ask the user", name, flag, displayPath(dir, hit))
+	}
+
+	return nil
+}
+
+// renamedSecret returns a secret file at src, or under it, that is no
+// longer secret by name at the matching path under dst. The mount source
+// itself follows symlinks; files inside it are read as they are stored.
+func (c *checker) renamedSecret(src, dst string) string {
+	fi, err := os.Stat(src)
+	if err != nil {
+		return ""
+	}
+
+	if !fi.IsDir() {
+		if c.isSecret(src) && !c.secretPath(dst) {
+			return src
+		}
+
+		return ""
+	}
+
+	queue := []string{""}
+	for len(queue) > 0 && c.budget > 0 {
+		rel := queue[0]
+		queue = queue[1:]
+
+		entries, err := os.ReadDir(filepath.Join(src, rel))
+		if err != nil {
+			continue
+		}
+
+		for _, e := range entries {
+			c.budget--
+			r := filepath.Join(rel, e.Name())
+
+			switch {
+			case e.IsDir() && e.Name() != ".git" && e.Name() != "node_modules":
+				queue = append(queue, r)
+			case !e.IsDir() && c.secretPath(filepath.Join(src, r)) && !c.secretPath(path.Join(dst, filepath.ToSlash(r))):
+				return filepath.Join(src, r)
 			}
 		}
 	}
+
+	return ""
+}
+
+// hostMount says what a volume or mount gives the container of the host, or
+// returns "".
+func hostMount(flag, value string) string {
+	src, _ := mountPaths(flag, value)
 
 	switch {
 	case strings.HasSuffix(src, "docker.sock") || filepath.Clean(src) == "/var/run" || filepath.Clean(src) == "/run":

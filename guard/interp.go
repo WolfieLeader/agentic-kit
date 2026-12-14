@@ -140,7 +140,7 @@ func (c *checker) codeOptions(name string, spec langSpec, opts argv, cmd *comman
 // interpreterScript checks the script operand of an interpreter, or the
 // code it reads from standard input when there is none.
 func (c *checker) interpreterScript(name string, rest []field, cmd *command, st *state) error {
-	if len(rest) > 0 && baseName(rest[0].s) == "manage.py" {
+	if len(rest) > 0 && (baseName(rest[0].s) == "manage.py" || baseName(rest[0].s) == "artisan") {
 		if err := c.database(cmd.with(rest), st); err != nil {
 			return err
 		}

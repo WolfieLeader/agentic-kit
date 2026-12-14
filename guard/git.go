@@ -28,10 +28,11 @@ func gitConfigEnv(name string) error {
 }
 
 // commandEnv are variables whose value git, ssh, or another program runs as
-// a shell command.
+// a shell command. git-difftool--helper evals GIT_DIFFTOOL_EXTCMD, which
+// git difftool -x sets.
 var commandEnv = []string{
 	"GIT_PAGER", "PAGER", "GIT_SSH_COMMAND", "GIT_SSH", "GIT_EXTERNAL_DIFF", "GIT_EDITOR", "GIT_SEQUENCE_EDITOR",
-	"EDITOR", "VISUAL", "GIT_ASKPASS", "SSH_ASKPASS", "GIT_PROXY_COMMAND",
+	"EDITOR", "VISUAL", "GIT_ASKPASS", "SSH_ASKPASS", "GIT_PROXY_COMMAND", "GIT_DIFFTOOL_EXTCMD",
 }
 
 // envVar checks a variable a command sets: git config injection is blocked,
@@ -39,6 +40,16 @@ var commandEnv = []string{
 func (c *checker) envVar(name, value, dir string) error {
 	if err := gitConfigEnv(name); err != nil {
 		return err
+	}
+
+	// GIT_ALLOW_PROTOCOL is a colon-separated list of the protocols git may
+	// use (git(1)); ext runs the URL's command (git-remote-ext(1)).
+	if name == "GIT_ALLOW_PROTOCOL" && (isUnresolved(value) || slices.Contains(strings.Split(value, ":"), "ext")) {
+		return deny(famGit, "GIT_ALLOW_PROTOCOL=%s lets an ext:: URL run any command", value)
+	}
+
+	if name == "GIT_TEMPLATE_DIR" && value != "" {
+		return deny(famGit, "GIT_TEMPLATE_DIR=%s copies config and hooks the guard cannot check into new repositories", value)
 	}
 
 	if !slices.Contains(commandEnv, name) || value == "" {
@@ -49,16 +60,22 @@ func (c *checker) envVar(name, value, dir string) error {
 }
 
 // commandValue checks a setting whose value a program runs as a shell
-// command, such as core.pager or GIT_SSH_COMMAND.
+// command, such as core.pager or GIT_SSH_COMMAND. A leading ! marks a shell
+// command in git's alias and submodule.<name>.update values.
 func (c *checker) commandValue(what, value, dir string) error {
 	if strings.TrimSpace(value) == unresolved {
 		return deny(famParse, "cannot read the command %s runs", what)
 	}
 
+	// An editor or trailer command can write the text into a message.
+	if credit := aiCredit(value); credit != "" {
+		return deny(famAttrib, "the command %s runs credits an AI tool (%s)", what, credit)
+	}
+
 	st := c.start()
 	st.cwd = dir
 
-	return c.script(value, st)
+	return c.script(strings.TrimPrefix(strings.TrimSpace(value), "!"), st)
 }
 
 // protectedGitKey reports whether setting a git config key can bypass hooks,
@@ -75,7 +92,14 @@ func protectedGitKey(key string) bool {
 		return true
 	case section == "includeif" && name == "path":
 		return true
-	case section == "remote" && (name == "push" || name == "mirror" || name == "receivepack"):
+	case section == "remote" && (name == "push" || name == "mirror"):
+		return true
+	case k == "init.templatedir":
+		// git init and git clone copy the template's config and hooks.
+		return true
+	case section == "hook":
+		// hook.<name>.command adds a hook, and hook.<name>.enabled=false or an
+		// empty hook.<name>.event switches one off (git-config(1), hook.*).
 		return true
 	}
 
@@ -83,7 +107,8 @@ func protectedGitKey(key string) bool {
 }
 
 // commandGitKey reports whether git runs a config key's value as a shell
-// command, such as core.pager or core.fsmonitor.
+// command or a program, per git-config(1): core.pager, core.fsmonitor, and
+// the rest below.
 func commandGitKey(key string) bool {
 	k := strings.ToLower(key)
 	section, rest, _ := strings.Cut(k, ".")
@@ -91,7 +116,8 @@ func commandGitKey(key string) bool {
 
 	switch k {
 	case "core.fsmonitor", "core.pager", "core.sshcommand", "core.editor", "core.askpass", "core.gitproxy",
-		"sequence.editor", "diff.external", "gpg.program", "uploadpack.packobjectshook":
+		"core.alternaterefscommand", "sequence.editor", "diff.external", "gpg.program", "uploadpack.packobjectshook",
+		"gc.recentobjectshook", "interactive.difffilter", "imap.tunnel", "instaweb.httpd":
 		return true
 	}
 
@@ -100,17 +126,53 @@ func commandGitKey(key string) bool {
 		return true
 	case "diff":
 		return name == "command" || name == "textconv"
-	case "difftool", "mergetool":
+	case "difftool", "mergetool", "browser", "man":
+		return name == "cmd" || name == "path"
+	case "guitool":
 		return name == "cmd"
 	case "merge":
 		return name == "driver"
 	case "filter":
 		return name == "clean" || name == "smudge" || name == "process"
 	case "gpg":
-		return name == "program"
+		return name == "program" || name == "defaultkeycommand"
+	case "remote":
+		return name == "uploadpack" || name == "receivepack"
+	case "sendemail":
+		return slices.Contains([]string{"tocmd", "cccmd", "headercmd", "sendmailcmd", "smtpserver"}, name)
+	case "trailer":
+		return name == "command" || name == "cmd"
+	case "tar":
+		return name == "command"
+	case "submodule":
+		// submodule.<name>.update = !command runs the command.
+		return name == "update"
 	}
 
 	return false
+}
+
+// enablesExt reports whether setting key to value lets git use ext:: URLs,
+// which run a command: ext is never allowed unless protocol.ext.allow or
+// protocol.allow says otherwise (git-config(1), protocol.allow; transport.c
+// get_protocol_config).
+func enablesExt(key, value string) bool {
+	k := strings.ToLower(key)
+
+	return (k == "protocol.allow" || k == "protocol.ext.allow") && !strings.EqualFold(strings.TrimSpace(value), "never")
+}
+
+// extURL reports whether an argument is an ext:: URL, or an option that
+// sets one; with anywhere, as in config keys such as url.<base>.insteadOf,
+// it may appear anywhere. git-remote-ext(1) runs the URL's text as a
+// command.
+func extURL(arg string, anywhere bool) bool {
+	lower := strings.ToLower(arg)
+	if anywhere {
+		return strings.Contains(lower, "ext::")
+	}
+
+	return strings.HasPrefix(lower, "ext::") || strings.Contains(lower, "=ext::")
 }
 
 // protectedSection reports whether renaming or removing a config section
@@ -120,7 +182,8 @@ func protectedSection(s string) bool {
 
 	return slices.Contains([]string{
 		"core", "alias", "include", "includeif", "remote", "push", "credential", "pager", "diff", "difftool",
-		"mergetool", "merge", "filter", "gpg", "sequence", "uploadpack",
+		"mergetool", "merge", "filter", "gpg", "sequence", "uploadpack", "hook", "protocol", "url", "browser", "man",
+		"guitool", "gc", "interactive", "imap", "instaweb", "sendemail", "trailer", "tar", "submodule", "help",
 	}, section)
 }
 
@@ -194,13 +257,9 @@ func (g *gitCall) global(name, value string) error {
 	case "--git-dir":
 		g.gitDir = value
 	case "-c", "--config-env":
-		key, v, _ := strings.Cut(value, "=")
-		if isUnresolved(key) {
-			return deny(famGit, "cannot read the git config git %s sets: %s", name, value)
-		}
-
-		if protectedGitKey(key) {
-			return deny(famGit, "git %s %s overrides config that guards hooks and commands", name, key)
+		key, v, err := configSetting("git "+name, value)
+		if err != nil {
+			return err
 		}
 
 		if name == "--config-env" && commandGitKey(key) {
@@ -213,6 +272,24 @@ func (g *gitCall) global(name, value string) error {
 	return nil
 }
 
+// configSetting checks a key=value setting git -c or git clone -c makes.
+func configSetting(what, value string) (string, string, error) {
+	key, v, _ := strings.Cut(value, "=")
+	if isUnresolved(key) {
+		return key, v, deny(famGit, "cannot read the git config %s sets: %s", what, value)
+	}
+
+	if protectedGitKey(key) {
+		return key, v, deny(famGit, "%s %s overrides config that guards hooks and commands", what, key)
+	}
+
+	if enablesExt(key, v) || extURL(value, true) {
+		return key, v, deny(famGit, "%s %s lets an ext:: URL run any command", what, value)
+	}
+
+	return key, v, nil
+}
+
 // git applies the git rules.
 func (c *checker) git(cmd *command, st *state) error {
 	g, err := c.gitCall(cmd, st)
@@ -220,6 +297,37 @@ func (c *checker) git(cmd *command, st *state) error {
 		return err
 	}
 
+	if err := c.gitSetup(g, cmd, st); err != nil {
+		return err
+	}
+
+	if g.sub.s == "" {
+		return nil
+	}
+
+	if isUnresolved(g.sub.s) {
+		return deny(famGit, "cannot read the git subcommand %s", wordText(g.sub))
+	}
+
+	if judged, err := c.gitAlias(g, cmd, st); judged || err != nil {
+		return err
+	}
+
+	if f := gitRule(g.sub.s); f != nil {
+		return f(c, g, cmd, st)
+	}
+
+	if slices.Contains(gitReaders, g.sub.s) {
+		return c.gitReads(g, cmd)
+	}
+
+	return nil
+}
+
+// gitSetup checks what git reads before it runs a subcommand: config and
+// environment that run programs or skip hooks, options whose value is a
+// command, and the config a new repository gets.
+func (c *checker) gitSetup(g gitCall, cmd *command, st *state) error {
 	for _, kv := range g.config {
 		if commandGitKey(kv[0]) {
 			if err := c.commandValue("git -c "+kv[0], kv[1], g.dir); err != nil {
@@ -235,31 +343,113 @@ func (c *checker) git(cmd *command, st *state) error {
 		}
 	}
 
+	if err := c.gitCommandOptions(g); err != nil {
+		return err
+	}
+
 	if err := hookSkips(g.sub.s, cmd, st); err != nil {
 		return err
 	}
 
 	if g.sub.s == "clone" || g.sub.s == "init" {
-		trackRepo(g, st)
+		if err := c.trackRepo(g, st); err != nil {
+			return err
+		}
 	}
 
-	if g.sub.s == "" {
+	return gitEditor(g, cmd, st)
+}
+
+// gitEditor blocks an editor the command sets for git when git opens it on
+// a message: the guard cannot read what it writes. An editor that leaves
+// the text as it is, such as true, stays allowed.
+func gitEditor(g gitCall, cmd *command, st *state) error {
+	editor, set := commandEditor(g, cmd, st)
+	if !set || !editorOpens(g) {
 		return nil
 	}
 
-	if isUnresolved(g.sub.s) {
-		return deny(famGit, "cannot read the git subcommand %s", wordText(g.sub))
+	switch strings.TrimSpace(editor) {
+	case "", ":", "true", "/bin/true", "/usr/bin/true", "cat":
+		return nil
 	}
 
-	if f := gitRule(g.sub.s); f != nil {
-		return f(c, g, cmd, st)
+	return deny(famAttrib, "git %s runs the editor %s, which writes a message the guard cannot read; pass the message with -m or -F", g.sub.s, editor)
+}
+
+// commandEditor returns the editor this command sets for git, in git's
+// order: GIT_EDITOR, core.editor, VISUAL, EDITOR (editor.c
+// git_editor). VISUAL and EDITOR are taken even where the user's
+// core.editor would win.
+func commandEditor(g gitCall, cmd *command, st *state) (string, bool) {
+	get := func(name string) (string, bool) {
+		if v, ok := cmd.env[name]; ok {
+			return v, true
+		}
+
+		v, ok := st.vars[name]
+
+		return v, ok
 	}
 
-	if slices.Contains(gitReaders, g.sub.s) {
-		return c.gitReads(g, cmd)
+	if v, ok := get("GIT_EDITOR"); ok {
+		return v, true
 	}
 
-	return nil
+	for _, kv := range slices.Backward(g.config) {
+		if strings.EqualFold(kv[0], "core.editor") {
+			return kv[1], true
+		}
+	}
+
+	if v, ok := get("VISUAL"); ok {
+		return v, true
+	}
+
+	return get("EDITOR")
+}
+
+// editorOpens reports whether git opens the editor on a message:
+// builtin/commit.c (no editor with -m, -F, -C, or a plain --fixup, unless
+// -e), builtin/merge.c default_edit_option and sequencer.c should_edit
+// (merge, pull, and revert edit on a terminal unless --no-edit or a
+// message is given), git-tag(1) (an annotated tag without a message), and
+// git-notes(1). rebase opens it to reword or squash.
+func editorOpens(g gitCall) bool {
+	spec := gitSpecs[g.sub.s]
+	if g.sub.s == "notes" {
+		spec = optSpec{short: "mFcC", long: []string{"--message", "--file", "--reuse-message", "--reedit-message", "--ref"}}
+	}
+
+	a := parseArgs(g.args, spec)
+	message := a.has("-m", "--message", "-F", "--file")
+
+	switch {
+	case a.has("-e", "--edit"):
+		return g.sub.s != "notes"
+	case a.has("--no-edit"):
+		return false
+	}
+
+	switch g.sub.s {
+	case "commit":
+		fixup, _ := a.value("--fixup")
+		plainFixup := a.has("--fixup") && !strings.HasPrefix(fixup, "amend:") && !strings.HasPrefix(fixup, "reword:")
+
+		return !message && !a.has("-C", "--reuse-message") && !plainFixup
+	case "merge", "pull", "revert":
+		return !message
+	case "rebase":
+		return true
+	case "tag":
+		return !message && a.has("-a", "--annotate", "-s", "--sign", "-u", "--local-user")
+	case "notes":
+		sub := a.operand(0)
+
+		return sub == "edit" || (sub == "add" || sub == "append") && !message && !a.has("-C", "--reuse-message")
+	}
+
+	return false
 }
 
 // hookSkips blocks the variables that hook managers read to skip their
@@ -315,6 +505,12 @@ func gitRule(sub string) gitRuleFunc {
 		return (*checker).gitTag
 	case "update-ref":
 		return (*checker).gitUpdateRef
+	case "symbolic-ref":
+		return (*checker).gitSymbolicRef
+	case "worktree":
+		return (*checker).gitWorktree
+	case "read-tree", "checkout-index":
+		return (*checker).gitIndexToTree
 	case "send-pack", "http-push":
 		return func(_ *checker, g gitCall, _ *command, _ *state) error {
 			return deny(famGit, "git %s pushes without the checks git push gets; use git push", g.sub.s)
@@ -323,8 +519,10 @@ func gitRule(sub string) gitRuleFunc {
 		return (*checker).gitRunsCommands
 	case "rm":
 		return (*checker).gitRm
-	case "add":
+	case "add", "update-index", "hash-object":
 		return (*checker).gitAdd
+	case "notes":
+		return (*checker).gitNotes
 	}
 
 	if strings.HasPrefix(sub, "credential") {
@@ -334,6 +532,86 @@ func gitRule(sub string) gitRuleFunc {
 	}
 
 	return nil
+}
+
+// gitCommandOpts lists, by subcommand, the options whose value git runs as a
+// command, and the subcommand's short options that take a value, so that a
+// cluster such as clone -qu <cmd> parses. Sources: git-ls-remote(1) and
+// builtin/ls-remote.c (--exec), fetch-options.adoc (fetch, pull),
+// git-clone(1), git-push(1), git-archive(1), git-fetch-pack(1),
+// git-difftool(1), git-send-email(1), and git-instaweb(1), git v2.56.1.
+var gitCommandOpts = map[string]struct {
+	short string
+	long  []string
+}{
+	"ls-remote":  {"o", []string{"--upload-pack", "--exec"}},
+	"fetch":      {"jo", []string{"--upload-pack"}},
+	"pull":       {"jsXo", []string{"--upload-pack"}},
+	"clone":      {"boucj", []string{"-u", "--upload-pack"}},
+	"push":       {"o", []string{"--receive-pack", "--exec"}},
+	"archive":    {"o", []string{"--exec"}},
+	"fetch-pack": {"", []string{"--upload-pack", "--exec"}},
+	"difftool":   {"txX", []string{"-x", "--extcmd"}},
+	"send-email": {"", []string{"--to-cmd", "--cc-cmd", "--header-cmd", "--sendmail-cmd", "--smtp-server"}},
+	"instaweb":   {"dpb", []string{"-d", "--httpd"}},
+}
+
+// gitMessageSubs are the subcommands whose arguments include message text,
+// which may mention ext:: without being a URL.
+var gitMessageSubs = []string{"commit", "tag", "merge", "notes", "stash", "commit-tree"}
+
+// gitCommandOptions checks the option values a subcommand runs as commands,
+// and blocks ext:: URLs, which run the command they name.
+func (c *checker) gitCommandOptions(g gitCall) error {
+	if !slices.Contains(gitMessageSubs, g.sub.s) {
+		for _, a := range g.args {
+			if extURL(a.s, g.sub.s == "config") {
+				return deny(famGit, "git %s %s: an ext:: URL runs a command; use an https or ssh URL", g.sub.s, a.s)
+			}
+		}
+	}
+
+	spec, ok := gitCommandOpts[g.sub.s]
+	if !ok {
+		return nil
+	}
+
+	args := expandLong(g.args, spec.long)
+	for _, f := range parseArgs(args, optSpec{short: spec.short, long: spec.long}).values(spec.long...) {
+		if err := c.commandValue("git "+g.sub.s+" "+f.name, f.value, g.dir); err != nil {
+			return err
+		}
+	}
+
+	return nil
+}
+
+// expandLong spells out the abbreviated long options in args that are a
+// prefix of one in long. git accepts a unique prefix of a long option
+// (gitcli(7)); an ambiguous one fails, so reading any prefix as the full
+// option only errs toward checking more.
+func expandLong(args []field, long []string) []field {
+	out := slices.Clone(args)
+
+	for i, a := range out {
+		if a.s == "--" {
+			break
+		}
+
+		name, value, eq := strings.Cut(a.s, "=")
+		if len(name) < len("--x") || !strings.HasPrefix(name, "--") {
+			continue
+		}
+
+		if j := slices.IndexFunc(long, func(full string) bool { return strings.HasPrefix(full, name) }); j >= 0 {
+			out[i].s = long[j]
+			if eq {
+				out[i].s += "=" + value
+			}
+		}
+	}
+
+	return out
 }
 
 // gitRunsCommands checks the commands git submodule foreach, git bisect run,
@@ -373,19 +651,154 @@ func (c *checker) gitRunsCommands(g gitCall, cmd *command, st *state) error {
 	return nil
 }
 
-// gitUpdateRef blocks moving or deleting a protected branch directly.
-func (c *checker) gitUpdateRef(g gitCall, _ *command, _ *state) error {
-	for _, a := range g.args {
-		if isUnresolved(a.s) {
-			return deny(famGit, "cannot read the argument %s of git update-ref", wordText(a))
+// gitUpdateRef blocks moving or deleting a protected branch directly: by
+// name, through HEAD while it is checked out, or in the commands --stdin
+// reads (git-update-ref(1)).
+func (c *checker) gitUpdateRef(g gitCall, cmd *command, st *state) error {
+	a := parseArgs(g.args, optSpec{short: "m"})
+
+	for _, f := range g.args {
+		if isUnresolved(f.s) {
+			return deny(famGit, "cannot read the argument %s of git update-ref", wordText(f))
+		}
+	}
+
+	records, err := updateRefRecords(a, cmd)
+	if err != nil {
+		return err
+	}
+
+	for _, words := range records {
+		for _, w := range words {
+			if isProtectedBranch(shortRef(w)) {
+				return deny(famGit, "git update-ref changes the protected branch %s", shortRef(w))
+			}
 		}
 
-		if !strings.HasPrefix(a.s, "-") && isProtectedBranch(shortRef(a.s)) {
-			return deny(famGit, "git update-ref changes the protected branch %s", shortRef(a.s))
+		// HEAD stands for the branch it points to, unless --no-deref.
+		if len(words) > 0 && (words[0] == "HEAD" || words[0] == "@") && !a.has("--no-deref") {
+			if b, _, _ := c.branchOf(g.dir, g.gitDir, st); isProtectedBranch(b) {
+				return deny(famGit, "git update-ref %s changes the protected branch %s", words[0], b)
+			}
 		}
 	}
 
 	return nil
+}
+
+// updateRefRecords returns what git update-ref changes, each a ref and its
+// values: the operands, or with --stdin each line, <command> SP <ref> ...,
+// NUL-separated with -z.
+func updateRefRecords(a argv, cmd *command) ([][]string, error) {
+	if !a.has("--stdin") {
+		return [][]string{strs(a.pos)}, nil
+	}
+
+	if cmd.stdin == nil || !cmd.stdin.known {
+		return nil, deny(famGit, "cannot read the refs git update-ref --stdin changes")
+	}
+
+	var records [][]string
+
+	for rec := range strings.FieldsFuncSeq(cmd.stdin.text, func(r rune) bool { return r == 0 || r == '\n' }) {
+		if words := strings.Fields(rec); len(words) > 1 {
+			records = append(records, words[1:])
+		}
+	}
+
+	return records, nil
+}
+
+// gitSymbolicRef tracks git symbolic-ref HEAD <ref>, which moves HEAD onto
+// another branch as git switch does, without touching the files. git
+// refuses to point HEAD outside refs/ (builtin/symbolic-ref.c, v2.56.1).
+func (c *checker) gitSymbolicRef(g gitCall, _ *command, st *state) error {
+	a := parseArgs(g.args, optSpec{short: "m"})
+	if len(a.pos) != 2 || a.pos[0].s != "HEAD" || g.dir == "" {
+		return nil
+	}
+
+	top, ok := st.repoTop(g.dir)
+	ref := a.pos[1].s
+
+	switch {
+	case !ok:
+	case isUnresolved(ref):
+		st.heads[top] = unresolved
+	case strings.HasPrefix(ref, "refs/heads/"):
+		st.heads[top] = shortRef(ref)
+	case strings.HasPrefix(ref, "refs/"):
+		// Not a branch: commits move a ref that git push does not name.
+		st.heads[top] = ""
+	}
+
+	return nil
+}
+
+// gitWorktree blocks git worktree remove --force, which deletes a worktree
+// with uncommitted changes, and add -B of a protected branch, which resets
+// it. It tracks the branch git worktree add checks out: -b or -B, the
+// commit-ish, or else the path's base name (git-worktree(1)).
+func (c *checker) gitWorktree(g gitCall, _ *command, st *state) error {
+	a := parseArgs(g.args, optSpec{short: "bB", long: []string{"--reason"}})
+
+	switch a.operand(0) {
+	case "remove":
+		if a.has("-f", "--force") {
+			return deny(famGit, "git worktree remove --force discards the worktree's uncommitted changes")
+		}
+	case "add":
+		if b, ok := a.value("-B"); ok && isProtectedBranch(b) {
+			return deny(famGit, "git worktree add -B resets the protected branch %s", b)
+		}
+
+		path := a.operand(1)
+		if path == "" || g.dir == "" {
+			return nil
+		}
+
+		branch, ok := a.value("-b", "-B")
+
+		switch {
+		case ok:
+		case a.has("-d", "--detach"):
+			branch = ""
+		case a.operand(2) != "":
+			branch = shortRef(a.operand(2))
+		default:
+			branch = filepath.Base(path)
+		}
+
+		st.newRepo(absPath(g.dir, path), branch, !a.has("--orphan"))
+	}
+
+	return nil
+}
+
+// gitIndexToTree blocks git read-tree -u --reset and git checkout-index -f
+// -a, which overwrite the working tree and discard uncommitted changes
+// (git-read-tree(1), git-checkout-index(1)).
+func (c *checker) gitIndexToTree(g gitCall, _ *command, _ *state) error {
+	a := parseArgs(g.args, optSpec{long: []string{"--prefix", "--stage", "--index-output", "--super-prefix"}})
+
+	if g.sub.s == "read-tree" {
+		if a.has("-u") && a.has("--reset") {
+			return deny(famGit, "git read-tree -u --reset discards uncommitted work")
+		}
+
+		return nil
+	}
+
+	switch {
+	case !a.has("-f", "--force"):
+		return nil
+	case a.has("-a", "--all"):
+		return deny(famGit, "git checkout-index -f -a discards uncommitted work")
+	case a.has("--stdin"):
+		return deny(famGit, "git checkout-index -f --stdin can discard changes to any file")
+	}
+
+	return c.checkoutSpecs(g, a.pos)
 }
 
 // gitRm blocks git rm -r of the whole working tree.
@@ -410,19 +823,54 @@ func (c *checker) gitRm(g gitCall, _ *command, _ *state) error {
 
 // gitAdd blocks staging a secret file, which puts it into a commit and into
 // git diff output.
-func (c *checker) gitAdd(g gitCall, _ *command, _ *state) error {
-	for _, a := range parseArgs(g.args, optSpec{long: []string{"--chmod", "--pathspec-from-file"}}).pos {
-		// A pathspec's * also matches a leading dot.
-		if hasGlob(a.s) && targetsSecretsAll(a.s) {
-			return deny(famSecrets, "git add stages the secret files %s matches; keep them out of git or ask the user", a.s)
+// gitAdd blocks storing a secret file in git: git add, git update-index
+// --add, and git hash-object -w, whose --stdin-paths and --stdin read the
+// paths from standard input (git-update-index(1), git-hash-object(1)).
+func (c *checker) gitAdd(g gitCall, cmd *command, _ *state) error {
+	a := parseArgs(g.args, optSpec{short: "t", long: []string{"--chmod", "--pathspec-from-file", "--path", "--cacheinfo"}})
+	verb := "git add stages"
+
+	switch {
+	case g.sub.s == "update-index" && !a.has("--add"), g.sub.s == "hash-object" && !a.has("-w"):
+		return nil
+	case g.sub.s == "update-index":
+		verb = "git update-index --add stages"
+	case g.sub.s == "hash-object":
+		verb = "git hash-object -w stores"
+	}
+
+	paths := a.pos
+	if a.has("--stdin-paths") || g.sub.s == "update-index" && a.has("--stdin") {
+		if cmd.stdin == nil || !cmd.stdin.known {
+			return deny(famSecrets, "cannot read the paths %s from standard input", verb)
 		}
 
-		if hit, ok := c.secretArg(g.dir, a.s); ok {
-			return deny(famSecrets, "git add stages the secret file %s; keep it out of git or ask the user", hit)
+		for _, line := range strings.FieldsFunc(cmd.stdin.text, func(r rune) bool { return r == '\n' || r == 0 }) {
+			paths = append(paths, field{s: line})
+		}
+	}
+
+	for _, p := range paths {
+		// A pathspec's * also matches a leading dot.
+		if hasGlob(p.s) && targetsSecretsAll(p.s) && g.sub.s == "add" {
+			return deny(famSecrets, "%s the secret files %s matches; keep them out of git or ask the user", verb, p.s)
+		}
+
+		if hit, ok := c.secretArg(g.dir, p.s); ok {
+			return deny(famSecrets, "%s the secret file %s; keep it out of git or ask the user", verb, hit)
 		}
 	}
 
 	return nil
+}
+
+// gitNotes checks the text git notes add and append attach to a commit.
+func (c *checker) gitNotes(g gitCall, cmd *command, st *state) error {
+	a := parseArgs(g.args, optSpec{short: "mFcC", long: []string{
+		"--message", "--file", "--reuse-message", "--reedit-message", "--ref", "--strategy", "--separator",
+	}})
+
+	return c.attribution("note", g.args, a.values("-F", "--file"), g.dir, cmd, st)
 }
 
 // gitSpecs lists the options that take a value, per subcommand.
@@ -446,6 +894,7 @@ var gitSpecs = map[string]optSpec{
 	"branch":      {short: "ut", long: []string{"--set-upstream-to", "--contains", "--no-contains", "--merged", "--no-merged", "--points-at", "--sort", "--format", "--color"}},
 	"tag":         {short: "mFu", long: []string{"--message", "--file", "--local-user", "--cleanup", "--sort", "--format", "--contains", "--points-at"}},
 	"config":      {short: "f", long: []string{"--file", "--blob", "--type", "--default", "--comment", "--value"}},
+	"stash":       {short: "m", long: []string{"--message", "--pathspec-from-file"}},
 }
 
 // gitArgs parses a subcommand's arguments and blocks hook bypasses and
@@ -535,13 +984,38 @@ func (s *state) repoTop(dir string) (string, bool) {
 	return r.top, ok
 }
 
-// trackRepo remembers the repository git clone or git init makes: its
-// branch, unknown unless given, and whether it has a commit yet.
-func trackRepo(g gitCall, st *state) {
-	a := parseArgs(g.args, optSpec{short: "boucj", long: []string{
+// trackRepo checks the config git clone or git init writes into the
+// repository it makes, and remembers the repository: its branch, unknown
+// unless given, and whether it has a commit yet.
+func (c *checker) trackRepo(g gitCall, st *state) error {
+	a := parseArgs(expandLong(g.args, []string{"--template", "--config"}), optSpec{short: "boucj", long: []string{
 		"--branch", "--origin", "--upload-pack", "--template", "--reference", "--config", "--separate-git-dir", "--depth",
 		"--jobs", "--filter", "--initial-branch", "--object-format", "--shallow-since", "--shallow-exclude",
 	}})
+
+	// git copies the template directory, config and hooks included, into
+	// the new repository (setup.c copy_templates); an empty one copies
+	// nothing.
+	if t, _ := a.value("--template"); t != "" {
+		return deny(famGit, "git %s --template copies config and hooks the guard cannot check into the new repository; drop --template", g.sub.s)
+	}
+
+	for _, f := range a.values("-c", "--config") {
+		if g.sub.s != "clone" {
+			break
+		}
+
+		key, v, err := configSetting("git clone "+f.name, f.value)
+		if err != nil {
+			return err
+		}
+
+		if commandGitKey(key) {
+			if err := c.commandValue("git clone "+f.name+" "+key, v, g.dir); err != nil {
+				return err
+			}
+		}
+	}
 
 	dir := a.operand(0)
 	if g.sub.s == "clone" {
@@ -561,6 +1035,8 @@ func trackRepo(g gitCall, st *state) {
 	}
 
 	st.newRepo(absPath(g.dir, dir), branch, g.sub.s == "clone")
+
+	return nil
 }
 
 // newRepo remembers a repository this command made at top, unless one was
@@ -707,7 +1183,16 @@ func (c *checker) pushRef(g gitCall, st *state, spec string, deleting, leaseAll 
 
 func (c *checker) gitCommit(g gitCall, cmd *command, st *state) error {
 	a := parseArgs(g.args, gitSpecs["commit"])
-	if err := c.attribution("commit message", g.args, a.values("-F", "--file"), g.dir, cmd, st); err != nil {
+
+	// A template is the message the editor starts from (git-commit(1)).
+	files := a.values("-F", "--file", "-t", "--template")
+	for _, kv := range g.config {
+		if strings.EqualFold(kv[0], "commit.template") {
+			files = append(files, flagArg{name: "-c commit.template", value: kv[1], hasValue: true})
+		}
+	}
+
+	if err := c.attribution("commit message", g.args, files, g.dir, cmd, st); err != nil {
 		return err
 	}
 
@@ -953,14 +1438,53 @@ func (c *checker) trackHead(g gitCall, a argv, st *state) {
 	}
 }
 
-func (c *checker) gitStash(g gitCall, _ *command, _ *state) error {
+func (c *checker) gitStash(g gitCall, _ *command, st *state) error {
 	a, err := gitArgs(g)
 	if err != nil {
 		return err
 	}
 
-	if sub := a.operand(0); sub == "drop" || sub == "clear" {
+	untracked := a.has("-u", "--include-untracked", "--only-untracked")
+
+	switch sub := a.operand(0); {
+	case sub == "drop" || sub == "clear":
 		return deny(famGit, "git stash %s deletes stashed work", sub)
+	case sub == "show" && untracked && (a.has("-p", "--patch") || !a.has("--stat", "--name-only", "--name-status", "--numstat", "--shortstat", "--summary")):
+		return deny(famSecrets, "git stash show --include-untracked prints untracked files, secrets included; show the tracked changes with git stash show -p")
+	case sub != "" && sub != "push" && sub != "save":
+		return nil
+	case a.has("-a", "--all"):
+		// --all stashes ignored files as well (git-stash(1)).
+		top, _ := st.repoTop(g.dir)
+		if hit, ok := c.reach(top, &treeScan{verb: "git stash --all"}); ok && top != "" {
+			return deny(famSecrets, "git stash --all stores the secret file %s in git; stash without --all, or ask the user", displayPath(g.dir, hit))
+		}
+	case untracked:
+		return c.stashUntracked(g, st)
+	}
+
+	return nil
+}
+
+// stashUntracked blocks git stash --include-untracked when an untracked
+// file that .gitignore does not cover is a secret: git ls-files --others
+// --exclude-standard lists the files it stashes.
+func (c *checker) stashUntracked(g gitCall, st *state) error {
+	top, ok := st.repoTop(g.dir)
+	if !ok || !exists(top) {
+		return nil
+	}
+
+	out, err := c.gitOutput(lookupUntracked, top, "", "for the untracked files git stash --include-untracked stores")
+	if err != nil {
+		return err
+	}
+
+	for name := range strings.SplitSeq(out, "\x00") {
+		// git stores a symlink's target path, not the file it points to.
+		if p := filepath.Join(top, name); name != "" && c.secretPath(p) {
+			return deny(famSecrets, "git stash --include-untracked stores the secret file %s in git; add it to .gitignore, or ask the user", displayPath(g.dir, p))
+		}
 	}
 
 	return nil
@@ -1048,6 +1572,10 @@ func (c *checker) gitConfig(g gitCall, cmd *command, _ *state) error {
 
 	if protectedGitKey(keys[0].s) {
 		return deny(famGit, "git config writes %s, which guards hooks and commands", keys[0].s)
+	}
+
+	if len(keys) > 1 && enablesExt(keys[0].s, keys[1].s) {
+		return deny(famGit, "git config %s %s lets an ext:: URL run any command", keys[0].s, keys[1].s)
 	}
 
 	if commandGitKey(keys[0].s) && len(keys) > 1 {

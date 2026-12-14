@@ -118,7 +118,7 @@ func run(ctx context.Context, args []string, stdin io.Reader, stderr io.Writer) 
 	flags.Visit(func(f *flag.Flag) { direct = direct || f.Name == "command" })
 
 	if direct {
-		return decide(stderr, *command, options(ctx, "", ""))
+		return decide(ctx, stderr, *command, options(ctx, "", ""))
 	}
 
 	p, err := readPayload(stdin)
@@ -155,7 +155,7 @@ func run(ctx context.Context, args []string, stdin io.Reader, stderr io.Writer) 
 	opts := options(ctx, p.Cwd, p.SessionID)
 	opts.ClaudeCodeShell = tool == "bash" && p.HookEventName == "PreToolUse" && len(p.TurnID) == 0 && len(p.Model) == 0
 
-	return decide(stderr, cmd, opts)
+	return decide(ctx, stderr, cmd, opts)
 }
 
 // decideOther checks a tool the guard does not know, such as Monitor under
@@ -178,7 +178,7 @@ func decideOther(ctx context.Context, stderr io.Writer, p payload) int {
 			return block
 		}
 
-		return decide(stderr, cmd, options(ctx, p.Cwd, p.SessionID))
+		return decide(ctx, stderr, cmd, options(ctx, p.Cwd, p.SessionID))
 	}
 
 	for _, k := range []string{"file_path", "notebook_path", "path"} {
@@ -208,14 +208,14 @@ func decidePatch(ctx context.Context, stderr io.Writer, p payload) int {
 	return block
 }
 
-func decide(stderr io.Writer, command string, opts guard.Options) int {
+func decide(ctx context.Context, stderr io.Writer, command string, opts guard.Options) int {
 	if strings.TrimSpace(command) == "" {
 		report(stderr, "input", "the command is empty")
 
 		return block
 	}
 
-	v := guard.Check(command, opts)
+	v := guard.Check(ctx, command, opts)
 	if v.Allowed {
 		return allow
 	}

@@ -1,7 +1,6 @@
 package guard
 
 import (
-	"bytes"
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
@@ -16,15 +15,15 @@ import (
 	"mvdan.cc/sh/v3/syntax"
 )
 
-// Startup holds the aliases and functions the user's shell startup files
-// define. Claude Code sources ~/.zshrc or ~/.bashrc and applies the aliases
-// and functions it captures to each command
-// (https://code.claude.com/docs/en/tools-reference#bash-tool-behavior), so
-// a command may call them by name.
+// Startup holds the aliases the user's shell startup files define. Claude
+// Code sources ~/.zshrc or ~/.bashrc and applies the aliases it captures to
+// each command (https://code.claude.com/docs/en/tools-reference#bash-tool-behavior),
+// so a command may call them by name. Functions those files define are not
+// kept: a call to one is judged as written, like a script on disk.
 type Startup struct {
 	aliases map[string]string
-	// functions holds each function's body as a { … } group.
-	functions map[string]string
+	// kind is zsh or bash: the shell that runs the commands.
+	kind string
 	// cache is the file the table was saved to, which commands may not
 	// change, or "".
 	cache string
@@ -32,8 +31,8 @@ type Startup struct {
 	err error
 }
 
-// Err says why the shell's aliases and functions could not be loaded or
-// saved, or returns nil. Without them, commands are judged as written.
+// Err says why the shell's aliases could not be loaded or saved, or
+// returns nil. Without them, commands are judged as written.
 func (s *Startup) Err() error {
 	if s == nil {
 		return nil
@@ -52,14 +51,9 @@ func (s *Startup) alias(name string) (string, bool) {
 	return text, ok
 }
 
-func (s *Startup) function(name string) (string, bool) {
-	if s == nil {
-		return "", false
-	}
-
-	text, ok := s.functions[name]
-
-	return text, ok
+// bash reports whether the commands run in bash rather than zsh.
+func (s *Startup) bash() bool {
+	return s != nil && s.kind == "bash"
 }
 
 // cacheRoot is the directory that holds the guard's cache, two levels above
@@ -72,24 +66,28 @@ func (s *Startup) cacheRoot() string {
 	return filepath.Dir(filepath.Dir(s.cache))
 }
 
-// startupTimeout bounds how long the user's shell may take to print its
-// aliases and functions.
+// startupTimeout bounds how long the user's shell may take to list its
+// aliases.
 const startupTimeout = 3 * time.Second
 
-// maxStartup bounds the size of the table the shell prints.
+// maxStartup bounds the size of the table the shell writes.
 const maxStartup = 8 << 20
 
-// startupScripts print each alias and function as NUL-separated records:
-// "a" name value, "f" name body for zsh or "f" name definition for bash,
-// and for bash one "A" record with the output of alias -p. zsh's aliases
-// and functions parameters hold what its alias and functions builtins list
-// (zshmodules(1), zsh/parameter); bash prints aliases with alias -p and
-// functions with declare -f (bash(1), SHELL BUILTIN COMMANDS).
+// tableEnv names the environment variable that holds the path of the file
+// the startup script writes the table to.
+const tableEnv = "AGENT_GUARD_STARTUP_TABLE"
+
+// startupScripts write each alias as a NUL-separated record to the file
+// tableEnv names: "a" name value for zsh, and one "A" record with the output
+// of alias -p for bash. Claude Code turns every line zsh's alias builtin
+// prints, global aliases included, into a plain alias, so both the aliases
+// and galiases parameters are read (zshmodules(1), zsh/parameter). A login
+// bash does not read ~/.bashrc, so it is sourced as Claude Code sources it
+// (bash(1), INVOCATION).
 var startupScripts = map[string]string{
-	"zsh": `for k v in "${(@kv)aliases}"; do printf 'a\0%s\0%s\0' "$k" "$v"; done
-for k v in "${(@kv)functions}"; do printf 'f\0%s\0%s\0' "$k" "$v"; done`,
-	"bash": `printf 'A\0'; alias -p; printf '\0'
-declare -F | while read -r _ _ n; do printf 'f\0%s\0' "$n"; declare -f "$n"; printf '\0'; done`,
+	"zsh": `for k v in "${(@kv)aliases}" "${(@kv)galiases}"; do printf 'a\0%s\0%s\0' "$k" "$v"; done > "$` + tableEnv + `"`,
+	"bash": `[ -f ~/.bashrc ] && . ~/.bashrc
+{ printf 'A\0'; alias -p; printf '\0'; } > "$` + tableEnv + `"`,
 }
 
 // startupKind returns zsh or bash for a shell path, or "" for a shell the
@@ -105,12 +103,52 @@ func startupKind(shell string) string {
 	return ""
 }
 
-// LoadStartup runs shell, the user's login shell, as an interactive shell
-// to read the aliases and functions its startup files define. It saves the
-// table in cacheDir under session, a hook payload's session_id, so a
-// session runs the shell once; an empty session or cacheDir loads it every
-// time. A shell other than zsh or bash, one that fails, or one that takes
-// longer than three seconds yields an empty table, and Err says why.
+// shellDirs are the standard places Claude Code looks for zsh and bash
+// when neither CLAUDE_CODE_SHELL nor $SHELL names one.
+var shellDirs = []string{"/bin", "/usr/bin", "/usr/local/bin", "/opt/homebrew/bin"}
+
+// Shell returns the shell Claude Code runs Bash tool commands in:
+// CLAUDE_CODE_SHELL when it names a working bash or zsh, else $SHELL when
+// it is bash or zsh, else the first zsh, then bash, on the PATH or in a
+// standard place, so a $SHELL such as fish falls back to zsh
+// (https://code.claude.com/docs/en/env-vars, CLAUDE_CODE_SHELL). It returns
+// "" when there is none.
+func Shell(getenv func(string) string) string {
+	for _, sh := range []string{getenv("CLAUDE_CODE_SHELL"), getenv("SHELL")} {
+		if startupKind(sh) != "" && executable(sh) {
+			return sh
+		}
+	}
+
+	for _, name := range []string{"zsh", "bash"} {
+		if p, err := exec.LookPath(name); err == nil {
+			return p
+		}
+
+		for _, dir := range shellDirs {
+			if p := filepath.Join(dir, name); executable(p) {
+				return p
+			}
+		}
+	}
+
+	return ""
+}
+
+// executable reports whether p is a file the user may run.
+func executable(p string) bool {
+	info, err := os.Stat(p)
+
+	return err == nil && info.Mode().IsRegular() && info.Mode().Perm()&0o111 != 0
+}
+
+// LoadStartup runs shell, from Shell, as a login, interactive shell, as
+// Claude Code's shell snapshot does, to read the aliases its startup files
+// define. It saves the table in cacheDir under session, a hook payload's
+// session_id, so a session runs the shell once; an empty session or
+// cacheDir loads it every time. A shell other than zsh or bash, one that
+// fails, or one that takes longer than three seconds yields an empty
+// table, which is not saved, and Err says why.
 func LoadStartup(ctx context.Context, shell, session, cacheDir string) *Startup {
 	kind := startupKind(shell)
 	if kind == "" {
@@ -125,64 +163,66 @@ func LoadStartup(ctx context.Context, shell, session, cacheDir string) *Startup 
 
 	if cache != "" {
 		if data, ok := readRegular(cache, maxStartup); ok {
-			s := parseStartup(kind, []byte(data))
+			s := parseStartup(kind, data)
 			s.cache = cache
 
 			return s
 		}
 	}
 
-	data, runErr := runStartup(ctx, shell, kind)
-	if runErr != nil {
-		data = []byte(startupFailed)
+	data, err := runStartup(ctx, shell, kind)
+	if err != nil {
+		return &Startup{aliases: map[string]string{}, kind: kind, err: err}
 	}
 
 	s := parseStartup(kind, data)
-	if runErr != nil {
-		s.err = runErr
-	}
-
 	if cache != "" {
 		s.cache = cache
-		s.err = errors.Join(s.err, saveStartup(cache, data))
+		s.err = saveStartup(cache, []byte(data))
 	}
 
 	return s
 }
 
-// startupFailed is what the cache holds when the shell could not print the
-// table, so later commands in the session do not wait for it again.
-const startupFailed = "failed\x00"
-
-func runStartup(ctx context.Context, shell, kind string) ([]byte, error) {
+// runStartup runs the shell's startup script and returns the table it
+// wrote. The table goes to a file of its own, since startup files may
+// print, and the shell's output is discarded. A background job a startup
+// file leaves running holds no pipe, so the shell's exit ends the wait.
+func runStartup(ctx context.Context, shell, kind string) (string, error) {
 	ctx, cancel := context.WithTimeout(ctx, startupTimeout)
 	defer cancel()
 
-	var out bytes.Buffer
+	out, err := os.CreateTemp("", "agent-guard-startup-*")
+	if err != nil {
+		return "", err
+	}
 
-	cmd := exec.CommandContext(ctx, shell, "-i", "-c", startupScripts[kind])
-	cmd.Stdout = &limitWriter{w: &out, n: maxStartup}
+	name := out.Name()
+
+	defer func() {
+		if rerr := os.Remove(name); rerr != nil {
+			return
+		}
+	}()
+
+	if err := out.Close(); err != nil {
+		return "", err
+	}
+
+	cmd := exec.CommandContext(ctx, shell, "-l", "-i", "-c", startupScripts[kind])
+	cmd.Env = append(os.Environ(), tableEnv+"="+name)
 	cmd.WaitDelay = 100 * time.Millisecond
 
-	if err := cmd.Run(); err != nil {
-		return nil, err
+	if err := cmd.Run(); err != nil && !errors.Is(err, exec.ErrWaitDelay) {
+		return "", err
 	}
 
-	return out.Bytes(), nil
-}
-
-// limitWriter keeps the first n bytes written to it and drops the rest.
-type limitWriter struct {
-	w *bytes.Buffer
-	n int
-}
-
-func (l *limitWriter) Write(p []byte) (int, error) {
-	if room := l.n - l.w.Len(); room > 0 {
-		l.w.Write(p[:min(len(p), room)])
+	data, ok := readRegular(name, maxStartup)
+	if !ok {
+		return "", errors.New("the shell wrote no table of aliases")
 	}
 
-	return len(p), nil
+	return data, nil
 }
 
 // startupMaxAge is how long a saved table is kept before a later save
@@ -226,16 +266,10 @@ func saveStartup(path string, data []byte) error {
 	return errors.Join(errs...)
 }
 
-// parseStartup reads the records a startup script printed.
-func parseStartup(kind string, data []byte) *Startup {
-	s := &Startup{aliases: map[string]string{}, functions: map[string]string{}}
-	if string(data) == startupFailed {
-		s.err = errors.New("the shell could not print its aliases and functions")
-
-		return s
-	}
-
-	recs := strings.Split(string(data), "\x00")
+// parseStartup reads the records a startup script wrote.
+func parseStartup(kind, data string) *Startup {
+	s := &Startup{aliases: map[string]string{}, kind: kind}
+	recs := strings.Split(data, "\x00")
 
 	for i := 0; i < len(recs); i++ {
 		switch {
@@ -245,25 +279,10 @@ func parseStartup(kind string, data []byte) *Startup {
 		case recs[i] == "a" && i+2 < len(recs):
 			s.aliases[recs[i+1]] = recs[i+2]
 			i += 2
-		case recs[i] == "f" && i+2 < len(recs):
-			s.functions[recs[i+1]] = functionBody(kind, recs[i+2])
-			i += 2
 		}
 	}
 
 	return s
-}
-
-// functionBody returns a function's body as a { … } group: zsh gives the
-// body, and bash the whole definition, whose first line is the name.
-func functionBody(kind, text string) string {
-	if kind == "bash" {
-		_, body, _ := strings.Cut(text, "\n")
-
-		return body
-	}
-
-	return "{\n" + text + "\n}"
 }
 
 // bashAliases reads the output of bash's alias -p, one alias name='value'

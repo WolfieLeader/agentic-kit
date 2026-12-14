@@ -45,8 +45,8 @@ type Options struct {
 	// Guard is the path of the guard binary, which commands may not
 	// overwrite. Empty means os.Executable.
 	Guard string
-	// Startup holds the aliases and functions the user's shell startup
-	// files define, from LoadStartup. Nil means none are known.
+	// Startup holds the aliases the user's shell startup files define,
+	// from LoadStartup. Nil means none are known.
 	Startup *Startup
 	// Getenv reads the environment the command inherits, for the files
 	// rg, git, and zsh find through RIPGREP_CONFIG_PATH, XDG_CONFIG_HOME,
@@ -231,6 +231,13 @@ type checker struct {
 	real     map[string]string
 	// gitInfo holds what the guard learned from git.
 	gitInfo *gitLookup
+	// writes holds what subshells, pipeline stages, background jobs, and
+	// child shells wrote to files, by absolute path: the files outlive the
+	// shell state they were written in.
+	writes map[string][]stream
+	// scripts counts the scripts written earlier being run, to bound a
+	// script that runs itself.
+	scripts int
 }
 
 const (
@@ -244,6 +251,7 @@ func newChecker(opts Options) *checker {
 	c := &checker{
 		cwd: opts.Cwd, home: opts.Home, calls: map[string]int{}, expanding: map[string]bool{}, budget: scanBudget,
 		startup: opts.Startup, hookDirs: map[string][]string{}, real: map[string]string{}, gitInfo: &gitLookup{},
+		writes: map[string][]stream{},
 	}
 
 	if c.cwd == "" {

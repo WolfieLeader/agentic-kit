@@ -648,10 +648,10 @@ func rgScan(args []field) *treeScan {
 // script can do either.
 var grepChangers = []string{"unset", "unfunction", "unhash", "disable", "functions", "autoload", "alias", "source", "."}
 
-// claudeCode returns the table without grep and find: Claude Code's shell
-// snapshot runs unalias grep and unalias find after the user's startup files
-// and then defines its own grep and find functions (Claude Code v2.1.346
-// shell snapshot).
+// claudeCode returns the table without the grep and find aliases: Claude
+// Code's shell snapshot runs unalias grep and unalias find after the user's
+// startup files and then defines its own grep and find functions (Claude
+// Code v2.1.346 shell snapshot).
 func (s *Startup) claudeCode() *Startup {
 	if s == nil {
 		return nil
@@ -659,11 +659,9 @@ func (s *Startup) claudeCode() *Startup {
 
 	out := *s
 	out.aliases = maps.Clone(s.aliases)
-	out.functions = maps.Clone(s.functions)
 
 	for _, n := range []string{"grep", "find"} {
 		delete(out.aliases, n)
-		delete(out.functions, n)
 	}
 
 	return &out

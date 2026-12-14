@@ -86,6 +86,10 @@ func (c *checker) call(x *syntax.CallExpr, redirs []*syntax.Redirect, st *state)
 	}
 
 	cmd := &command{args: c.fields(x.Args, st), env: env, dir: st.cwd, stdin: c.stdinOf(redirs, st)}
+	if autoCd(cmd, st) {
+		cmd.args = append([]field{{s: "cd"}}, cmd.args...)
+	}
+
 	c.direct = cmd
 	if c.failed != nil {
 		return nil, c.failed
@@ -224,19 +228,49 @@ func (c *checker) recordWrites(rs []*syntax.Redirect, st *state, out *stream) {
 			written = stream{text: prev.text + written.text, known: prev.known && written.known, remote: prev.remote || written.remote}
 		}
 
-		st.files[p] = written
+		c.record(p, written, st)
 	}
 }
 
+// record notes that st wrote s to the file p.
+func (c *checker) record(p string, s stream, st *state) {
+	st.files[p] = s
+	if st.detached && !slices.Contains(c.writes[p], s) {
+		c.writes[p] = append(c.writes[p], s)
+	}
+}
+
+// versions returns what this command may have written to p: what st wrote
+// last, and what any subshell, pipeline stage, background job, or child
+// shell wrote.
+func (c *checker) versions(p string, st *state) []stream {
+	var out []stream
+	if s, ok := st.files[p]; ok {
+		out = append(out, s)
+	}
+
+	for _, s := range c.writes[p] {
+		if !slices.Contains(out, s) {
+			out = append(out, s)
+		}
+	}
+
+	return out
+}
+
 // readStream returns the contents of a file: what this command wrote to it
-// earlier, or what is on disk.
+// earlier, or what is on disk. A file written more than one way is unknown.
 func (c *checker) readStream(p string, st *state) stream {
 	if p == "" {
 		return stream{}
 	}
 
-	if s, ok := st.files[p]; ok {
-		return s
+	switch vs := c.versions(p, st); len(vs) {
+	case 0:
+	case 1:
+		return vs[0]
+	default:
+		return stream{remote: slices.ContainsFunc(vs, func(s stream) bool { return s.remote })}
 	}
 
 	text, ok := readSmall(p)
@@ -310,6 +344,11 @@ func (c *checker) run(cmd *command, st *state) (*stream, error) {
 
 		if err = printsSecrets(name, cmd, st); err != nil {
 			return nil, err
+		}
+
+		if st.secretEnv && listsEnv(name, cmd) {
+			// What it prints holds values loaded from a secret file.
+			return &stream{text: unresolved}, nil
 		}
 
 		more, err := c.expandAlias(name, cmd, st)
@@ -428,9 +467,9 @@ var stdinPrinters = []string{
 	"yq",
 }
 
-// printsEnv reports whether cmd prints the environment, a variable the
-// guard cannot read, or standard input that holds one.
-func printsEnv(name string, cmd *command) bool {
+// listsEnv reports whether cmd lists the environment or the shell's
+// variables, and does nothing else.
+func listsEnv(name string, cmd *command) bool {
 	args := cmd.args[1:]
 
 	switch name {
@@ -442,8 +481,23 @@ func printsEnv(name string, cmd *command) bool {
 		return len(rest) == 0
 	case "set":
 		return len(args) == 0
-	case "export", "declare", "typeset":
-		return len(args) == 0 || len(args) == 1 && args[0].s == "-p"
+	case "export", "declare", "typeset", "readonly":
+		return len(args) == 0 || slices.ContainsFunc(args, func(a field) bool {
+			return strings.HasPrefix(a.s, "-") && strings.Contains(a.s, "p")
+		})
+	}
+
+	return false
+}
+
+// printsEnv reports whether cmd prints the environment, a variable the
+// guard cannot read, or standard input that holds one.
+func printsEnv(name string, cmd *command) bool {
+	args := cmd.args[1:]
+
+	switch name {
+	case "printenv", "env", "set", "export", "declare", "typeset", "readonly":
+		return listsEnv(name, cmd)
 	case "echo", "printf", "print":
 		return slices.ContainsFunc(args, func(a field) bool { return strings.Contains(a.s, unresolved) })
 	}
@@ -501,10 +555,8 @@ func (c *checker) exec(name string, cmd *command, st *state) (*stream, error) {
 	// A program run by another program, or by command or builtin, is never
 	// a shell function.
 	if !strings.Contains(cmd.args[0].s, "/") && !cmd.external {
-		fn, ok, err := c.function(name, st)
-		if err != nil {
-			return nil, err
-		}
+		fn, ok := st.funcs[name]
+		ok = ok && fn.body != nil
 
 		// A function declared in this shell and called by name is what
 		// runs. Any other may not be, so the program of the same name is
@@ -552,6 +604,9 @@ func (c *checker) fileReads(name string, cmd *command, st *state) error {
 	return c.secretReads(name, cmd, st)
 }
 
+// maxScripts bounds how deep scripts written earlier run one another.
+const maxScripts = 8
+
 // writtenProgram checks a program this command wrote earlier, run by its
 // path or found on the PATH, as the interpreter its #! line names runs it,
 // or as sh runs a file without one. A download is blocked.
@@ -562,26 +617,21 @@ func (c *checker) writtenProgram(name string, cmd *command, st *state) error {
 		paths = append(paths, absPath(cmd.dir, cmd.args[0].s))
 	} else {
 		for p := range st.files {
-			if filepath.Base(p) == name {
-				paths = append(paths, p)
-			}
+			paths = append(paths, p)
 		}
 
+		for p := range c.writes {
+			paths = append(paths, p)
+		}
+
+		paths = slices.DeleteFunc(paths, func(p string) bool { return filepath.Base(p) != name })
 		slices.Sort(paths)
+		paths = slices.Compact(paths)
 	}
 
 	for _, p := range paths {
-		s, ok := st.files[p]
-
-		switch {
-		case !ok:
-		case s.remote:
-			return deny(famRemote, "runs %s, which was downloaded from the network", cmd.args[0].s)
-		case !s.known:
-			return deny(famParse, "cannot read the script %s that the command runs", cmd.args[0].s)
-		default:
-			args := append(append(interpreterOf(s.text), field{s: p}), cmd.args[1:]...)
-			if _, err := c.run(cmd.with(args), st.clone()); err != nil {
+		for _, s := range c.versions(p, st) {
+			if err := c.runWritten(p, s, cmd, st); err != nil {
 				return err
 			}
 		}
@@ -590,8 +640,36 @@ func (c *checker) writtenProgram(name string, cmd *command, st *state) error {
 	return nil
 }
 
+// runWritten checks running the file p, which this command wrote s to, as
+// the program of cmd: the kernel runs the interpreter its #! line names.
+func (c *checker) runWritten(p string, s stream, cmd *command, st *state) error {
+	switch {
+	case s.remote:
+		return deny(famRemote, "runs %s, which was downloaded from the network", cmd.args[0].s)
+	case !s.known:
+		return deny(famParse, "cannot read the script %s that the command runs", cmd.args[0].s)
+	case c.scripts >= maxScripts:
+		return deny(famParse, "scripts written by the command run each other deeper than %d levels", maxScripts)
+	}
+
+	interp := interpreterOf(s.text)
+	if len(interp) == 0 {
+		return deny(famParse, "the #! line of %s names no program to run it", cmd.args[0].s)
+	}
+
+	c.scripts++
+	defer func() { c.scripts-- }()
+
+	args := append(append(interp, field{s: p}), cmd.args[1:]...)
+	_, err := c.run(cmd.with(args), st.fork())
+
+	return err
+}
+
 // interpreterOf returns the program and option a script's #! line names, or
-// sh for a script without one, which the shell runs itself.
+// sh for a script without one, which the shell runs itself. It returns
+// nothing for a #! line of env and no program, which env would run the
+// script itself with.
 func interpreterOf(text string) []field {
 	line, _, _ := strings.Cut(text, "\n")
 
@@ -603,6 +681,10 @@ func interpreterOf(text string) []field {
 	var out []field
 	for w := range strings.FieldsSeq(interp) {
 		out = append(out, field{s: w})
+	}
+
+	if _, _, rest := leading(out[1:], wrapSpecs["env"], true); baseName(out[0].s) == "env" && len(rest) == 0 {
+		return nil
 	}
 
 	return out
@@ -627,29 +709,116 @@ func (c *checker) rule(name string, cmd *command, st *state) error {
 
 // nameOperands checks the operands bash reads as variable names or as
 // arithmetic, such as read 'a[$(cmd)]' and let 'a[$(cmd)]', whose array
-// subscripts run commands.
+// subscripts run commands, and refuses a builtin that assigns the shell's
+// function, alias, or hook tables, as set -A functions g 'cmd' does.
 func (c *checker) nameOperands(name string, cmd *command, st *state) error {
-	var texts []string
-
-	switch name {
-	case "let":
-		texts = strs(cmd.args[1:])
-	case "read", "unset", "mapfile", "readarray":
-		for _, a := range cmd.args[1:] {
-			if !strings.HasPrefix(a.s, "-") {
-				texts = append(texts, a.s)
-			}
-		}
-	case "printf":
-		for _, f := range parseArgs(cmd.args[1:], optSpec{short: "v"}).values("-v") {
-			texts = append(texts, f.value)
-		}
-	}
+	texts := namedVars(name, cmd.args[1:])
 
 	for _, t := range texts {
 		if err := c.subscripts(t, st); err != nil {
 			return err
 		}
+	}
+
+	if name == "unset" {
+		return nil
+	}
+
+	for _, t := range texts {
+		if err := tableVar(t); err != nil {
+			return err
+		}
+	}
+
+	return nil
+}
+
+// namedVars returns the operands of a builtin that name the variables it
+// assigns (zshbuiltins(1): read, set -A, print -v, printf -v, getopts,
+// vared, zparseopts in zsh/zutil).
+func namedVars(name string, args []field) []string {
+	var texts []string
+
+	switch name {
+	case "let":
+		return strs(args)
+	case "read", "unset", "mapfile", "readarray", "getopts", "vared", "zparseopts":
+		for _, a := range args {
+			if !strings.HasPrefix(a.s, "-") {
+				_, v, _ := strings.Cut(a.s, "=")
+				texts = append(texts, a.s, v)
+			}
+		}
+	case "printf", "print":
+		for _, f := range parseArgs(args, optSpec{short: "vufCxX"}).values("-v") {
+			texts = append(texts, f.value)
+		}
+	case "set":
+		for i, a := range args[:max(len(args)-1, 0)] {
+			if len(a.s) > 1 && (a.s[0] == '-' || a.s[0] == '+') && strings.Contains(a.s, "A") {
+				texts = append(texts, args[i+1].s)
+			}
+		}
+	}
+
+	return texts
+}
+
+// cdOperands refuses cd old new, which zsh reads as cd to the working
+// directory with old replaced by new, and bash refuses (zshbuiltins(1),
+// cd).
+func (*checker) cdOperands(cmd *command, _ *state) error {
+	if len(parseArgs(cmd.args[1:], optSpec{}).pos) > 1 {
+		return deny(famParse, "%s with two operands changes to a directory the guard does not follow; give one directory", cmd.args[0].s)
+	}
+
+	return nil
+}
+
+// zshModules are the zsh modules that neither read nor write files nor run
+// commands (zshmodules(1)); zsh/mapfile, zsh/files, zsh/system, zsh/zpty,
+// zsh/net/tcp and the like do.
+var zshModules = []string{
+	"zsh/complete", "zsh/complist", "zsh/computil", "zsh/compctl", "zsh/datetime", "zsh/deltochar",
+	"zsh/langinfo", "zsh/mathfunc", "zsh/nearcolor", "zsh/parameter", "zsh/param/private", "zsh/pcre",
+	"zsh/regex", "zsh/rlimits", "zsh/stat", "zsh/termcap", "zsh/terminfo", "zsh/watch", "zsh/zle",
+	"zsh/zleparameter", "zsh/zprof", "zsh/zutil",
+}
+
+// zmodload refuses loading a zsh module outside zshModules. Unloading,
+// testing and listing load nothing. With -a, -F or -A only the first
+// operand names a module, and an alias names it after =.
+func (*checker) zmodload(cmd *command, _ *state) error {
+	a := parseArgs(cmd.args[1:], optSpec{short: "P"})
+	if a.has("-u", "-e", "-L") {
+		return nil
+	}
+
+	mods := strs(a.pos)
+	if a.has("-a", "-F", "-A") {
+		mods = mods[:min(len(mods), 1)]
+	}
+
+	for _, m := range mods {
+		_, m, _ = strings.CutLast("="+m, "=")
+		if !slices.Contains(zshModules, m) {
+			return deny(famParse, "zmodload %s loads a zsh module that reads or writes files or runs commands the guard does not check; use the commands themselves", m)
+		}
+	}
+
+	return nil
+}
+
+// zshHooks refuses add-zsh-hook, which makes zsh call a function by itself
+// (zshcontrib(1)), and functions -M, which makes a function callable from
+// arithmetic (zshbuiltins(1), functions).
+func (*checker) zshHooks(cmd *command, _ *state) error {
+	if baseName(cmd.args[0].s) == "add-zsh-hook" {
+		return deny(famParse, "add-zsh-hook makes zsh call functions by itself; call them by name")
+	}
+
+	if slices.ContainsFunc(cmd.args[1:], func(a field) bool { return strings.HasPrefix(a.s, "-") && strings.Contains(a.s, "M") }) {
+		return deny(famParse, "functions -M makes arithmetic call a function; call it by name")
 	}
 
 	return nil
@@ -719,6 +888,16 @@ func programRule(name string) ruleFunc {
 		return (*checker).exportArgs
 	case "op", "security":
 		return (*checker).passwords
+	case "cd", "pushd":
+		return (*checker).cdOperands
+	case "zmodload":
+		return (*checker).zmodload
+	case "add-zsh-hook", "functions":
+		return (*checker).zshHooks
+	case "at", "batch":
+		return (*checker).at
+	case "make", "gmake":
+		return (*checker).makefile
 	}
 
 	if f := opsRule(name); f != nil {
@@ -753,6 +932,11 @@ func (c *checker) predict(cmd *command, st *state) stream {
 		in = *cmd.stdin
 	}
 
+	if st.secretEnv && slices.Contains(stdinPrinters, name) && isUnresolved(in.text) {
+		// What it prints holds values loaded from a secret file.
+		return stream{text: unresolved}
+	}
+
 	switch name {
 	case "echo":
 		return echoOut(args)
@@ -770,6 +954,14 @@ func (c *checker) predict(cmd *command, st *state) stream {
 		return c.lookupOut(args)
 	case "git":
 		return c.gitOut(cmd, st)
+	case "git_current_branch":
+		// oh-my-zsh's function prints the branch HEAD names
+		// (lib/git.zsh:300-309 at c87fd60), as git branch --show-current does.
+		if _, ok := st.funcs[name]; !ok {
+			b, known, _ := c.branchOf(cmd.dir, "", st)
+
+			return stream{text: b + "\n", known: known && b != ""}
+		}
 	}
 
 	if isFetcher(name) || (isDecoderName(name) && decodes(name, strs(args))) {
@@ -869,6 +1061,23 @@ func (c *checker) catOut(args []field, cmd *command, st *state) stream {
 	return out
 }
 
+// autoCd reports whether zsh runs cmd as cd under AUTO_CD: a lone word
+// that names a directory, in a shell that reads its script from standard
+// input (zshoptions(1), AUTO_CD). A name the guard cannot read may be one.
+func autoCd(cmd *command, st *state) bool {
+	if !st.zsh || !st.autocd || !st.fromStdin || len(cmd.args) != 1 {
+		return false
+	}
+
+	w := cmd.args[0].s
+	if _, ok := st.funcs[w]; ok {
+		return false
+	}
+
+	return isUnresolved(w) || strings.HasPrefix(w, "~") || strings.HasSuffix(w, "/") ||
+		w == "." || w == ".." || isDir(absPath(st.cwd, w))
+}
+
 // track updates the shell state after cmd runs: the directory after cd,
 // and the files a download wrote.
 func (c *checker) track(name string, cmd *command, st *state) {
@@ -904,28 +1113,136 @@ func (c *checker) track(name string, cmd *command, st *state) {
 				st.vars[a.s] = unresolved
 			}
 		}
-	case "curl", "wget", "tee":
-		trackFiles(name, cmd, st)
+	}
+
+	c.trackFiles(name, cmd, st)
+}
+
+// metadataTools change a file's name, mode, owner, or times, not what it
+// holds.
+var metadataTools = []string{
+	"chmod", "chown", "chgrp", "chflags", "setfacl", "xattr", "touch", "rm", "rmdir", "unlink", "mkdir",
+}
+
+// trackFiles remembers what a program wrote to files: a download, what tee
+// writes, and what cp, mv, install, ditto, or dd copy from standard input
+// or a file this command wrote. A file this command wrote that another
+// program writeTargets knows changes, and a file named in code an
+// interpreter runs or by a decoder, holds what the guard cannot read. Like
+// any file on disk, a file changed in place or copied from one is not
+// tracked.
+func (c *checker) trackFiles(name string, cmd *command, st *state) {
+	args := cmd.args[1:]
+
+	switch {
+	case name == "curl" || name == "wget":
+		if out := downloadTarget(name, args); out != "" && out != "-" {
+			c.write(out, stream{remote: true}, cmd, st)
+		}
+	case name == "tee":
+		for _, a := range args {
+			if !strings.HasPrefix(a.s, "-") && cmd.stdin != nil {
+				c.write(a.s, *cmd.stdin, cmd, st)
+			}
+		}
+	case name == "dd":
+		c.copyFile(fieldValue(args, "if="), fieldValue(args, "of="), cmd, st)
+	case slices.Contains([]string{"cp", "mv", "install", "ditto"}, name):
+		c.copyFiles(cmd, st)
+	default:
+		c.unknownWrites(name, cmd, st)
 	}
 }
 
-// trackFiles remembers the files a download or tee wrote.
-func trackFiles(name string, cmd *command, st *state) {
-	if name != "tee" {
-		if out := downloadTarget(name, cmd.args[1:]); out != "" && out != "-" {
-			if p := absPath(cmd.dir, out); p != "" {
-				st.files[p] = stream{remote: true}
-			}
+// unknownWrites notes the files a program wrote that the guard cannot
+// read: a file this command wrote that a program writeTargets knows
+// changes, a file a decoder names, and a file named in interpreter code.
+func (c *checker) unknownWrites(name string, cmd *command, st *state) {
+	var targets []string
+
+	switch {
+	case exactWriter(name, cmd) && !slices.Contains(metadataTools, name):
+		targets = slices.DeleteFunc(writeTargets(name, cmd), func(t string) bool {
+			return len(c.versions(absPath(cmd.dir, t), st)) == 0
+		})
+	case isDecoderName(name):
+		targets = namedPaths(name, cmd)
+	case isInterpreter(name) && !isShell(name):
+		for _, a := range cmd.args[1:] {
+			targets = append(targets, codePaths(a.s)...)
 		}
+	}
+
+	for _, t := range targets {
+		c.write(t, stream{}, cmd, st)
+	}
+}
+
+// write notes that cmd wrote s to the file t.
+func (c *checker) write(t string, s stream, cmd *command, st *state) {
+	if t == "" || isUnresolved(t) {
+		return
+	}
+
+	if p := absPath(cmd.dir, t); p != "" {
+		c.record(p, s, st)
+	}
+}
+
+// fieldValue returns the rest of the first word of args that starts with
+// prefix, or "".
+func fieldValue(args []field, prefix string) string {
+	for _, a := range args {
+		if v, ok := strings.CutPrefix(a.s, prefix); ok {
+			return v
+		}
+	}
+
+	return ""
+}
+
+// copyFiles notes what cp, mv, install, and ditto write: each target holds
+// what its source does.
+func (c *checker) copyFiles(cmd *command, st *state) {
+	a := parseArgs(cmd.args[1:], optSpec{short: "tSmogB", long: []string{"--target-directory", "--suffix", "--mode", "--owner", "--group"}})
+	sources := a.pos
+
+	if _, toDir := a.value("-t", "--target-directory"); !toDir && len(sources) > 0 {
+		sources = sources[:len(sources)-1]
+	}
+
+	targets := copyTargets(cmd.dir, cmd.args[1:])
+	for i, t := range targets {
+		if len(targets) == len(sources) {
+			c.copyFile(sources[i].s, t, cmd, st)
+		} else {
+			c.write(t, stream{}, cmd, st)
+		}
+	}
+}
+
+// copyFile notes that cmd copied the file src, or standard input when src
+// is "" or names it, to dst. A copy of a file on disk is on disk too.
+func (c *checker) copyFile(src, dst string, cmd *command, st *state) {
+	s := stream{}
+
+	switch {
+	case dst == "":
+		return
+	case src == "" || isStdin(src):
+		if cmd.stdin != nil {
+			s = *cmd.stdin
+		}
+	case isUnresolved(src):
+	case len(c.versions(absPath(cmd.dir, src), st)) > 0:
+		s = c.readStream(absPath(cmd.dir, src), st)
+	default:
+		delete(st.files, absPath(cmd.dir, dst))
 
 		return
 	}
 
-	for _, a := range cmd.args[1:] {
-		if p := absPath(cmd.dir, a.s); p != "" && !strings.HasPrefix(a.s, "-") && cmd.stdin != nil {
-			st.files[p] = *cmd.stdin
-		}
-	}
+	c.write(dst, s, cmd, st)
 }
 
 // pushd changes directory and saves the old one for popd. Without an
@@ -1022,6 +1339,8 @@ func setOptions(args []field, st *state) {
 				st.xtrace = on
 			case 'v':
 				st.verbose = on
+			case 'J':
+				st.autocd = on
 			case 'o':
 				if i+1 < len(args) {
 					i++
@@ -1046,6 +1365,8 @@ func zshOption(opt string, on bool, st *state) {
 		st.xtrace = on
 	case "verbose":
 		st.verbose = on
+	case "autocd":
+		st.autocd = on
 	}
 }
 
@@ -1071,7 +1392,16 @@ func (c *checker) chdir(cmd *command, st *state) string {
 		return ""
 	}
 
-	if cdpath := st.vars["CDPATH"]; cdpath != "" && !filepath.IsAbs(target) && !strings.HasPrefix(target, ".") {
+	cdpath := st.vars["CDPATH"]
+	if v, ok := st.vars["cdpath"]; ok && st.zsh {
+		// zsh ties the array cdpath to CDPATH (zshparam(1)).
+		cdpath = v
+	}
+
+	// A name such as .ssh is looked up in CDPATH too; only a first
+	// component of . or .. skips it (bash(1), cd).
+	dot := target == "." || target == ".." || strings.HasPrefix(target, "./") || strings.HasPrefix(target, "../")
+	if cdpath != "" && !filepath.IsAbs(target) && !dot {
 		return cdPathDir(cdpath, target, st.cwd)
 	}
 

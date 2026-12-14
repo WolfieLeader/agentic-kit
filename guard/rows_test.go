@@ -37,6 +37,7 @@ func blockedRows() []row {
 	blockedShell(&rs)
 	blockedFileReview(&rs)
 	blockedGitReview(&rs)
+	blockedShellReview(&rs)
 
 	return rs
 }
@@ -53,6 +54,7 @@ func allowedRows() []row {
 	allowedShell(&rs)
 	allowedFileReview(&rs)
 	allowedGitReview(&rs)
+	allowedShellReview(&rs)
 
 	return rs
 }

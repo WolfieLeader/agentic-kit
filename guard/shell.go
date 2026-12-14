@@ -8,6 +8,7 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"unicode"
 
 	"mvdan.cc/sh/v3/expand"
 	"mvdan.cc/sh/v3/syntax"
@@ -63,6 +64,17 @@ type state struct {
 	xtrace, verbose bool
 	// piped means what the command prints goes to the next pipeline stage.
 	piped bool
+	// zsh means the code runs in zsh, which reads ${x:r} and $x[1] its own
+	// way and, unlike bash, does not evaluate a value it reads as a number
+	// as an expression again.
+	zsh bool
+	// autocd and fromStdin mean zsh's AUTO_CD is on and the shell reads its
+	// script from standard input, where a command that is only a directory
+	// name changes to it (zshoptions(1), AUTO_CD).
+	autocd, fromStdin bool
+	// detached means the state is a subshell, pipeline stage, background
+	// job, or child shell, whose writes to files the checker keeps.
+	detached bool
 }
 
 // function is a shell function a command may call.
@@ -74,6 +86,14 @@ type function struct {
 	certain bool
 }
 
+// fork copies s for a subshell, whose writes to files outlive it.
+func (s *state) fork() *state {
+	sub := s.clone()
+	sub.detached = true
+
+	return sub
+}
+
 func (c *checker) start() *state {
 	return &state{
 		cwd:     c.cwd,
@@ -83,6 +103,7 @@ func (c *checker) start() *state {
 		heads:   map[string]string{},
 		born:    map[string]bool{},
 		aliases: map[string][]string{},
+		zsh:     !c.startup.bash(),
 	}
 }
 
@@ -104,6 +125,10 @@ func (s *state) clone() *state {
 		xtrace:      s.xtrace,
 		verbose:     s.verbose,
 		piped:       s.piped,
+		zsh:         s.zsh,
+		autocd:      s.autocd,
+		fromStdin:   s.fromStdin,
+		detached:    s.detached,
 	}
 }
 
@@ -121,6 +146,7 @@ func join(a, b *state) *state {
 	out.secretEnv = a.secretEnv || b.secretEnv
 	out.xtrace = a.xtrace || b.xtrace
 	out.verbose = a.verbose || b.verbose
+	out.autocd = a.autocd || b.autocd
 
 	if a.cwd != b.cwd {
 		out.cwd = ""
@@ -263,7 +289,7 @@ func (c *checker) stmt(s *syntax.Stmt, st *state) error {
 	}
 
 	if s.Background || s.Coprocess || s.Disown {
-		st = st.clone()
+		st = st.fork()
 	}
 
 	if call, ok := s.Cmd.(*syntax.CallExpr); ok {
@@ -323,7 +349,7 @@ func (c *checker) compound(cmd syntax.Command, st *state) error {
 
 		return c.stmt(x.Stmt, st)
 	case *syntax.CoprocClause:
-		return c.stmt(x.Stmt, st.clone())
+		return c.stmt(x.Stmt, st.fork())
 	case *syntax.TryClause:
 		if err := c.stmts(x.Try.Stmts, st); err != nil {
 			return err
@@ -350,7 +376,7 @@ func (c *checker) subshell(stmts []*syntax.Stmt, st *state) error {
 	c.nest++
 	defer func() { c.nest-- }()
 
-	return c.stmts(stmts, st.clone())
+	return c.stmts(stmts, st.fork())
 }
 
 func (c *checker) binary(b *syntax.BinaryCmd, st *state) error {
@@ -436,7 +462,7 @@ func (c *checker) pipeline(b *syntax.BinaryCmd, st *state) error {
 	in := st.stdin
 
 	for i, s := range stages {
-		sub := st.clone()
+		sub := st.fork()
 		sub.stdin = in
 		sub.piped = st.piped || i < len(stages)-1
 
@@ -460,6 +486,10 @@ func (c *checker) stage(s *syntax.Stmt, st *state) (*stream, error) {
 
 	if err := c.stmt(s, st); err != nil {
 		return nil, err
+	}
+
+	if d, ok := s.Cmd.(*syntax.DeclClause); ok && st.secretEnv && declPrints(d) {
+		return &stream{text: unresolved}, nil
 	}
 
 	return &stream{remote: (st.stdin != nil && st.stdin.remote) || fetches(s)}, nil
@@ -659,37 +689,17 @@ func (c *checker) callFunction(name string, body *syntax.Stmt, args []field, kno
 	return c.stmt(body, st)
 }
 
-// function returns the function a command named name calls: one the
-// command declared, or one from the shell's startup files, which is never
-// certain to be the one that runs.
-func (c *checker) function(name string, st *state) (function, bool, error) {
-	if fn, ok := st.funcs[name]; ok {
-		return fn, fn.body != nil, nil
-	}
-
-	text, ok := c.startup.function(name)
-	if !ok {
-		return function{}, false, nil
-	}
-
-	f, err := parse(text)
-	if err != nil || len(f.Stmts) != 1 {
-		return function{}, false, deny(famParse, "cannot parse the shell function %s from the shell's startup files; run the commands it runs directly", name)
-	}
-
-	return function{body: f.Stmts[0]}, true, nil
-}
-
 func (c *checker) decl(x *syntax.DeclClause, st *state) error {
 	if err := c.nested(x, st); err != nil {
 		return err
 	}
 
-	lists := x.Variant.Value != "local" && !slices.ContainsFunc(x.Args, func(a *syntax.Assign) bool {
-		return a.Name != nil || a.Value == nil || a.Value.Lit() != "-p"
-	})
-	if st.secretEnv && lists && !st.piped {
+	if st.secretEnv && !st.piped && declPrints(x) {
 		return deny(famSecrets, "%s prints values loaded from a secret file"+printSecretInstead, x.Variant.Value)
+	}
+
+	if err := c.nameRef(x); err != nil {
+		return err
 	}
 
 	if err := c.declSubscripts(x, st); err != nil {
@@ -703,6 +713,62 @@ func (c *checker) decl(x *syntax.DeclClause, st *state) error {
 	return c.assign(x.Args, st)
 }
 
+// declPrints reports whether a declaration prints variables and their
+// values: with no names it lists them all, -p prints the names given, and
+// zsh's typeset and declare print each name given without a value or an
+// option, and with -m each name that matches a pattern (zshbuiltins(1),
+// typeset). -f and -F list functions instead.
+func declPrints(x *syntax.DeclClause) bool {
+	var b strings.Builder
+
+	names, bare := 0, true
+
+	for _, a := range x.Args {
+		if a.Name == nil && a.Value != nil && strings.HasPrefix(a.Value.Lit(), "-") {
+			b.WriteString(a.Value.Lit()[1:])
+
+			continue
+		}
+
+		names++
+		bare = bare && a.Naked
+	}
+
+	opts := b.String()
+
+	switch {
+	case strings.Contains(opts, "p"):
+		return true
+	case strings.ContainsAny(opts, "fF"):
+		return false
+	case names == 0:
+		return true
+	case x.Variant.Value == "declare" || x.Variant.Value == "typeset":
+		return strings.Contains(opts, "m") || opts == "" && bare
+	}
+
+	return false
+}
+
+// nameRef refuses typeset -n and declare -n that make a name refer to the
+// shell's function, alias, or hook tables, which an assignment to the name
+// then changes.
+func (c *checker) nameRef(x *syntax.DeclClause) error {
+	ref := slices.ContainsFunc(x.Args, func(a *syntax.Assign) bool {
+		return a.Name == nil && a.Value != nil && strings.HasPrefix(a.Value.Lit(), "-") && strings.Contains(a.Value.Lit(), "n")
+	})
+
+	for _, a := range x.Args {
+		if ref && a.Name != nil && a.Value != nil {
+			if err := tableVar(a.Value.Lit()); err != nil {
+				return err
+			}
+		}
+	}
+
+	return nil
+}
+
 // declSubscripts checks the words of declare that bash expands array
 // subscripts in: each value under declare -i, which it evaluates as
 // arithmetic as (( )) does, and a name built at run time, as in
@@ -713,10 +779,17 @@ func (c *checker) declSubscripts(x *syntax.DeclClause, st *state) error {
 	})
 
 	for _, a := range x.Args {
-		if (integer && a.Name != nil) || (a.Name == nil && a.Value != nil && a.Value.Lit() == "") {
-			if err := c.subscripts(c.literal(a.Value, st), st); err != nil {
-				return err
-			}
+		var err error
+
+		switch {
+		case integer && a.Name != nil && a.Value != nil:
+			err = c.arithmText(c.literal(a.Value, st), st)
+		case a.Name == nil && a.Value != nil && a.Value.Lit() == "":
+			err = c.arithmValue(wordText(field{w: a.Value}), c.literal(a.Value, st), st)
+		}
+
+		if err != nil {
+			return err
 		}
 	}
 
@@ -761,21 +834,43 @@ var (
 	}
 )
 
-// setVar checks one variable assignment: the git and editor variables that
-// run commands, the arrays that define functions and aliases, a value that
-// bash runs when it reads it as arithmetic, and a PS4 that runs commands
-// under set -x.
-func (c *checker) setVar(name, value, dir string, st *state) error {
-	if err := c.envVar(name, value, dir); err != nil {
-		return err
-	}
+// tableVar refuses a variable, or an element of one, whose value is one of
+// the shell's functions, aliases, or hooks.
+func tableVar(name string) error {
+	name, _, _ = strings.Cut(name, "[")
 
 	switch {
 	case slices.Contains(tableVars, name):
 		return deny(famParse, "assigning %s changes the shell's functions or aliases; define them with name() { … } or alias", name)
 	case slices.Contains(hookArrays, name):
 		return deny(famParse, "assigning %s makes zsh call functions by itself; call them by name", name)
-	case name == "PS4" && (strings.Contains(value, "$(") || strings.Contains(value, "`")):
+	}
+
+	return nil
+}
+
+// prompts are the variables an interactive shell expands, running their
+// $( ), before it reads each line or traces a command: bash's PS0 to PS4
+// (bash(1), PROMPTING) and zsh's prompts (zshparam(1)).
+var prompts = []string{"PS0", "PS1", "PS2", "PS3", "PS4", "PROMPT", "PROMPT2", "PROMPT3", "PROMPT4", "RPROMPT", "RPROMPT2", "RPS1", "RPS2", "SPROMPT"}
+
+// setVar checks one variable assignment: the git and editor variables that
+// run commands, the arrays that define functions and aliases, a value that
+// bash runs when it reads it as arithmetic, a prompt that runs commands,
+// and PROMPT_COMMAND, which an interactive bash runs before each prompt.
+func (c *checker) setVar(name, value, dir string, st *state) error {
+	if err := c.envVar(name, value, dir); err != nil {
+		return err
+	}
+
+	if err := tableVar(name); err != nil {
+		return err
+	}
+
+	switch {
+	case name == "PROMPT_COMMAND":
+		return c.nestedScript("bash", value, nil, &command{dir: dir}, st, shellMode{child: true})
+	case slices.Contains(prompts, name) && (strings.Contains(value, "$(") || strings.Contains(value, "`")):
 		return c.storedCode(value, st)
 	}
 
@@ -849,7 +944,11 @@ func (c *checker) nested(node syntax.Node, st *state) error {
 		case *syntax.Assign:
 			err = c.arithm(x.Index, st)
 		case *syntax.ParamExp:
-			err = c.paramArithm(x, st)
+			err = errors.Join(tableExpansion(x), zshParam(x, st), c.paramArithm(x, st))
+		case *syntax.Word:
+			err = zshSubscript(x.Parts, st)
+		case *syntax.DblQuoted:
+			err = zshSubscript(x.Parts, st)
 		case *syntax.BinaryTest:
 			if slices.Contains(arithmTests, x.Op) {
 				err = errors.Join(c.testArithm(x.X, st), c.testArithm(x.Y, st))
@@ -860,6 +959,59 @@ func (c *checker) nested(node syntax.Node, st *state) error {
 	})
 
 	return err
+}
+
+// zshParam refuses, in zsh code, a parameter expansion that zsh reads
+// otherwise than bash, which the guard expands with: ${x:r} applies the
+// modifier r where bash takes a substring from offset r, and ${x[1,4]}
+// takes characters 1 to 4 of a string where bash takes an element of an
+// array (zshexpn(1), Modifiers and Subscripts). ${x[@]} and ${x[*]} mean the
+// same in both.
+func zshParam(x *syntax.ParamExp, st *state) error {
+	if !st.zsh || x.Param == nil {
+		return nil
+	}
+
+	if x.Slice != nil {
+		if w, ok := x.Slice.Offset.(*syntax.Word); ok && strings.IndexFunc(w.Lit(), unicode.IsLetter) == 0 {
+			return deny(famParse, "zsh reads ${%s:%s} as a modifier, which the guard does not evaluate; write the word out instead", x.Param.Value, w.Lit())
+		}
+	}
+
+	if x.Index != nil {
+		if w, ok := x.Index.(*syntax.Word); !ok || (w.Lit() != "@" && w.Lit() != "*") {
+			return deny(famParse, "zsh reads the subscript of %s its own way, which the guard does not evaluate; write the value out instead", x.Param.Value)
+		}
+	}
+
+	return nil
+}
+
+// zshSubscript refuses, in zsh code, a $x followed by [ in the same word,
+// which zsh reads as a subscript of x and bash as text.
+func zshSubscript(parts []syntax.WordPart, st *state) error {
+	if !st.zsh {
+		return nil
+	}
+
+	for i, p := range parts[:max(len(parts)-1, 0)] {
+		pe, ok := p.(*syntax.ParamExp)
+		if lit, isLit := parts[i+1].(*syntax.Lit); ok && pe.Short && isLit && strings.HasPrefix(lit.Value, "[") {
+			return deny(famParse, "zsh reads $%s%s as a subscript of %s, which the guard does not evaluate; write the value out instead", pe.Param.Value, lit.Value, pe.Param.Value)
+		}
+	}
+
+	return nil
+}
+
+// tableExpansion refuses ${functions[f]:=…} and its kin, which assign to
+// the shell's function, alias, or hook tables while they expand.
+func tableExpansion(x *syntax.ParamExp) error {
+	if x.Param == nil || x.Exp == nil || (x.Exp.Op != syntax.AssignUnset && x.Exp.Op != syntax.AssignUnsetOrNull) {
+		return nil
+	}
+
+	return tableVar(x.Param.Value)
 }
 
 // arithmTests are the [[ ]] operators whose operands bash evaluates as
@@ -892,7 +1044,7 @@ func (c *checker) paramArithm(x *syntax.ParamExp, st *state) error {
 
 	if x.Excl && x.Param != nil && x.Index == nil && x.Names == 0 {
 		if v, ok := st.vars[x.Param.Value]; ok {
-			errs = append(errs, c.subscripts(v, st))
+			errs = append(errs, c.arithmValue("${!"+x.Param.Value+"}", v, st))
 		}
 	}
 
@@ -901,7 +1053,8 @@ func (c *checker) paramArithm(x *syntax.ParamExp, st *state) error {
 
 // arithm checks the operands of an arithmetic expression: bash reads the
 // value of each variable, and the text each word expands to, as arithmetic
-// again, so a value such as a[$(cmd)] runs cmd.
+// again, so a value such as a[$(cmd)] runs cmd. The name a plain = assigns
+// is not read.
 func (c *checker) arithm(expr syntax.ArithmExpr, st *state) error {
 	var err error
 
@@ -910,7 +1063,10 @@ func (c *checker) arithm(expr syntax.ArithmExpr, st *state) error {
 	visit = func(e syntax.ArithmExpr) {
 		switch x := e.(type) {
 		case *syntax.BinaryArithm:
-			visit(x.X)
+			if w, ok := x.X.(*syntax.Word); !ok || x.Op != syntax.Assgn || !syntax.ValidName(w.Lit()) {
+				visit(x.X)
+			}
+
 			visit(x.Y)
 		case *syntax.UnaryArithm:
 			visit(x.X)
@@ -919,18 +1075,10 @@ func (c *checker) arithm(expr syntax.ArithmExpr, st *state) error {
 		case *syntax.Word:
 			text := c.literal(x, st)
 			if name := x.Lit(); syntax.ValidName(name) {
-				text = st.vars[name]
-				for range maxDepth {
-					next, ok := st.vars[text]
-					if !syntax.ValidName(text) || !ok {
-						break
-					}
-
-					text = next
-				}
+				text = c.numberValue(name, st)
 			}
 
-			err = errors.Join(err, c.subscripts(text, st))
+			err = errors.Join(err, c.arithmValue(wordText(field{w: x}), text, st))
 		}
 	}
 
@@ -939,6 +1087,52 @@ func (c *checker) arithm(expr syntax.ArithmExpr, st *state) error {
 	}
 
 	return err
+}
+
+// numberValue is the text the shell reads for a variable used as a number:
+// its value, followed through values that name other variables, as bash
+// does. A variable this command did not set reads as "", which the guard
+// trusts: it comes from the environment the command starts in.
+func (c *checker) numberValue(name string, st *state) string {
+	text := st.vars[name]
+
+	for range maxDepth {
+		next, ok := st.vars[text]
+		if !syntax.ValidName(text) || !ok {
+			break
+		}
+
+		text = next
+	}
+
+	return text
+}
+
+// arithmValue checks text that the shell reads as a number or a variable
+// name. Bash evaluates it as an expression, where an array subscript runs
+// $( ) (bash(1), ARITHMETIC EVALUATION), so text the guard cannot read is
+// refused in bash code; zsh reads it as a number only.
+func (c *checker) arithmValue(what, text string, st *state) error {
+	if isUnresolved(text) && !st.zsh {
+		return deny(famParse, "bash evaluates the value of %s as arithmetic, where an array subscript runs $( ), and the guard cannot read that value; compare it as text with [[ $x == … ]], or run the command in zsh", what)
+	}
+
+	return c.subscripts(text, st)
+}
+
+// arithmText checks text the shell evaluates as an arithmetic expression,
+// such as an operand of let or a value under declare -i.
+func (c *checker) arithmText(text string, st *state) error {
+	if isUnresolved(text) {
+		return c.arithmValue(text, text, st)
+	}
+
+	expr, err := syntax.NewParser().Arithmetic(strings.NewReader(text))
+	if err != nil {
+		return c.subscripts(text, st)
+	}
+
+	return errors.Join(c.subscripts(text, st), c.arithm(expr, st))
 }
 
 // field is one argument after expansion, with the word it came from.
@@ -1026,8 +1220,9 @@ func (c *checker) document(w *syntax.Word, st *state) string {
 // expandFailed records a word the guard cannot expand even with every
 // value it cannot read set to 1, such as zsh's ${:-x}, which mvdan.cc/sh
 // does not support (expand/param.go unsupportedParam, v3.15.0). The shell
-// expands it to text the guard cannot see, so the command is blocked. A word that fails only for a value it cannot
-// read, as $((n + 1)) does, stays unreadable.
+// expands it to text the guard cannot see, so the command is blocked. A
+// word that fails only for a value it cannot read, as $((n + 1)) does,
+// stays unreadable.
 func (c *checker) expandFailed(w *syntax.Word, err error, st *state, again func(*expand.Config, *syntax.Word) error) {
 	if c.failed != nil {
 		return
@@ -1174,7 +1369,7 @@ func (c *checker) substText(cs *syntax.CmdSubst, st *state) string {
 	}
 
 	// The substitution runs in a subshell: what its words assign stays there.
-	st = st.clone()
+	st = st.fork()
 
 	args := c.fields(call.Args, st)
 	if len(args) == 0 {

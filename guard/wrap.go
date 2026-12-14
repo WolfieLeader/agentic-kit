@@ -447,7 +447,7 @@ var runners = []string{
 	"corepack", "npx", "bunx", "pnpx", "uvx", "npm", "pnpm", "yarn", "bun", "uv", "poetry", "pipenv", "pdm", "hatch",
 	"bundle", "aws-vault", "doppler", "infisical", "mise", "rtx", "dotenv", "dotenvx", "cross-env", "cross-env-shell",
 	"direnv", "nix", "nix-shell", "tmux", "ssh", "su", "runuser", "sg", "busybox", "launchctl", "hyperfine", "watchexec",
-	"gdb",
+	"gdb", "entr", "nodemon", "watchman-make",
 }
 
 func isRunner(name string) bool { return slices.Contains(runners, name) }
@@ -506,6 +506,8 @@ func (c *checker) runnerCommand(name string, cmd *command) *command {
 		return hyperfineCommand(cmd, args)
 	case "watchexec":
 		return watchexecCommand(cmd, args)
+	case "entr", "nodemon", "watchman-make":
+		return watcherCommand(name, cmd, args)
 	case "gdb":
 		// gdb --args runs the program after it, with its arguments.
 		if i := slices.IndexFunc(args, func(a field) bool { return a.s == "--args" }); i >= 0 {
@@ -514,6 +516,53 @@ func (c *checker) runnerCommand(name string, cmd *command) *command {
 	}
 
 	return nil
+}
+
+// watcherCommand returns what a file watcher runs on each change. entr
+// runs its operands, and with -s its first operand through $SHELL
+// (entr(1), -s). nodemon runs sh -c with the -x or --exec program, node by
+// default, and its operands (nodemon lib/monitor/run.js:61-101 at df00a4e).
+// watchman-make runs --run, and --make with each target, through the shell
+// (watchman website/docs/watchman-make.md at 4f9eb56).
+func watcherCommand(name string, cmd *command, args []field) *command {
+	switch name {
+	case "entr":
+		opts, _, rest := leading(args, optSpec{}, false)
+		if opts.has("-s") {
+			return shellText(cmd, rest[:min(len(rest), 1)])
+		}
+
+		return cmd.with(rest)
+	case "nodemon":
+		a := parseArgs(args, optSpec{short: "iwxedP", long: []string{
+			"--config", "--ignore", "--signal", "--watch", "--cwd", "--ext", "--exec", "--delay", "--polling-interval",
+		}})
+
+		program, ok := a.value("-x", "--exec")
+		if !ok {
+			program = "node"
+		}
+
+		return shellText(cmd, append([]field{{s: program}}, a.pos...))
+	}
+
+	a := parseArgs(args, optSpec{short: "prt", long: []string{"--pattern", "--run", "--target", "--make", "--root", "--settle", "--connect-timeout"}})
+
+	var code []field
+	for _, f := range a.values("-r", "--run") {
+		code = append(code, field{s: f.value})
+	}
+
+	if t := a.values("-t", "--target"); len(t) > 0 {
+		program, ok := a.value("--make")
+		if !ok {
+			program = "make"
+		}
+
+		code = append(code, field{s: program + " " + strings.Join(vals(t), " ")})
+	}
+
+	return shellLines(cmd, code)
 }
 
 // shellText is a command that runs code as sh -c does.

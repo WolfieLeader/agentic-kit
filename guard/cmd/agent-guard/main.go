@@ -250,16 +250,16 @@ func decideFile(ctx context.Context, stderr io.Writer, p payload) int {
 }
 
 // options says where a command runs: in cwd, with the guard's environment,
-// which the command inherits, and the user's shell startup aliases and
-// functions for session.
+// which the command inherits, and the user's shell startup aliases for
+// session.
 func options(ctx context.Context, cwd, session string) guard.Options {
 	return guard.Options{Cwd: cwd, Getenv: os.Getenv, Startup: startup(ctx, session)}
 }
 
-// startup loads the aliases and functions of the user's shell, which the
-// guard keeps per session in the user's cache directory. File tools need it
-// too, since they may not change that copy. Without them, a command is
-// judged as written.
+// startup loads the aliases of the shell Claude Code runs commands in,
+// which the guard keeps per session in the user's cache directory. File
+// tools need it too, since they may not change that copy. Without them, a
+// command is judged as written.
 func startup(ctx context.Context, session string) *guard.Startup {
 	// os.UserCacheDir returns "" with its error, which turns the cache off.
 	dir, err := os.UserCacheDir()
@@ -267,7 +267,7 @@ func startup(ctx context.Context, session string) *guard.Startup {
 		dir = filepath.Join(dir, "agent-guard", "startup")
 	}
 
-	return guard.LoadStartup(ctx, os.Getenv("SHELL"), session, dir)
+	return guard.LoadStartup(ctx, guard.Shell(os.Getenv), session, dir)
 }
 
 // report prints the one-line reason for a block.

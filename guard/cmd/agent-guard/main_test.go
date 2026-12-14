@@ -20,13 +20,27 @@ func TestMain(m *testing.M) {
 		main()
 	}
 
-	// The tests judge commands without the developer's shell aliases, and
-	// TestStartupAliases sets its own shell.
-	if err := os.Setenv("SHELL", ""); err != nil {
+	// The tests judge commands without the developer's shell aliases: the
+	// shell the guard picks starts in an empty home, and saves its table
+	// there. TestStartupAliases sets its own shell.
+	home, err := os.MkdirTemp("", "agent-guard-home-*")
+	if err != nil {
 		panic(err)
 	}
 
+	for k, v := range map[string]string{
+		"HOME": home, "ZDOTDIR": home, "XDG_CACHE_HOME": filepath.Join(home, "cache"), "SHELL": "", "CLAUDE_CODE_SHELL": "",
+	} {
+		if err := os.Setenv(k, v); err != nil {
+			panic(err)
+		}
+	}
+
 	m.Run()
+
+	if err := os.RemoveAll(home); err != nil {
+		panic(err)
+	}
 }
 
 // repo makes a git repository on branch, with one commit's ref, and returns

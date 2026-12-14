@@ -237,7 +237,7 @@ func (c *checker) protectedPath(p string) string {
 	}
 
 	if root := c.startup.cacheRoot(); root != "" && (p == root || strings.HasPrefix(p, root+string(filepath.Separator))) {
-		return "the guard's copy of the shell's aliases and functions"
+		return "the guard's copy of the shell's aliases"
 	}
 
 	if what := c.hookManagerPath(p); what != "" {

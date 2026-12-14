@@ -1,100 +1,246 @@
-// Command agent-guard inspects a shell command before an agent executes it.
+// Command agent-guard vets a shell command before a coding agent runs it.
 //
-// As a Claude Code / Codex PreToolUse Bash hook, it reads JSON from stdin:
+// As a Claude Code PreToolUse or PreSkillShellCommand hook, or a Codex
+// PreToolUse hook, it reads the hook's JSON payload on stdin:
 //
-//	{"tool_name":"Bash","tool_input":{"command":"..."}}
+//	{"hook_event_name":"PreToolUse","tool_name":"Bash","cwd":"/repo","tool_input":{"command":"..."}}
 //
-// Or check a single command directly:
+// For the file tools Read, Edit, Write, MultiEdit, NotebookEdit, and Grep it
+// blocks a tool_input.file_path, notebook_path, or path that names a secret
+// file, and a Grep glob that picks out secret files.
+//
+// Or check one command in the current directory:
 //
 //	agent-guard --command 'git push --force origin main'
 //
-// Exit 0 allows the command; exit 2 blocks it and prints the reason to stderr.
+// Exit 0 allows the command. Exit 2 blocks it and prints a one-line reason
+// to stderr. The guard fails closed: bad JSON, an empty payload, a shell
+// payload without a command, a command it cannot parse, and an internal
+// error all exit 2. It never exits 1, which hooks treat as a non-blocking
+// error.
 package main
 
 import (
+	"encoding/json/jsontext"
 	"encoding/json/v2"
 	"errors"
 	"flag"
 	"fmt"
 	"io"
 	"os"
+	"slices"
 	"strings"
 
 	"github.com/WolfieLeader/agentic-kit/guard"
 )
 
-type hookPayload struct {
-	ToolName  string `json:"tool_name"`
-	ToolInput struct {
-		Command string `json:"command"`
-	} `json:"tool_input"`
+const (
+	allow      = 0
+	block      = 2
+	maxPayload = 8 << 20
+)
+
+// payload is the part of a Claude Code or Codex hook payload the guard
+// reads.
+type payload struct {
+	HookEventName string         `json:"hook_event_name"`
+	ToolName      string         `json:"tool_name"`
+	Cwd           string         `json:"cwd"`
+	ToolInput     jsontext.Value `json:"tool_input"`
 }
+
+type toolInput struct {
+	Command jsontext.Value `json:"command"`
+}
+
+// fileInput holds the path fields of the Claude Code file tools: file_path
+// for Read, Edit, Write, and MultiEdit, notebook_path for NotebookEdit, and
+// path and glob for Grep.
+type fileInput struct {
+	FilePath     string `json:"file_path"`
+	NotebookPath string `json:"notebook_path"`
+	Path         string `json:"path"`
+	Glob         string `json:"glob"`
+}
+
+// shellTools are the tool names that run a shell command: Claude Code and
+// Codex both report Bash.
+var shellTools = []string{"bash", "shell", "exec_command", "local_shell", "unified_exec"}
+
+// fileTools are the Claude Code tools that open files by path.
+var fileTools = []string{"read", "edit", "write", "multiedit", "notebookedit", "grep"}
 
 func main() {
 	os.Exit(run(os.Args[1:], os.Stdin, os.Stderr))
 }
 
-func run(args []string, stdin io.Reader, stderr io.Writer) int {
-	flags := flag.NewFlagSet("agent-guard", flag.ContinueOnError)
-	flags.SetOutput(stderr)
+func run(args []string, stdin io.Reader, stderr io.Writer) (code int) {
+	defer func() {
+		if r := recover(); r != nil {
+			report(stderr, "guard", fmt.Sprintf("internal error: %v", r))
 
-	cmdFlag := flags.String("command", "", "check a shell command string directly instead of reading hook JSON from stdin")
+			code = block
+		}
+	}()
+
+	flags := flag.NewFlagSet("agent-guard", flag.ContinueOnError)
+	flags.SetOutput(io.Discard)
+
+	command := flags.String("command", "", "check this shell command instead of reading a hook payload on stdin")
 
 	if err := flags.Parse(args); err != nil {
-		return 1
+		report(stderr, "usage", "agent-guard [--command CMD] < hook-payload.json: "+err.Error())
+
+		return block
 	}
 
-	cmd, err := extractCommand(*cmdFlag, stdin)
+	if flags.NArg() > 0 {
+		report(stderr, "usage", "unexpected argument "+flags.Arg(0))
+
+		return block
+	}
+
+	direct := false
+
+	flags.Visit(func(f *flag.Flag) { direct = direct || f.Name == "command" })
+
+	if direct {
+		return decide(stderr, *command, "")
+	}
+
+	p, err := readPayload(stdin)
 	if err != nil {
-		writeErr(stderr, "agent-guard: "+err.Error()+"\n")
+		report(stderr, "input", err.Error())
 
-		return 1
+		return block
 	}
 
-	verdict := guard.Check(cmd)
-	if !verdict.Allowed {
-		writeErr(stderr, fmt.Sprintf("agent-guard [%s]: %s\n", verdict.Rule, verdict.Reason))
+	tool := strings.ToLower(p.ToolName)
 
-		return 2
+	switch {
+	case tool == "powershell":
+		report(stderr, "input", "cannot check PowerShell commands; the guard reads POSIX shell only")
+
+		return block
+	case slices.Contains(fileTools, tool):
+		return decideFile(stderr, p)
+	case tool != "" && !slices.Contains(shellTools, tool):
+		return allow
 	}
 
-	return 0
+	cmd, err := payloadCommand(p)
+	if err != nil {
+		report(stderr, "input", err.Error())
+
+		return block
+	}
+
+	return decide(stderr, cmd, p.Cwd)
 }
 
-func writeErr(w io.Writer, msg string) {
-	if _, err := io.WriteString(w, msg); err != nil {
+func decide(stderr io.Writer, command, cwd string) int {
+	if strings.TrimSpace(command) == "" {
+		report(stderr, "input", "the command is empty")
+
+		return block
+	}
+
+	v := guard.Check(command, guard.Options{Cwd: cwd})
+	if v.Allowed {
+		return allow
+	}
+
+	report(stderr, v.Family, v.Reason)
+
+	return block
+}
+
+func decideFile(stderr io.Writer, p payload) int {
+	var in fileInput
+	if err := json.Unmarshal(p.ToolInput, &in); err != nil {
+		report(stderr, "input", "parse tool_input of "+p.ToolName+": "+err.Error())
+
+		return block
+	}
+
+	if !strings.EqualFold(p.ToolName, "grep") && in.FilePath == "" && in.NotebookPath == "" && in.Path == "" {
+		report(stderr, "input", "hook payload has no tool_input.file_path for "+p.ToolName)
+
+		return block
+	}
+
+	v := guard.CheckFile(p.ToolName, []string{in.FilePath, in.NotebookPath, in.Path}, in.Glob, guard.Options{Cwd: p.Cwd})
+	if v.Allowed {
+		return allow
+	}
+
+	report(stderr, v.Family, v.Reason)
+
+	return block
+}
+
+// report prints the one-line reason for a block.
+func report(stderr io.Writer, family, reason string) {
+	line := strings.Join(strings.Fields(reason), " ")
+	if _, err := fmt.Fprintf(stderr, "agent-guard [%s]: %s\n", family, line); err != nil {
 		return
 	}
 }
 
-func extractCommand(direct string, stdin io.Reader) (string, error) {
-	if direct != "" {
-		return direct, nil
+func readPayload(stdin io.Reader) (payload, error) {
+	var p payload
+
+	data, err := io.ReadAll(io.LimitReader(stdin, maxPayload+1))
+	if err != nil {
+		return p, fmt.Errorf("read hook payload: %w", err)
 	}
 
-	const maxPayload = 1 << 20
-
-	data, err := io.ReadAll(io.LimitReader(stdin, maxPayload))
-	if err != nil {
-		return "", fmt.Errorf("read hook payload: %w", err)
+	if len(data) > maxPayload {
+		return p, fmt.Errorf("hook payload is larger than %d bytes", maxPayload)
 	}
 
 	if strings.TrimSpace(string(data)) == "" {
-		return "", nil
+		return p, errors.New("empty hook payload on stdin")
 	}
 
-	var payload hookPayload
-	if err := json.Unmarshal(data, &payload); err != nil {
-		return "", fmt.Errorf("parse hook JSON: %w", err)
+	if err := json.Unmarshal(data, &p); err != nil {
+		return p, fmt.Errorf("parse hook JSON: %w", err)
 	}
 
-	if payload.ToolName != "" && !strings.EqualFold(payload.ToolName, "Bash") {
-		return "", nil
+	return p, nil
+}
+
+// payloadCommand returns the shell command of a payload. Codex and Claude
+// Code send a string; an argument list is joined with shell quoting.
+func payloadCommand(p payload) (string, error) {
+	missing := errors.New("hook payload has no tool_input.command")
+	if len(p.ToolInput) == 0 {
+		return "", missing
 	}
 
-	if payload.ToolInput.Command == "" {
-		return "", errors.New("hook payload missing tool_input.command")
+	var in toolInput
+	if err := json.Unmarshal(p.ToolInput, &in); err != nil {
+		return "", fmt.Errorf("parse tool_input: %w", err)
 	}
 
-	return payload.ToolInput.Command, nil
+	if len(in.Command) == 0 || in.Command.Kind() == 'n' {
+		return "", missing
+	}
+
+	var s string
+	if err := json.Unmarshal(in.Command, &s); err == nil {
+		return s, nil
+	}
+
+	var argv []string
+	if err := json.Unmarshal(in.Command, &argv); err != nil {
+		return "", fmt.Errorf("tool_input.command is neither a string nor a list of strings: %w", err)
+	}
+
+	quoted := make([]string, len(argv))
+	for i, a := range argv {
+		quoted[i] = "'" + strings.ReplaceAll(a, "'", `'\''`) + "'"
+	}
+
+	return strings.Join(quoted, " "), nil
 }

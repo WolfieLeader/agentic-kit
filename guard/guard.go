@@ -1,265 +1,209 @@
-// Package guard evaluates shell commands before a coding agent executes them,
-// blocking destructive git/GitHub mutations, secret-file access, hook tampering,
-// and AI attribution trailers.
+// Package guard decides whether a coding agent may run a shell command.
+//
+// It parses the command with mvdan.cc/sh, walks every command the shell would
+// run (lists, pipelines, subshells, compound commands, function bodies,
+// command and process substitutions, and the scripts given to sh -c, eval, or
+// a shell's standard input), and blocks destructive git and GitHub actions,
+// AI attribution in commit and PR text, secret reads, deletes of whole trees,
+// code fetched from the network, infrastructure, deploy, database, and Docker
+// changes, and writes to the hooks and settings that enforce these rules.
+//
+// The guard fails closed: a command it cannot parse, or a word a rule needs
+// that holds an expansion it cannot read, is blocked.
 package guard
 
 import (
-	"slices"
+	"errors"
+	"fmt"
+	"os"
+	"path/filepath"
 	"strings"
+	"unicode"
 )
 
-// Verdict is the outcome of checking a shell command.
+// Verdict is the decision on one shell command.
 type Verdict struct {
+	// Allowed reports whether the command may run.
 	Allowed bool
-	Rule    string
-	Reason  string
+	// Family names the rule family that blocked the command, such as git or
+	// secrets. It is empty when the command is allowed.
+	Family string
+	// Reason says in one line why the command was blocked.
+	Reason string
 }
 
-// Check parses cmd (including compound commands, pipelines, subshells,
-// command substitutions, shell -c strings, and eval) and returns a Verdict.
-func Check(cmd string) Verdict {
-	if strings.TrimSpace(cmd) == "" {
+// Options says where a command runs.
+type Options struct {
+	// Cwd is the directory the command starts in. Relative paths, the git
+	// branch, and the files the command reads resolve against it. Empty means
+	// the process's working directory.
+	Cwd string
+	// Home is the user's home directory, for ~ and $HOME. Empty means
+	// os.UserHomeDir.
+	Home string
+	// Guard is the path of the guard binary, which commands may not
+	// overwrite. Empty means os.Executable.
+	Guard string
+}
+
+// Rule families. Each blocked command names one.
+const (
+	famParse     = "parse"
+	famGit       = "git"
+	famAttrib    = "attribution"
+	famGitHub    = "github"
+	famSecrets   = "secrets"
+	famRM        = "rm"
+	famRemote    = "remote-exec"
+	famInfra     = "infra-change"
+	famDeploy    = "deploy-publish"
+	famDatabase  = "database-reset"
+	famDocker    = "docker-destroy"
+	famSelf      = "self-protection"
+	famInternal  = "guard"
+	maxReasonLen = 240
+	// readTemplateInstead ends each reason that blocks reading a secret file.
+	readTemplateInstead = "; read a template such as .env.example, or ask the user"
+	printSecretInstead  = "; use the values without printing them, or ask the user"
+)
+
+// Check parses command and decides whether it may run in the directory and
+// for the user that opts describe.
+func Check(command string, opts Options) (v Verdict) {
+	defer func() {
+		if r := recover(); r != nil {
+			v = Verdict{Family: famInternal, Reason: oneLine(fmt.Sprintf("internal error while checking the command: %v", r))}
+		}
+	}()
+
+	c := newChecker(opts)
+
+	return verdict(c.script(command, c.start()))
+}
+
+// CheckFile decides whether a file tool, such as Read, Edit, Write,
+// MultiEdit, NotebookEdit, or Grep, may open paths. glob is Grep's file
+// filter, or "". Relative paths and ~ resolve against opts.
+func CheckFile(tool string, paths []string, glob string, opts Options) (v Verdict) {
+	defer func() {
+		if r := recover(); r != nil {
+			v = Verdict{Family: famInternal, Reason: oneLine(fmt.Sprintf("internal error while checking the file: %v", r))}
+		}
+	}()
+
+	return verdict(newChecker(opts).fileTool(tool, paths, glob))
+}
+
+func verdict(err error) Verdict {
+	if err == nil {
 		return Verdict{Allowed: true}
 	}
 
-	return checkScript(cmd, ".", 0)
+	if b, ok := errors.AsType[*blocked](err); ok {
+		return Verdict{Family: b.family, Reason: oneLine(b.reason)}
+	}
+
+	return Verdict{Family: famInternal, Reason: oneLine(err.Error())}
 }
 
-const maxParseDepth = 8
-
-func checkScript(script, cwd string, depth int) Verdict {
-	if depth > maxParseDepth {
-		return block("parse-depth", "command nesting exceeds safety limit")
-	}
-
-	units, subs := splitScript(script)
-	for _, sub := range subs {
-		if v := checkScript(sub, cwd, depth+1); !v.Allowed {
-			return v
-		}
-	}
-
-	curDir := cwd
-	for _, unit := range units {
-		v, nextDir := checkUnit(unit, curDir, depth)
-		if !v.Allowed {
-			return v
-		}
-
-		curDir = nextDir
-	}
-
-	return Verdict{Allowed: true}
+// blocked is the error a rule returns to block the command.
+type blocked struct {
+	family string
+	reason string
 }
 
-func checkUnit(unit cmdUnit, curDir string, depth int) (Verdict, string) {
-	for _, redir := range unit.redirs {
-		if v := checkRedir(redir, curDir); !v.Allowed {
-			return v, curDir
-		}
-	}
+func (b *blocked) Error() string { return b.family + ": " + b.reason }
 
-	words := unwrapWrappers(unit.words)
-	if len(words) == 0 {
-		return Verdict{Allowed: true}, curDir
-	}
-
-	if words[0] == "cd" {
-		return Verdict{Allowed: true}, updateDir(curDir, words[1:])
-	}
-
-	if nested, ok := extractNestedShell(words); ok {
-		return checkScript(nested, curDir, depth+1), curDir
-	}
-
-	return checkCommand(words, curDir), curDir
+func deny(family, format string, args ...any) error {
+	return &blocked{family: family, reason: fmt.Sprintf(format, args...)}
 }
 
-func block(rule, reason string) Verdict {
-	return Verdict{Allowed: false, Rule: rule, Reason: reason}
+// oneLine keeps a reason on one printable line of bounded length.
+func oneLine(s string) string {
+	s = strings.ReplaceAll(s, unresolved, "…")
+	s = strings.Map(func(r rune) rune {
+		if unicode.IsControl(r) {
+			return ' '
+		}
+
+		return r
+	}, s)
+
+	if runes := []rune(s); len(runes) > maxReasonLen {
+		s = string(runes[:maxReasonLen-1]) + "…"
+	}
+
+	return s
 }
 
-type redir struct {
-	op     string
-	target string
+// checker holds what one Check call knows about its surroundings.
+type checker struct {
+	cwd    string
+	home   string
+	guard  []string
+	tmp    string
+	depth  int
+	nest   int
+	steps  int
+	active map[string]bool
+	budget int
 }
 
-type cmdUnit struct {
-	words  []string
-	redirs []redir
+const (
+	maxDepth   = 8
+	maxNest    = 64
+	maxSteps   = 4096
+	scanBudget = 20000
+)
+
+func newChecker(opts Options) *checker {
+	c := &checker{cwd: opts.Cwd, home: opts.Home, active: map[string]bool{}, budget: scanBudget}
+
+	if c.cwd == "" {
+		if wd, err := os.Getwd(); err == nil {
+			c.cwd = wd
+		}
+	}
+
+	if c.cwd != "" && !filepath.IsAbs(c.cwd) {
+		if abs, err := filepath.Abs(c.cwd); err == nil {
+			c.cwd = abs
+		}
+	}
+
+	c.cwd = cleanDir(c.cwd)
+
+	if c.home == "" {
+		if home, err := os.UserHomeDir(); err == nil {
+			c.home = home
+		}
+	}
+
+	c.home = cleanDir(c.home)
+
+	guard := opts.Guard
+	if guard == "" {
+		if exe, err := os.Executable(); err == nil {
+			guard = exe
+		}
+	}
+
+	if guard != "" {
+		c.guard = append(c.guard, filepath.Clean(guard))
+		if real, err := filepath.EvalSymlinks(guard); err == nil {
+			c.guard = append(c.guard, real)
+		}
+	}
+
+	c.tmp = cleanDir(os.TempDir())
+
+	return c
 }
 
-// unwrapWrappers strips leading env assignments and common wrapper commands
-// (env, command, builtin, nohup, nice, sudo, timeout, xargs) so rules inspect
-// the actual target executable.
-func unwrapWrappers(words []string) []string {
-	cur := words
-	for len(cur) > 0 {
-		// Skip leading VAR=val assignments.
-		if isEnvAssign(cur[0]) {
-			cur = cur[1:]
-
-			continue
-		}
-
-		name := baseCommand(cur[0])
-		switch name {
-		case "command", "builtin", "nohup":
-			cur = skipFlags(cur[1:], nil)
-		case "env":
-			cur = skipEnvArgs(cur[1:])
-		case "sudo":
-			cur = skipFlags(cur[1:], []string{"-u", "-g", "-C", "-h", "-p", "-r", "-t"})
-		case "nice":
-			cur = skipFlags(cur[1:], []string{"-n"})
-		case "timeout":
-			rest := skipFlags(cur[1:], []string{"-k", "-s", "--kill-after", "--signal"})
-			if len(rest) > 0 {
-				// Skip duration argument.
-				cur = rest[1:]
-			} else {
-				return nil
-			}
-		case "xargs":
-			cur = skipFlags(cur[1:], []string{"-I", "-J", "-L", "-n", "-P", "-s", "-d", "-E", "-a", "--max-args", "--max-procs", "--replace"})
-		default:
-			return cur
-		}
+func cleanDir(dir string) string {
+	if dir == "" {
+		return ""
 	}
 
-	return cur
-}
-
-func skipEnvArgs(args []string) []string {
-	i := 0
-	for i < len(args) {
-		a := args[i]
-		if a == "--" {
-			return args[i+1:]
-		}
-
-		if a == "-u" || a == "-C" || a == "-S" {
-			i += 2
-
-			continue
-		}
-
-		if strings.HasPrefix(a, "-") || isEnvAssign(a) {
-			i++
-
-			continue
-		}
-
-		break
-	}
-
-	return args[i:]
-}
-
-func skipFlags(args, takesVal []string) []string {
-	i := 0
-	for i < len(args) {
-		a := args[i]
-		if a == "--" {
-			return args[i+1:]
-		}
-
-		if !strings.HasPrefix(a, "-") || a == "-" {
-			break
-		}
-
-		if slices.Contains(takesVal, a) {
-			i += 2
-
-			continue
-		}
-
-		i++
-	}
-
-	return args[i:]
-}
-
-func isEnvAssign(word string) bool {
-	eq := strings.IndexByte(word, '=')
-	if eq <= 0 {
-		return false
-	}
-
-	name := word[:eq]
-	for i, r := range name {
-		if i == 0 && (r < 'A' || r > 'Z') && (r < 'a' || r > 'z') && r != '_' {
-			return false
-		}
-
-		if (r < 'A' || r > 'Z') && (r < 'a' || r > 'z') && (r < '0' || r > '9') && r != '_' {
-			return false
-		}
-	}
-
-	return true
-}
-
-func baseCommand(word string) string {
-	if _, after, ok := strings.CutLast(word, "/"); ok {
-		return after
-	}
-
-	return word
-}
-
-// extractNestedShell extracts the inner script passed to sh/bash/zsh/dash -c
-// or eval so it can be parsed and checked recursively.
-func extractNestedShell(words []string) (string, bool) {
-	if len(words) < 2 {
-		return "", false
-	}
-
-	name := baseCommand(words[0])
-	if name == "eval" {
-		return strings.Join(words[1:], " "), true
-	}
-
-	if !slices.Contains([]string{"sh", "bash", "zsh", "dash", "ksh"}, name) {
-		return "", false
-	}
-
-	for i := 1; i < len(words); i++ {
-		arg := words[i]
-		if arg == "--" {
-			return "", false
-		}
-
-		if !strings.HasPrefix(arg, "-") {
-			return "", false
-		}
-
-		if arg == "-c" || (len(arg) > 1 && !strings.HasPrefix(arg, "--") && strings.ContainsRune(arg[1:], 'c')) {
-			if i+1 < len(words) {
-				return words[i+1], true
-			}
-		}
-	}
-
-	return "", false
-}
-
-func updateDir(cwd string, args []string) string {
-	for _, a := range args {
-		if strings.HasPrefix(a, "-") && a != "-" {
-			continue
-		}
-
-		if strings.HasPrefix(a, "/") || strings.HasPrefix(a, "~") {
-			return a
-		}
-
-		if cwd == "." || cwd == "" {
-			return a
-		}
-
-		return strings.TrimRight(cwd, "/") + "/" + a
-	}
-
-	return "."
+	return filepath.Clean(dir)
 }

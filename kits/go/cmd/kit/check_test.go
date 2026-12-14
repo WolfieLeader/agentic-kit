@@ -60,7 +60,8 @@ func git(t *testing.T, dir string, args ...string) {
 }
 
 // repository writes the files into a new git repository, renders the
-// project's configuration in the folder within, and commits everything.
+// project's configuration in the folder within, and commits everything as the
+// default branch.
 func repository(t *testing.T, within string, files map[string]string) string {
 	t.Helper()
 
@@ -75,6 +76,9 @@ func repository(t *testing.T, within string, files map[string]string) string {
 
 	git(t, dir, "add", "-A")
 	git(t, dir, "commit", "-q", "-m", "Start")
+	// The commit stands for the default branch, as a clone's origin/HEAD names it.
+	git(t, dir, "update-ref", "refs/remotes/origin/main", "HEAD")
+	git(t, dir, "symbolic-ref", "refs/remotes/origin/HEAD", "refs/remotes/origin/main")
 
 	return dir
 }
@@ -101,8 +105,8 @@ func secret() string {
 }
 
 // alone cuts a test off from the machine: golangci-lint gets a lock of its
-// own, in the folder returned, and git reads no configuration but the
-// repository's. golangci-lint keeps its lock in the temporary folder, and the
+// own, in the folder returned, git reads no configuration but the
+// repository's, and no pull request the tests run for names a base branch. golangci-lint keeps its lock in the temporary folder, and the
 // tests of the package above run it at the same time as these.
 func alone(t *testing.T) string {
 	t.Helper()
@@ -111,6 +115,7 @@ func alone(t *testing.T) string {
 	t.Setenv("TMPDIR", dir)
 	t.Setenv("GIT_CONFIG_GLOBAL", os.DevNull)
 	t.Setenv("GIT_CONFIG_NOSYSTEM", "1")
+	t.Setenv("GITHUB_BASE_REF", "")
 
 	return dir
 }
@@ -207,6 +212,8 @@ func TestCheckFindsOneDefectPerTool(t *testing.T) {
 		{"hidden text", "AGENTS.md", "# Agents\n\nRun the tests.\u200b\n"},
 		{"squawk", "migrations/002_idx.sql", "-- +goose Up\nCREATE INDEX idx_users_email ON users (email);\n"},
 		{"squawk", "migrations/002_revoke.sql", "-- +goose Up\nREVOKE SELECT ON users FROM app;\n"},
+		{"migration history", "migrations/001_init.sql", "-- +goose Up\nCREATE TABLE IF NOT EXISTS users (id uuid PRIMARY KEY, email text NOT NULL, name text);\n"},
+		{"migration history", "migrations/000_teams.sql", "-- +goose Up\nCREATE TABLE IF NOT EXISTS teams (id uuid PRIMARY KEY);\n"},
 		{"sqlc", "sql/query.sql", "-- name: GetUser :one\nSELECT missing_col FROM users WHERE id = $1;\n"},
 		{"buf", "proto/acme/v1/item.proto", "syntax = \"proto3\";\n\npackage acme.v1;\n\nmessage item {\n  string id = 1;\n}\n"},
 		{"buf", "proto/acme/v1/item.proto", "syntax = \"proto3\";\n\npackage acme.v1;\n\nmessage Item {\nstring id=1;\n}\n"},
@@ -343,7 +350,7 @@ func TestCheckSkipsWhatIsNotThere(t *testing.T) {
 		t.Fatalf("kit check -fast: %v\n%s", err, out.String())
 	}
 
-	for _, step := range []string{"lychee", "rumdl", "skills", "hidden text", "actionlint", "zizmor", "shellcheck", "shfmt", "hadolint", "checkmake", "squawk", "sqlc", "buf"} {
+	for _, step := range []string{"lychee", "rumdl", "skills", "hidden text", "actionlint", "zizmor", "shellcheck", "shfmt", "hadolint", "checkmake", "squawk", "migration history", "sqlc", "buf"} {
 		if !strings.Contains(out.String(), "skip  "+step+": ") {
 			t.Errorf("%s was not skipped:\n%s", step, out.String())
 		}

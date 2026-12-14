@@ -53,6 +53,7 @@ func steps() []step {
 		{"hadolint", true, (*checker).dockerfiles},
 		{"checkmake", true, (*checker).makefiles},
 		{"squawk", true, (*checker).migrations},
+		{"migration history", true, (*checker).migrationHistory},
 		{"sqlc", true, (*checker).sqlQueries},
 		{"buf", true, (*checker).protos},
 		{"go mod tidy", false, (*checker).tidy},

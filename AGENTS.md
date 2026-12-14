@@ -8,7 +8,7 @@ Run from `kits/go`:
 
 - `go run ./cmd/render` — regenerate `profiles/`, `LINTERS.md`, `STACK.md`, `.golangci.yml`, and generated fixtures after changing `decisions.yaml`, `checks.yaml`, `picks.yaml`, or `settings.yaml`.
 - `go run ./cmd/kit check -fast -quiet` — fast offline checks (quiet on pass).
-- `go run ./cmd/kit check` — full check suite (`kit sync -check`, `golangci-lint`, `kit-vet`, `gitleaks`, `typos`, `lychee`, `rumdl`, `skills`, `hidden text`, `actionlint`, `zizmor`, `shellcheck`, `shfmt`, `hadolint`, `checkmake`, `squawk`, `sqlc`, `buf`, `go mod tidy -diff`, `go generate`, `go test -race -count=1 -shuffle=on` in the `Pacific/Chatham` zone, `govulncheck`).
+- `go run ./cmd/kit check` — full check suite (`kit sync -check`, `golangci-lint`, `kit-vet`, `gitleaks`, `typos`, `lychee`, `rumdl`, `skills`, `hidden text`, `actionlint`, `zizmor`, `shellcheck`, `shfmt`, `hadolint`, `checkmake`, `squawk`, `migration history`, `sqlc`, `buf`, `go mod tidy -diff`, `go generate`, `go test -race -count=1 -shuffle=on` in the `Pacific/Chatham` zone, `govulncheck`).
 - `go run ./cmd/kit fix` — sync `.golangci.yml` and apply safe offline Go, shell, Protobuf, and Markdown fixes.
 - `KIT_ONLINE=1 go test ./...` — also verifies third-party paths in `picks.yaml` against `proxy.golang.org` and runs `govulncheck` tests.
 

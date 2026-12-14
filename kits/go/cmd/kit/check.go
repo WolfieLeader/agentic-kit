@@ -19,6 +19,7 @@ import (
 	"time"
 
 	kit "github.com/WolfieLeader/agentic-kit/kits/go"
+	"go.yaml.in/yaml/v4"
 )
 
 // govulncheck is the release of the dependency scan the check runs. It has no
@@ -101,11 +102,11 @@ type checker struct {
 	// tooManyNames says that links give the files agents read more names
 	// than the skills and hidden text steps read.
 	tooManyNames error
-	// shellScripts caches the repository's shell scripts once discovered.
-	shellScripts []string
-	scriptsFound bool
-	fast         bool
-	quiet        bool
+	// shells maps each shell script of the repository to its shell, once
+	// they are found.
+	shells map[string]string
+	fast   bool
+	quiet  bool
 }
 
 // check runs the project's checks: all of them, or the fast ones.
@@ -860,14 +861,14 @@ func workflow(file string) bool {
 	return path.Dir(file) == ".github/workflows" && (ext == ".yml" || ext == ".yaml")
 }
 
-func githubAction(file string) bool {
-	if workflow(file) {
-		return true
-	}
-
+func action(file string) bool {
 	base := path.Base(file)
 
 	return strings.HasPrefix(file, ".github/actions/") && (base == "action.yml" || base == "action.yaml")
+}
+
+func githubAction(file string) bool {
+	return workflow(file) || action(file)
 }
 
 // zizmorInput is a file zizmor audits: a workflow, a composite action, or the
@@ -889,70 +890,332 @@ func (c *checker) workflows(ctx context.Context) error {
 	return c.over(ctx, "workflow", workflow, "actionlint", "-no-color")
 }
 
-// shfmtBatch bounds each shfmt -f invocation so large repositories do not hit
-// the operating system's command-line length limit.
-const shfmtBatch = 256
+// shellExtensions make a file a shell script: shfmt's (mvdan.cc/sh/v3 v3.15.0,
+// fileutil/file.go:20) and shellcheck's (v0.12.0, src/ShellCheck/Data.hs:187-191),
+// which reads direnv's .envrc, a name that is all extension, as bash.
+var shellExtensions = []string{".sh", ".bash", ".dash", ".ksh", ".mksh", ".bats", ".zsh", ".envrc"}
 
-// scripts returns a matcher for the shell scripts shfmt finds among git's
-// files: by extension, and by the first line of a file without one. The list
-// is cached for the run and never walks gitignored folders.
-func (c *checker) scripts(ctx context.Context) (func(string) bool, error) {
-	if !c.scriptsFound {
-		var scripts []string
+// shebang matches a first line that names a shell, at any path or through env:
+// the shells shfmt knows (fileutil/file.go:17-19) and the ones shellcheck knows
+// (src/ShellCheck/Data.hs:163-178).
+var shebang = regexp.MustCompile(`^#![ \t]*(?:\S*/)?(?:env(?:[ \t]+(?:-\S*|[A-Za-z_]\w*=\S*))*[ \t]+(?:\S*/)?)?` +
+	`(sh|bash|dash|ash|ksh|ksh88|ksh93|oksh|mksh|bats|zsh)(?:\s|$)`)
 
-		for chunk := range slices.Chunk(c.files, shfmtBatch) {
-			args := make([]string, 0, len(chunk)+1)
-			args = append(args, "-f")
+// shebangBytes is as much of a file as Linux reads for its #! line, and as much
+// as shfmt reads (cmd/shfmt/main.go:538-539).
+const shebangBytes = 256
 
-			for _, file := range chunk {
-				args = append(args, "./"+file)
-			}
-
-			found, err := output(ctx, c.repo, "shfmt", args...)
-			if err != nil {
-				return nil, err
-			}
-
-			for line := range strings.SplitSeq(filepath.ToSlash(found), "\n") {
-				if trimmed := strings.TrimPrefix(line, "./"); trimmed != "" {
-					scripts = append(scripts, trimmed)
-				}
-			}
-		}
-
-		slices.Sort(scripts)
-		c.shellScripts = slices.Compact(scripts)
-		c.scriptsFound = true
+// scripts finds the shell scripts among git's files, once for the run, and the
+// shell of each: the one the first line names, or else the extension's. A file
+// with a shell extension is a script, and so is one with no other extension
+// whose first line names a shell; a name that begins with a dot counts like any
+// other. shfmt -f is not asked: it leaves out every name that begins with a dot,
+// a first line that names a shell outside /bin and /usr/bin, and ksh
+// (fileutil/file.go:17-20 and 77).
+func (c *checker) scripts() (map[string]string, error) {
+	if c.shells != nil {
+		return c.shells, nil
 	}
 
-	return func(file string) bool { return slices.Contains(c.shellScripts, file) }, nil
+	root, err := os.OpenRoot(c.repo)
+	if err != nil {
+		return nil, fmt.Errorf("open the repository: %w", err)
+	}
+
+	shells := map[string]string{}
+
+	for _, file := range c.files {
+		base := path.Base(file)
+		ext := path.Ext(base)
+		known := slices.Contains(shellExtensions, ext)
+
+		// As for shfmt, another extension makes a file no script, whatever
+		// its first line says.
+		if !known && strings.Contains(strings.TrimPrefix(base, "."), ".") {
+			continue
+		}
+
+		head, err := start(root, file)
+		if err != nil {
+			return nil, errors.Join(err, root.Close())
+		}
+
+		switch named := shebang.FindSubmatch(head); {
+		case named != nil:
+			shells[file] = string(named[1])
+		case known:
+			shells[file] = strings.TrimPrefix(ext, ".")
+		}
+	}
+
+	c.shells = shells
+
+	return shells, root.Close()
 }
 
+// start reads the first bytes of a file, where its #! line is.
+func start(root *os.Root, file string) ([]byte, error) {
+	f, err := root.Open(file)
+	if err != nil {
+		return nil, fmt.Errorf("read %s: %w", file, err)
+	}
+
+	head := make([]byte, shebangBytes)
+
+	n, err := io.ReadFull(f, head)
+	if errors.Is(err, io.EOF) || errors.Is(err, io.ErrUnexpectedEOF) {
+		err = nil
+	}
+
+	if err != nil {
+		err = fmt.Errorf("read %s: %w", file, err)
+	}
+
+	return head[:n], errors.Join(err, f.Close())
+}
+
+// shell runs shellcheck over the scripts and over the run steps of composite
+// actions. --norc keeps out .shellcheckrc and the shellcheck.* keys of
+// .editorconfig, in the repository, in the folders above it and in the user's
+// folders (shellcheck.hs:113-114, 425-430 and 555-558;
+// src/ShellCheck/Parser.hs:3361-3364): disable=all in any of them passes every
+// script. A finding is accepted where it is, in a script or a run step, with
+// a # shellcheck disable= comment that names the codes and the reason.
 func (c *checker) shell(ctx context.Context) error {
-	script, err := c.scripts(ctx)
+	shells, err := c.scripts()
 	if err != nil {
 		return err
 	}
 
-	return c.overJudged(ctx, "shell script", script, shellcheckIgnore, "shellcheck", "--color=never")
+	steps, err := c.actionSteps()
+	if err != nil {
+		return err
+	}
+
+	if len(steps) > 0 {
+		if err = installed("shellcheck"); err != nil {
+			return err
+		}
+	}
+
+	// shellcheck stops at a zsh script with SC1071
+	// (src/ShellCheck/Parser.hs:3472 and 3505): shfmt alone reads those.
+	checked := func(file string) bool {
+		shell, is := shells[file]
+
+		return is && shell != "zsh"
+	}
+
+	err = c.overJudged(ctx, "shell script shellcheck reads", checked, shellcheckIgnore, "shellcheck", "--norc", "--color=never")
+	if len(steps) == 0 {
+		return err
+	}
+
+	var (
+		problems []error
+		nothing  inapplicable
+	)
+
+	if !errors.As(err, &nothing) {
+		problems = append(problems, err)
+	}
+
+	// A run step's disable directive turns checks off as a script's does.
+	problems = append(problems, c.judgeLines(c.matched(action), shellcheckIgnore))
+
+	for _, step := range steps {
+		problems = append(problems, step.check(ctx, c.repo))
+	}
+
+	return errors.Join(problems...)
 }
 
 func (c *checker) shellFormat(ctx context.Context) error {
-	script, err := c.scripts(ctx)
-	if err != nil {
-		return err
-	}
-
-	return c.over(ctx, "shell script", script, "shfmt", "-d")
+	return c.format(ctx, "-d")
 }
 
 func (c *checker) shellFix(ctx context.Context) error {
-	script, err := c.scripts(ctx)
+	return c.format(ctx, "-w")
+}
+
+// format runs shfmt over the scripts. Named on the command line, each is read
+// whatever its name, and in the language its extension or first line names,
+// else as bash (cmd/shfmt/main.go:310-345 and 393-425).
+func (c *checker) format(ctx context.Context, flag string) error {
+	shells, err := c.scripts()
 	if err != nil {
 		return err
 	}
 
-	return c.over(ctx, "shell script", script, "shfmt", "-w")
+	script := func(file string) bool {
+		_, is := shells[file]
+
+		return is
+	}
+
+	return c.over(ctx, "shell script", script, "shfmt", flag)
+}
+
+// An actionStep is the script of a run step of a composite action.
+type actionStep struct {
+	file, shell, script string
+	// line is where the script begins in the file. The lines of a literal
+	// block (run: |) are the file's; any other script is reported at its
+	// first line.
+	line    int
+	literal bool
+}
+
+// actionSteps reads the run steps of the composite actions that shellcheck
+// reads. Nothing else checks them: actionlint reads workflows alone and
+// refuses an action.yml, zizmor runs no shellcheck, and shfmt finds no script
+// in YAML.
+func (c *checker) actionSteps() ([]actionStep, error) {
+	files := c.matched(action)
+	if len(files) == 0 {
+		return nil, nil
+	}
+
+	root, err := os.OpenRoot(c.repo)
+	if err != nil {
+		return nil, fmt.Errorf("open the repository: %w", err)
+	}
+
+	var steps []actionStep
+
+	for _, file := range files {
+		found, err := readActionSteps(root, file)
+		if err != nil {
+			return nil, errors.Join(err, root.Close())
+		}
+
+		steps = append(steps, found...)
+	}
+
+	return steps, root.Close()
+}
+
+func readActionSteps(root *os.Root, file string) ([]actionStep, error) {
+	data, err := root.ReadFile(file)
+	if err != nil {
+		return nil, fmt.Errorf("read %s: %w", file, err)
+	}
+
+	// Of the kinds of action, only a composite one has steps.
+	var meta struct {
+		Runs struct {
+			Steps []struct {
+				Run   yaml.Node `yaml:"run"`
+				Shell string    `yaml:"shell"`
+			} `yaml:"steps"`
+		} `yaml:"runs"`
+	}
+
+	if err = yaml.Unmarshal(data, &meta); err != nil {
+		return nil, fmt.Errorf("read %s: %w", file, err)
+	}
+
+	var steps []actionStep
+
+	for i := range meta.Runs.Steps {
+		run := &meta.Runs.Steps[i].Run
+		if run.Kind == yaml.AliasNode {
+			run = run.Alias
+		}
+
+		shell := actionShell(meta.Runs.Steps[i].Shell)
+		if run.IsZero() || shell == "" {
+			continue
+		}
+
+		var script string
+		if err = run.Decode(&script); err != nil {
+			return nil, fmt.Errorf("read the run script at %s:%d: %w", file, run.Line, err)
+		}
+
+		steps = append(steps, actionStep{file: file, shell: shell, script: script, line: run.Line, literal: run.Style&yaml.LiteralStyle != 0})
+	}
+
+	return steps, nil
+}
+
+// actionShell returns the shell shellcheck reads a step's script in, or "" for
+// a shell it cannot read, as actionlint v1.7.12 picks it for the step of a
+// workflow (rule_shellcheck.go:106-122 and 164-173). GitHub asks every run step
+// of a composite action to name its shell; one that names none is read as
+// bash, the shell of a step that names none in a workflow.
+func actionShell(shell string) string {
+	switch {
+	case shell == "", shell == "bash", strings.HasPrefix(shell, "bash "):
+		return "bash"
+	case shell == "sh", strings.HasPrefix(shell, "sh "):
+		return "sh"
+	default:
+		return ""
+	}
+}
+
+// expression matches a GitHub Actions expression.
+var expression = regexp.MustCompile(`(?s)\$\{\{.*?\}\}`)
+
+// check runs shellcheck on the script on its input, the way actionlint v1.7.12
+// runs it on the script of a workflow's step (rule_shellcheck.go:124-202): an
+// expression becomes as many underscores, a first line sets the options GitHub
+// runs the shell with, and the checks those make wrong are left out: SC2194,
+// SC2050, SC2157 and SC2043 for the underscores, SC2153 and SC2154 for the
+// variables of env:, and SC1091 for a file the runner has. An expression that
+// spans lines moves the lines after it up, as in actionlint.
+func (s actionStep) check(ctx context.Context, dir string) error {
+	options := "set -e"
+	if s.shell == "bash" {
+		options = "set -eo pipefail"
+	}
+
+	script := options + "\n" + expression.ReplaceAllStringFunc(s.script, func(e string) string {
+		return strings.Repeat("_", len(e))
+	}) + "\n"
+
+	out, said, err := execute(ctx, dir, script, nil, "shellcheck", "--norc", "--format=json", "--external-sources",
+		"--shell="+s.shell, "--exclude=SC1091,SC2194,SC2050,SC2153,SC2154,SC2157,SC2043", "-")
+
+	// shellcheck exits with 1 when it finds something (shellcheck.1.md, RETURN VALUES).
+	var exit *exec.ExitError
+	if err != nil && (!errors.As(err, &exit) || exit.ExitCode() != 1) {
+		if said = strings.TrimSpace(said); said != "" {
+			err = fmt.Errorf("%w\n%s", err, said)
+		}
+
+		return err
+	}
+
+	var found []struct {
+		Line    int    `json:"line"`
+		Level   string `json:"level"`
+		Code    int    `json:"code"`
+		Message string `json:"message"`
+	}
+
+	if jsonErr := json.Unmarshal([]byte(out), &found); jsonErr != nil {
+		return fmt.Errorf("read what shellcheck found in the script at %s:%d: %w", s.file, s.line, jsonErr)
+	}
+
+	if len(found) == 0 {
+		return err
+	}
+
+	problems := make([]string, 0, len(found))
+
+	for _, f := range found {
+		line := s.line
+		if s.literal {
+			// What shellcheck read begins with the options.
+			line += f.Line - 1
+		}
+
+		problems = append(problems, fmt.Sprintf("%s:%d: SC%d (%s): %s", s.file, line, f.Code, f.Level, f.Message))
+	}
+
+	return errors.New(strings.Join(problems, "\n"))
 }
 
 func (c *checker) dockerfiles(ctx context.Context) error {

@@ -213,6 +213,7 @@ func TestCheckFindsOneDefectPerTool(t *testing.T) {
 		{"shellcheck", "build.sh", "#!/bin/sh\nset -eu\n\ngo build $1\n"},
 		{"shellcheck", "my build.sh", "#!/bin/sh\nset -eu\n\ngo build $1\n"},
 		{"shellcheck", "--version", "#!/bin/sh\nset -eu\n\ngo build $1\n"},
+		{"shellcheck", ".github/actions/setup/action.yml", "name: Setup\ndescription: Setup\nruns:\n  using: composite\n  steps:\n    - run: go build $1\n      shell: bash\n"},
 		{"typos", ".env.example", "# The port the server rec" + "ieves on.\nPORT=8080\n"},
 		{"hadolint", "tools/Dockerfile", "FROM scratch\nCOPY app /app\nRUN echo `date`\n"},
 		{"shfmt", "build.sh", "#!/bin/sh\nset -eu\n\nif [ \"${1:-}\" = fast ]; then\n    go build ./...\nfi\n"},
@@ -237,6 +238,7 @@ func TestCheckFindsOneDefectPerTool(t *testing.T) {
 		{"hadolint", "tools/Dockerfile", "FROM scratch\nCOPY app /app\n# hadolint ignore=SC2006\nRUN echo `date`\n"},
 		{"hadolint", "tools/Dockerfile", "# hadolint global ignore=SC2006\nFROM scratch\nCOPY app /app\nRUN echo `date`\n"},
 		{"shellcheck", "build.sh", "#!/bin/sh\n# shellcheck disable=SC2086\nset -eu\n\ngo build $1\n"},
+		{"shellcheck", ".github/actions/setup/action.yml", "name: Setup\ndescription: Setup\nruns:\n  using: composite\n  steps:\n    - run: |\n        # shellcheck disable=SC2086\n        go build $1\n      shell: bash\n"},
 		{"rumdl", "README.md", "# app\n\n<!-- rumdl-disable MD001 -->\n### Skipped heading level\n"},
 		{"rumdl", "README.md", "# app\n\n<!-- markdownlint-disable-next-line MD001 -->\n### Skipped heading level\n"},
 		{"squawk", "migrations/002_idx.sql", "-- +goose Up\n-- squawk-ignore-file\nCREATE INDEX idx_users_email ON users (email);\n"},
@@ -756,6 +758,195 @@ func TestCheckIgnoresGitignoredScripts(t *testing.T) {
 	var out bytes.Buffer
 	if err := run(t.Context(), []string{"check", "-fast"}, dir, &out); err != nil {
 		t.Errorf("gitignored script failed check: %v\n%s", err, out.String())
+	}
+}
+
+// TestCheckFindsEveryShellScript plants a script that shellcheck and shfmt both
+// find fault with, under each name a script can have. shfmt -f, which found the
+// scripts before, leaves out all but the last two.
+func TestCheckFindsEveryShellScript(t *testing.T) {
+	alone(t)
+
+	const body = "if true; then\n    rm -rf $1/*\nfi\n"
+
+	scripts := []string{".deploy.sh", ".release", ".envrc", "scripts/run.ksh", "scripts/kshtool", "scripts/brewbash", "scripts/split", "scripts/build.sh"}
+	files := map[string]string{
+		".deploy.sh":       body,
+		".release":         "#!/bin/sh\n" + body,
+		".envrc":           body,
+		"scripts/run.ksh":  body,
+		"scripts/kshtool":  "#!/usr/bin/env ksh\n" + body,
+		"scripts/brewbash": "#!/usr/local/bin/bash\n" + body,
+		"scripts/split":    "#!/usr/bin/env -S bash -e\n" + body,
+		"scripts/build.sh": "#!/bin/sh\n" + body,
+		// shellcheck reads no zsh; shfmt does.
+		"scripts/prompt.zsh": "#!/bin/zsh\n" + body,
+		// Another extension, or another language: no shell script.
+		"notes.txt":    "#!/bin/sh\n" + body,
+		"scripts/tool": "#!/usr/bin/env python3\nprint(1)\n",
+	}
+
+	dir := repository(t, ".", passing())
+	for name, content := range files {
+		write(t, dir, name, content)
+	}
+
+	c, err := newChecker(t.Context(), dir, true, false)
+	if err != nil {
+		t.Fatalf("read the repository: %v", err)
+	}
+
+	var linted, formatted string
+	if err = c.shell(t.Context()); err != nil {
+		linted = err.Error()
+	}
+
+	if err = c.shellFormat(t.Context()); err != nil {
+		formatted = err.Error()
+	}
+
+	for _, name := range scripts {
+		if !strings.Contains(linted, "In ./"+name+" line") {
+			t.Errorf("shellcheck did not read %s:\n%s", name, linted)
+		}
+
+		if !strings.Contains(formatted, "--- ./"+name+".orig") {
+			t.Errorf("shfmt did not read %s:\n%s", name, formatted)
+		}
+	}
+
+	if strings.Contains(linted, "prompt.zsh") || !strings.Contains(formatted, "--- ./scripts/prompt.zsh.orig") {
+		t.Errorf("want the zsh script read by shfmt alone:\n%s\n%s", linted, formatted)
+	}
+
+	for _, name := range []string{"notes.txt", "scripts/tool"} {
+		if strings.Contains(linted+formatted, name) {
+			t.Errorf("%s was read as a shell script", name)
+		}
+	}
+}
+
+// compositeAction has run steps in each shell and style. The findings are in
+// the step at line 23, the one at line 25 that names no shell, and the one at
+// line 27 with an anchor, which the step at line 29 runs again.
+const compositeAction = `name: Setup
+description: Setup
+inputs:
+  fast:
+    description: Build fast
+runs:
+  using: composite
+  steps:
+    - run: echo "${{ inputs.fast }}" "$NAME"
+      shell: bash
+      env:
+        NAME: app
+    - run: |
+        if ${{ inputs.fast }}; then
+          echo fast
+        fi
+      shell: bash
+    - run: Write-Output $env:NAME
+      shell: pwsh
+    - run: |
+        echo start
+
+        rm -rf $DIR/*
+      shell: sh
+    - run: go build $1
+    - shell: bash
+      run: &vet go vet $1
+    - shell: bash
+      run: *vet
+`
+
+// TestShellcheckReadsCompositeActions checks the run steps of a composite
+// action as actionlint checks a workflow's: no finding for an expression or a
+// variable of env:, none for a shell shellcheck does not read, and each finding
+// at its line of the action.
+func TestShellcheckReadsCompositeActions(t *testing.T) {
+	alone(t)
+
+	dir := repository(t, ".", passing())
+	write(t, dir, ".github/actions/setup/action.yml", compositeAction)
+
+	c, err := newChecker(t.Context(), dir, true, false)
+	if err != nil {
+		t.Fatalf("read the repository: %v", err)
+	}
+
+	err = c.shell(t.Context())
+	if err == nil {
+		t.Fatal("shellcheck found nothing in the action")
+	}
+
+	var got []string
+
+	for line := range strings.Lines(err.Error()) {
+		where, _, _ := strings.Cut(line, " (")
+		got = append(got, where)
+	}
+
+	want := []string{
+		".github/actions/setup/action.yml:23: SC2115",
+		".github/actions/setup/action.yml:23: SC2086",
+		".github/actions/setup/action.yml:25: SC2086",
+		".github/actions/setup/action.yml:27: SC2086",
+		".github/actions/setup/action.yml:27: SC2086",
+	}
+	if !slices.Equal(got, want) {
+		t.Errorf("findings %q, want %q\n%s", got, want, err)
+	}
+}
+
+// TestShellcheckReadsNoConfiguration plants disable=all in each place
+// shellcheck reads its configuration from. The script and the step of the
+// action still fail.
+func TestShellcheckReadsNoConfiguration(t *testing.T) {
+	alone(t)
+
+	user := t.TempDir()
+	t.Setenv("HOME", user)
+	t.Setenv("XDG_CONFIG_HOME", filepath.Join(user, ".config"))
+
+	const action = "name: Setup\ndescription: Setup\nruns:\n  using: composite\n  steps:\n    - run: go build $1\n      shell: bash\n"
+
+	tests := []struct {
+		name, folder, file, content string
+	}{
+		{"the repository's .shellcheckrc", "", ".shellcheckrc", "disable=all\n"},
+		{"the repository's .editorconfig", "", ".editorconfig", "root = true\n\n[*]\nshellcheck.disable = all\n"},
+		{"a .shellcheckrc above the repository", "", "../.shellcheckrc", "disable=all\n"},
+		{"an .editorconfig above the repository", "", "../.editorconfig", "[*]\nshellcheck.disable = all\n"},
+		{"the user's .shellcheckrc", user, ".shellcheckrc", "disable=all\n"},
+		{"the user's shellcheckrc", user, ".config/shellcheckrc", "disable=all\n"},
+		{"the user's editorconfig.ini", user, ".config/editorconfig.ini", "[*]\nshellcheck.disable = all\n"},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			dir := repository(t, ".", passing())
+			write(t, dir, "build.sh", "#!/bin/sh\nset -eu\n\ngo build $1\n")
+			write(t, dir, ".github/actions/setup/action.yml", action)
+
+			folder := cmp.Or(tt.folder, dir)
+			write(t, folder, tt.file, tt.content)
+			t.Cleanup(func() {
+				if err := os.Remove(filepath.Join(folder, tt.file)); err != nil {
+					t.Errorf("remove %s: %v", tt.file, err)
+				}
+			})
+
+			c, err := newChecker(t.Context(), dir, true, false)
+			if err != nil {
+				t.Fatalf("read the repository: %v", err)
+			}
+
+			err = c.shell(t.Context())
+			if err == nil || !strings.Contains(err.Error(), "In ./build.sh line 4") || !strings.Contains(err.Error(), "action.yml:6: SC2086") {
+				t.Errorf("want the script and the step to fail: %v", err)
+			}
+		})
 	}
 }
 

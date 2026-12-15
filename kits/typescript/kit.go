@@ -24,15 +24,17 @@ const (
 	// LayerBase is the layer every project gets.
 	LayerBase = "base"
 
-	// ToolOxlint and ToolEffect name the tools whose rules a rules file decides.
+	// ToolOxlint, ToolEffect and ToolKit name the tools whose rules a rules
+	// file decides. ToolKit is the kit's own oxlint plugin, oxlint-plugin.mjs.
 	ToolOxlint = "oxlint"
 	ToolEffect = "@effect/tsgo"
+	ToolKit    = "kit"
 )
 
 // embedded holds the kit's own source files, so a command built from this
 // package carries the kit it was built with.
 //
-//go:embed toolchain.yaml picks.yaml local-time.d.ts rules/*.yaml layers/*.yaml
+//go:embed toolchain.yaml picks.yaml local-time.d.ts oxlint-plugin.mjs rules/*.yaml layers/*.yaml
 var embedded embed.FS
 
 // Axes are the choices a project makes, in the order their layers apply. A
@@ -396,8 +398,8 @@ func (k *Kit) check() error {
 			problems = append(problems, fmt.Errorf("plugin %s has a rules file and is listed as pending", plugin))
 		}
 
-		if set.Tool != ToolOxlint && set.Tool != ToolEffect {
-			problems = append(problems, fmt.Errorf("rules/%s.yaml: tool is %q, want %s or %s", plugin, set.Tool, ToolOxlint, ToolEffect))
+		if set.Tool != ToolOxlint && set.Tool != ToolEffect && set.Tool != ToolKit {
+			problems = append(problems, fmt.Errorf("rules/%s.yaml: tool is %q, want %s, %s or %s", plugin, set.Tool, ToolOxlint, ToolEffect, ToolKit))
 		}
 
 		for _, name := range slices.Sorted(maps.Keys(set.Rules)) {

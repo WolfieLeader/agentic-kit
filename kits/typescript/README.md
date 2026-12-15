@@ -8,10 +8,11 @@ Targets Node 26.15.0, pnpm 12.29.0, oxlint 1.98.0, oxfmt 0.83.0, tsrs 7.1.0-rc.4
 | --- | --- |
 | `toolchain.yaml` | Every npm tool the kit runs, pinned exactly; every tool it refuses; pnpm's settings. |
 | `picks.yaml` | One pick per job (schema, SQL, HTTP server, HTTP client, test runner), and what each refuses. |
-| `rules/` | Every rule of every oxlint plugin outside the UI (697 rules, 216 on), every rule of the UI plugins react, react-perf and jsx-a11y (125 rules, 62 on), and every Effect language service diagnostic (158, 46 on). Each is on with its layers or off with its reason. |
+| `rules/` | Every rule of every oxlint plugin outside the UI (697 rules, 215 on), every rule of the UI plugins react, react-perf and jsx-a11y (125 rules, 62 on), every Effect language service diagnostic (158, 46 on), and the kit's own 3. Each is on with its layers or off with its reason. |
 | `layers/` | Compiler options, formatter settings, lint options and bans, one file per layer. |
 | `local-time.d.ts` | The types that refuse local time (below). |
-| `testdata/` | oxlint's rule list for the completeness test, the survey behind the counts in the reasons, and `tools/`: the pinned tools, installed for the tests. |
+| `oxlint-plugin.mjs` | The kit's own oxlint rules (`rules/kit.yaml`), for what no built-in rule and no type can see. |
+| `testdata/` | oxlint's rule list for the completeness test, the survey behind the counts in the reasons, `samples/`: code each custom check must flag and must pass, linted with the rendered configuration, and `tools/`: the pinned tools, installed for the tests. |
 
 ## Layers
 
@@ -31,20 +32,21 @@ The Next.js and Vue plugins are `pending` in `toolchain.yaml` until their layers
 
 | Step | What it checks |
 | --- | --- |
-| `kit sync` | `.oxlintrc.json`, `.oxfmtrc.json`, `tsconfig.kit.json` and `local-time.kit.d.ts` are what the kit renders. |
+| `kit sync` | `.oxlintrc.json`, `.oxfmtrc.json`, `tsconfig.kit.json`, `local-time.kit.d.ts` and `oxlint-plugin.kit.mjs` are what the kit renders. |
 | `typescript toolchain` | No refused tool's file or package, and no package a pick refuses, in any `package.json`. The kit's packages pinned exactly; `packageManager` is `pnpm@12.29.0`; `pnpm-workspace.yaml` holds the kit's settings; every `tsconfig*.json` extends `tsconfig.kit.json` and keeps its options (a list may gain values); `node` is the pinned release; no `oxlint-disable` or `eslint-disable` comment. |
 | `oxfmt` | `oxfmt --check`. Markdown is left to rumdl. |
 | `oxlint` | Every rule the layers turn on, type-aware through `tsrs-lint`. |
 | `type check` | `tsrs --noEmit -p` for each `tsconfig.json`; the Effect style uses `effect-tsgo tsrs`, which adds the Effect diagnostics. |
-| `vitest` | `vitest run`, in a time zone 12:45 ahead of UTC, with `CI` set. It fails when no test ran, or when any test was skipped or left to do. |
+| `vitest` | `vitest run`, in a time zone 12:45 ahead of UTC, with `CI` set. It fails when no test ran, when any test or suite was skipped or left to do, and when a `.test` or `.spec` file of the project did not run. |
 
 `kit fix` runs `oxlint --fix`, then `oxfmt`. Every step runs offline; `kit audit` scans `pnpm-lock.yaml` with osv-scanner.
 
 ## Checks that are not one rule
 
-- **Local time is refused.** `local-time.kit.d.ts` repeats each local-time overload of `Date`, `Intl.DateTimeFormat` and `Temporal.Now` and marks it `@deprecated`, and `typescript/no-deprecated` reports the call. A call that names a time zone, or reads UTC, is fine.
-- **One way to do each thing.** `eslint/no-restricted-exports` refuses an export named `Legacy…`, `…Deprecated…` or `…V2`.
-- **Tests that cannot fail are refused.** `vitest/expect-expect`, `no-disabled-tests`, `no-focused-tests`, `no-conditional-expect` and their kin are on, and the `vitest` step fails a skipped or empty run.
+- **Local time is refused.** `local-time.kit.d.ts` repeats each local-time overload of `Date`, `Intl.DateTimeFormat` and `Temporal.Now` and marks it `@deprecated`, and `typescript/no-deprecated` reports the call, through aliases too. A call that names a time zone, or reads UTC, is fine. `kit/no-local-date-string` covers what types cannot see: a date and time with no offset, such as `"2026-01-01T10:00"`.
+- **One way to do each thing.** `kit/no-second-way` refuses `@deprecated` in the project's code and exports named `…Legacy`, `…Old`, `…Deprecated` or `…V2`, type exports too: the old path goes in the change that replaces it.
+- **Tests that cannot fail are refused.** `kit/no-unfailable-test` refuses an assertion on a constant, and one that restates an imported constant (`expect(config.port).toBe(8080)`). `vitest/expect-expect`, `no-disabled-tests`, `no-focused-tests` and `no-conditional-expect` are on, and the `vitest` step fails a skipped, empty or partial run.
+- **No coverage floor.** V8 coverage reads 0% for code run under workerd (the Workers runtime), so a floor there measures nothing.
 
 ## Use the kit in a project
 

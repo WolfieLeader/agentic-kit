@@ -1,0 +1,10 @@
+# path: .github/dependabot.yml
+# lift: update-bot
+version: 2
+updates:
+  - package-ecosystem: bundler
+    directory: /
+    schedule:
+      interval: weekly
+    cooldown:
+      default-days: 7

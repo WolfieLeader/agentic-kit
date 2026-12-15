@@ -1,15 +1,13 @@
-# Spelling, checked by typos over every file of the repository (`kit check`).
+# Spelling, checked by typos over the Markdown and text files of the repository (`kit check`).
 
 [files]
 # The atlases quote other projects word for word, misspellings included,
 # and the guard's replay lists quote commands as agents type them.
 extend-exclude = ["atlases/", "guard/testdata/"]
 
-[default]
-# A fixture misspells a compiler directive on purpose.
-extend-ignore-re = ["//go:generat "]
-
 [default.extend-words]
+# Azure HDInsight, in the names of tflint-ruleset-azurerm's rules.
+hdinsight = "hdinsight"
 # Names of linters.
 decorder = "decorder"
 importas = "importas"

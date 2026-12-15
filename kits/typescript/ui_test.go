@@ -89,7 +89,7 @@ func TestUIFixtures(t *testing.T) {
 
 	// A fixture is a lone file without the packages and types the base
 	// layer's type-aware rules read, so only the UI rules and the import
-	// bans run.
+	// bans run. The kit's own JS rules are tested on testdata/samples.
 	rules := object(t, config["rules"])
 	for name := range rules {
 		plugin, _, _ := strings.Cut(name, "/")
@@ -100,6 +100,7 @@ func TestUIFixtures(t *testing.T) {
 
 	delete(config, "options")
 	delete(config, "overrides")
+	delete(config, "jsPlugins")
 
 	data, err := json.Marshal(config)
 	if err != nil {

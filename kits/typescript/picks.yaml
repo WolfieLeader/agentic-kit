@@ -40,17 +40,15 @@ picks:
   # UI rows: the React, TanStack Start and web-app layers.
   - id: react-data
     job: Server data in React components
-    use: TanStack Query (`@tanstack/react-query`), with React state for the rest (recommended)
-    why: The owner has not settled this job yet; TanStack Start carries Query's cache from the server render to the browser (setupRouterSsrQueryIntegration), and one cache library keeps one way to fetch and invalidate.
-    open: true
+    use: TanStack Query (`@tanstack/react-query`), with React state for the rest
+    why: TanStack Start carries Query's cache from the server render to the browser (setupRouterSsrQueryIntegration), and one cache library keeps one way to fetch and invalidate.
     layers: [react]
     packages: [swr, zustand, jotai, "@reduxjs/toolkit", redux, react-redux]
     imports: [swr, zustand, jotai, "@reduxjs/toolkit", redux, react-redux]
   - id: react-forms
     job: Forms in React
-    use: React 19 form actions (`<form action>`, `useActionState`, `useFormStatus`) with zod/mini (recommended)
-    why: The owner has not settled this job yet; React 19 builds form submission and pending state in, and react-hook-form 7.73.0 was published with malicious code (OSV MAL-2026-2853).
-    open: true
+    use: React 19 form actions (`<form action>`, `useActionState`, `useFormStatus`) with zod/mini
+    why: React 19 builds form submission and pending state in, and react-hook-form 7.73.0 was published with malicious code (OSV MAL-2026-2853).
     layers: [react]
     packages: [react-hook-form, "@tanstack/react-form", "@conform-to/react", formik]
     imports: [react-hook-form, "@tanstack/react-form", "@conform-to/react", formik]

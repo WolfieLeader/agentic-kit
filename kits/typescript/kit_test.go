@@ -299,7 +299,7 @@ func TestExceptionsAndGenerated(t *testing.T) {
 	config := render(t, k, p)
 
 	if got := config["ignorePatterns"]; !slices.Equal(toStrings(got), []string{
-		OxlintConfig, OxfmtConfig, TsconfigBase, LocalTimeTypes, "worker-configuration.d.ts", "src/gen/**",
+		OxlintConfig, OxfmtConfig, TsconfigBase, LocalTimeTypes, OxlintPlugin, "worker-configuration.d.ts", "src/gen/**",
 	}) {
 		t.Errorf("ignorePatterns = %v, want the files kit sync writes, the layer's generated file, then the project's", got)
 	}

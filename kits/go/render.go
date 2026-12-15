@@ -24,6 +24,9 @@ const (
 // Fixtures is the folder of the module that the profiles are tested on.
 const Fixtures = "testdata/fixtures"
 
+// fixturesModule is the path of that module.
+const fixturesModule = "example.com/fixtures"
+
 // ProfilePath returns the generated configuration file of a role, relative to
 // the kit's folder.
 func ProfilePath(role string) string { return "profiles/" + role + ".golangci.yml" }
@@ -66,13 +69,13 @@ func (k *Kit) Profile(role string) ([]byte, error) {
 		"# change decisions.yaml, checks.yaml, picks.yaml or settings.yaml and render again.\n" +
 		fmt.Sprintf("# Profile: %s. golangci-lint %s. %s explains every linter, %s every pick.\n", role, k.Version, LintersPage, StackPage)
 
-	return k.configuration(head, role, k.PicksFor(role), nil, nil, "")
+	return k.configuration(head, role, "", k.PicksFor(role), nil, nil, "")
 }
 
 // configuration renders a golangci-lint configuration: the linters of a
 // role, the bans of the given picks, and the exclusions of a project after
-// the kit's own.
-func (k *Kit) configuration(head, role string, picks []Pick, exceptions []map[string]any, tags []string, adopted string) ([]byte, error) {
+// the kit's own. module is the path go.mod declares, or "" for a profile.
+func (k *Kit) configuration(head, role, module string, picks []Pick, exceptions []map[string]any, tags []string, adopted string) ([]byte, error) {
 	settings := k.settingsOf()
 	settings["depguard"] = depguard(picks)
 	settings["forbidigo"] = forbidigo(picks)
@@ -82,6 +85,16 @@ func (k *Kit) configuration(head, role string, picks []Pick, exceptions []map[st
 		"exclude-forbidden":  true,
 		"go-debug-forbidden": true,
 		"ignore-forbidden":   true,
+	}
+
+	// A project cannot add a member to another package's enum, so a switch
+	// on one is checked by nobody: exhaustive matches the type name, the
+	// package path and the name joined by a dot.
+	if module != "" {
+		exhaustive := maps.Clone(k.Settings["exhaustive"].(map[string]any))
+		delete(exhaustive, "ignore-types")
+		exhaustive["only-types"] = []string{"^" + regexp.QuoteMeta(module) + `[/.]`}
+		settings["exhaustive"] = exhaustive
 	}
 
 	exclusions := map[string]any{
@@ -456,7 +469,7 @@ func (k *Kit) fixtures() (map[string][]byte, error) {
 	fmt.Fprintf(&mod, "// The module the kit's profiles are tested on. Every third-party import is an\n")
 	fmt.Fprintf(&mod, "// empty stand-in under vendor, declared here as a module of its own, so the\n")
 	fmt.Fprintf(&mod, "// fixtures build without the network.\n")
-	fmt.Fprintf(&mod, "module example.com/fixtures\n\ngo %s.0\n\nrequire (\n", k.Go)
+	fmt.Fprintf(&mod, "module %s\n\ngo %s.0\n\nrequire (\n", fixturesModule, k.Go)
 
 	for _, pkg := range thirdParty(slices.Concat(banned, kept, fixtureImports())) {
 		fmt.Fprintf(&mod, "\t%s %s\n", pkg, standInVersion(pkg))

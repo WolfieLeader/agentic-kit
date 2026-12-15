@@ -23,4 +23,6 @@ brew "buf"
 brew "sqlc"
 brew "osv-scanner"
 brew "scc"
+brew "node"
+brew "pnpm"
 # direct: squawk

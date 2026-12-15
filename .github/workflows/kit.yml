@@ -35,6 +35,10 @@ jobs:
         run: |
           go build -o "$RUNNER_TEMP/tools/bin/kit" ./cmd/kit
           go build -o "$RUNNER_TEMP/tools/bin/kit-vet" ./kits/go/analyzers/cmd/kit-vet
+      # The TypeScript kit's tests run the tools it pins, from this folder.
+      - name: Install the TypeScript tools
+        run: pnpm install --frozen-lockfile
+        working-directory: kits/typescript/testdata/tools
       # The kit checks itself with the command a project runs.
       - name: Check
         run: kit check

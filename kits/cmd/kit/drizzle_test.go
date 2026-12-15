@@ -6,6 +6,8 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+
+	sqlkit "github.com/WolfieLeader/agentic-kit/kits/sql"
 )
 
 // TestDrizzleFixDerivesGooseFiles writes goose's files from drizzle-kit's
@@ -28,7 +30,7 @@ func TestDrizzleFixDerivesGooseFiles(t *testing.T) {
 		t.Fatalf("read the repository: %v", err)
 	}
 
-	if err = fix.drizzleFix(t.Context()); err != nil {
+	if err = sqlkit.FixDrizzle(t.Context(), &fix.Repo); err != nil {
 		t.Fatalf("drizzle fix: %v", err)
 	}
 
@@ -65,7 +67,7 @@ func TestDrizzleFixDerivesGooseFiles(t *testing.T) {
 
 	check("db/migrations/2026120112000001_init.sql: drizzle-derived: changed")
 
-	if err = fix.drizzleFix(t.Context()); err != nil {
+	if err = sqlkit.FixDrizzle(t.Context(), &fix.Repo); err != nil {
 		t.Fatalf("drizzle fix: %v", err)
 	}
 

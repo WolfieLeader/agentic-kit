@@ -22,6 +22,7 @@ import (
 	kit "github.com/WolfieLeader/agentic-kit/kits/go"
 	"github.com/WolfieLeader/agentic-kit/kits/internal/step"
 	"github.com/WolfieLeader/agentic-kit/kits/kubernetes"
+	sqlkit "github.com/WolfieLeader/agentic-kit/kits/sql"
 	"github.com/WolfieLeader/agentic-kit/kits/terraform"
 	"go.yaml.in/yaml/v4"
 )
@@ -69,11 +70,11 @@ func steps() []kitStep {
 		{"shfmt", true, (*checker).shellFormat},
 		{"docker", true, repoStep(docker.Check)},
 		{"checkmake", true, (*checker).makefiles},
-		{"squawk", true, (*checker).migrations},
-		{"goose", true, (*checker).gooseMigrations},
-		{"drizzle", true, (*checker).drizzle},
-		{"migration runner", true, (*checker).migrationRunners},
-		{"migration history", true, (*checker).migrationHistory},
+		{"squawk", true, repoStep(sqlkit.Squawk)},
+		{"goose", true, repoStep(sqlkit.Goose)},
+		{"drizzle", true, repoStep(sqlkit.CheckDrizzle)},
+		{"migration runner", true, repoStep(sqlkit.MigrationRunner)},
+		{"migration history", true, repoStep(sqlkit.MigrationHistory)},
 		{"sqlc", true, (*checker).sqlQueries},
 		{"buf", true, (*checker).protos},
 		{"kubernetes", true, repoStep(kubernetes.Manifests)},
@@ -111,7 +112,7 @@ func fixSteps() []kitStep {
 		{"html-css format", true, htmlOnly((*checker).htmlFormatFix)},
 		{"shfmt", true, (*checker).shellFix},
 		{"buf", true, (*checker).protosFix},
-		{"drizzle", true, (*checker).drizzleFix},
+		{"drizzle", true, repoStep(sqlkit.FixDrizzle)},
 		{"rumdl", true, (*checker).markdownFix},
 	}
 }
@@ -1005,7 +1006,7 @@ func (c *checker) links(ctx context.Context) error {
 
 	args := []string{"--config", cmp.Or(c.TopFile("lychee.toml"), step.NoSettings), "--offline", "--no-progress", "--mode", "plain", "--include-fragments"}
 	for _, file := range files {
-		args = append(args, "./"+globEscaper.Replace(file))
+		args = append(args, "./"+step.GlobEscaper.Replace(file))
 	}
 
 	return step.Tool(ctx, c.Dir, "lychee", args...)

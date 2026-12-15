@@ -121,24 +121,6 @@ var shellcheckIgnore = step.EachLine(func(line string) string {
 	return ""
 })
 
-// squawkIgnore refuses every squawk-ignore comment: an exception lifts a
-// rule for one migration in agentic-kit.yaml, where a review sees it, and a
-// migration is one change, so a file is as narrow as a statement.
-var squawkIgnore = step.EachLine(func(line string) string {
-	// In any comment, it reads every statement of the file as if no
-	// transaction held it (has_disable_assume_in_transaction in
-	// crates/squawk_linter/src/ignore.rs).
-	if strings.Contains(line, "squawk-disable-assume-in-transaction") {
-		return "squawk-disable-assume-in-transaction: kit check reads each migration as goose runs it; " +
-			"a migration that must run outside a transaction says so with -- +goose NO TRANSACTION"
-	}
-
-	return squawkIgnoreComment(line)
-})
-
-var squawkIgnoreComment = step.Refused(regexp.MustCompile(`squawk-ignore`),
-	"squawk-ignore", "agentic-kit.yaml under sql.exceptions, with the rule, the file and why")
-
 var (
 	bufIgnore = step.EachLine(step.Refused(regexp.MustCompile(`buf:lint:ignore\b`),
 		"buf lint ignore", "lint.ignore_only in buf.yaml"))

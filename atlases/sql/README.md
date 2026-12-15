@@ -44,7 +44,7 @@ How public projects lint, check and test SQL migrations and queries: the tools a
 
 ## What the kit runs today
 
-`kit check` has three SQL steps ([cmd/kit/check.go](../../cmd/kit/check.go)): `squawk` on migration files, `migration history` (applied files unchanged and in order against the default branch), and `sqlc vet --no-remote`. The [Go kit README](../../kits/go/README.md) describes them.
+`kit check` has three SQL steps ([kits/sql/steps.go](../../kits/sql/steps.go)): `squawk` on migration files, `migration history` (applied files unchanged and in order against the default branch), and `sqlc vet --no-remote`. The [Go kit README](../../kits/go/README.md) describes them.
 
 ## Method
 

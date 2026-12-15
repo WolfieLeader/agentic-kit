@@ -7,6 +7,8 @@ import (
 	"strings"
 	"testing"
 
+	sqlkit "github.com/WolfieLeader/agentic-kit/kits/sql"
+
 	"github.com/WolfieLeader/agentic-kit/kits/internal/step"
 )
 
@@ -91,7 +93,7 @@ func TestMigrationHistory(t *testing.T) {
 				t.Fatalf("read the repository: %v", err)
 			}
 
-			err = c.migrationHistory(t.Context())
+			err = sqlkit.MigrationHistory(t.Context(), &c.Repo)
 			if len(tt.want) == 0 {
 				if err != nil {
 					t.Errorf("migrationHistory = %v, want nothing", err)
@@ -125,7 +127,7 @@ func TestMigrationHistoryNeedsTheDefaultBranch(t *testing.T) {
 	}
 
 	var nothing step.Inapplicable
-	if err = c.migrationHistory(t.Context()); !errors.As(err, &nothing) || !strings.Contains(err.Error(), "git remote set-head origin --auto") {
+	if err = sqlkit.MigrationHistory(t.Context(), &c.Repo); !errors.As(err, &nothing) || !strings.Contains(err.Error(), "git remote set-head origin --auto") {
 		t.Errorf("migrationHistory without origin/HEAD = %v, want a skip that says how to set it", err)
 	}
 
@@ -133,14 +135,14 @@ func TestMigrationHistoryNeedsTheDefaultBranch(t *testing.T) {
 	// actions/checkout fetches that branch but sets no origin/HEAD.
 	t.Setenv("GITHUB_BASE_REF", "release")
 
-	if err = c.migrationHistory(t.Context()); err == nil || errors.As(err, &nothing) || !strings.Contains(err.Error(), "origin/release") {
+	if err = sqlkit.MigrationHistory(t.Context(), &c.Repo); err == nil || errors.As(err, &nothing) || !strings.Contains(err.Error(), "origin/release") {
 		t.Errorf("migrationHistory in a pull request without its base branch = %v, want a failure", err)
 	}
 
 	git(t, dir, "update-ref", "refs/remotes/origin/release", "HEAD")
 	write(t, dir, "migrations/001_init.sql", "-- +goose Up\nSELECT 3;\n")
 
-	if err = c.migrationHistory(t.Context()); err == nil || !strings.Contains(err.Error(), "migrations/001_init.sql: changed") {
+	if err = sqlkit.MigrationHistory(t.Context(), &c.Repo); err == nil || !strings.Contains(err.Error(), "migrations/001_init.sql: changed") {
 		t.Errorf("migrationHistory in a pull request = %v, want the change found", err)
 	}
 
@@ -155,7 +157,7 @@ func TestMigrationHistoryNeedsTheDefaultBranch(t *testing.T) {
 	git(t, dir, "update-ref", "refs/remotes/origin/main", "main")
 	git(t, dir, "symbolic-ref", "refs/remotes/origin/HEAD", "refs/remotes/origin/main")
 
-	if err = c.migrationHistory(t.Context()); err == nil || errors.As(err, &nothing) || !strings.Contains(err.Error(), "fetch-depth: 0") {
+	if err = sqlkit.MigrationHistory(t.Context(), &c.Repo); err == nil || errors.As(err, &nothing) || !strings.Contains(err.Error(), "fetch-depth: 0") {
 		t.Errorf("migrationHistory with no shared history = %v, want a failure that says to fetch it", err)
 	}
 }

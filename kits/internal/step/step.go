@@ -380,3 +380,8 @@ func (r *Repo) GitHubToken(ctx context.Context) (string, error) {
 
 	return strings.TrimSpace(said), nil
 }
+
+// GlobEscaper escapes what the glob crate reads as a pattern, the way its
+// Pattern::escape does (src/lib.rs at v0.3.3, the release squawk and lychee
+// lock).
+var GlobEscaper = strings.NewReplacer("?", "[?]", "*", "[*]", "[", "[[]", "]", "[]]")

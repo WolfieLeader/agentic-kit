@@ -43,7 +43,7 @@ What the 28 [surveyed repos](repos.md) and the [practitioners](practitioners.md)
 
 **In surveyed repos.** squawk (7 repos), strong_migrations (4), GitLab's `add_concurrent_index` and `add_concurrent_foreign_key` cops, Sentry's safe schema editor, PostHog's risk analyzer, Sim's classifier, django-migration-linter's `CREATE_INDEX` codes (label-studio), Atlas (openmeter) and convoy's own check that keeps index operations out of transactional blocks: 17 of 28.
 
-**What the kit runs.** `squawk` on migration files with 19 opt-in rules added ([cmd/kit/migrations.go L135-L141](../../cmd/kit/migrations.go#L135-L141)) and `--assume-in-transaction` for goose Up sections.
+**What the kit runs.** `squawk` on migration files with 18 opt-in rules added ([kits/sql/kit.go L178-L196](../../kits/sql/kit.go#L178-L196)) and `--assume-in-transaction` for goose Up sections.
 
 ## 2. Timeouts and retries
 
@@ -79,7 +79,7 @@ What the 28 [surveyed repos](repos.md) and the [practitioners](practitioners.md)
 
 | Check | Who |
 | --- | --- |
-| Applied files never change and new files sort after the base branch's last one | The kit's `migration history` step (`cmd/kit/history.go`), by blob hash against the default branch |
+| Applied files never change and new files sort after the base branch's last one | The kit's `migration history` step (`kits/sql/steps.go`), by blob hash against the default branch |
 | Checksum file of the directory; `migrate validate` | Atlas `atlas.sum` ([Atlas docs](https://atlasgo.io/concepts/migration-directory-integrity)): "a workflow that enforces a *linear history*"; openmeter also fails when `atlas.sum` changes other than by appending |
 | Append-only journal | CapSoftware/Cap (Drizzle 0.x `_journal.json`); immich (`ORDER` file, `verify-order --append-only-from`) |
 | Lock file of the latest migration per app | Sentry `migrations_lockfile.txt`: "If you have a conflict in this file, it means that someone has committed a migration ahead of you." |

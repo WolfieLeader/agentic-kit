@@ -35,12 +35,6 @@ func TestJudges(t *testing.T) {
 		{"a shellcheck directive with codes and a reason", shellcheckIgnore, "# shellcheck disable=SC2086 # split on purpose\n", nil},
 		{"a second disable in the directive", shellcheckIgnore, "# shellcheck disable=SC1000 disable=all # why\n", []int{1}},
 		{"a shellcheck directive without a reason", shellcheckIgnore, "# shellcheck disable=SC2086\n", []int{1}},
-
-		{"a squawk ignore with rules and a reason", squawkIgnore, "-- squawk-ignore ban-drop-column -- the column is unused\n", []int{1}},
-		{"a squawk ignore in a block comment", squawkIgnore, "/* squawk-ignore-file */\n", []int{1}},
-		{"a comment that names squawk", squawkIgnore, "-- squawk lints this file\n", nil},
-		{"a comment that turns squawk's transaction off", squawkIgnore, "-- squawk-disable-assume-in-transaction\n", []int{1}},
-		{"the same in a block comment", squawkIgnore, "/* squawk-disable-assume-in-transaction */\n", []int{1}},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
 			t.Parallel()

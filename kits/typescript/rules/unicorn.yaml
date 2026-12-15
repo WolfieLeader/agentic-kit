@@ -1,0 +1,307 @@
+# Every rule of oxlint's unicorn plugin (oxlint 1.98.0), on or off with its reason. Counts are from testdata/survey.md.
+plugin: unicorn
+tool: "oxlint"
+rules:
+  catch-error-name:
+    off: 'Taste: both forms run the same, so a finding is a rewrite with no bug behind it.'
+  consistent-assert:
+    off: 'Taste: both forms run the same, so a finding is a rewrite with no bug behind it.'
+  consistent-date-clone:
+    off: 'Taste: both forms run the same, so a finding is a rewrite with no bug behind it.'
+  consistent-empty-array-spread:
+    off: 'Taste: both forms run the same, so a finding is a rewrite with no bug behind it.'
+  consistent-existence-index-check:
+    off: 'Taste: both forms run the same, so a finding is a rewrite with no bug behind it.'
+  consistent-function-scoping:
+    off: Moving a closure to module scope is taste, and the rule cannot see that a function sent to another context (a browser `evaluate`, a worker) must stay self-contained.
+  consistent-template-literal-escape:
+    off: 'Taste: both forms run the same, so a finding is a rewrite with no bug behind it.'
+  custom-error-definition:
+    off: 'Taste: both forms run the same, so a finding is a rewrite with no bug behind it.'
+  empty-brace-spaces:
+    off: Spacing belongs to oxfmt.
+  error-message:
+    on: [base]
+    why: An error with no message reaches the log as a bare type name, and nobody can tell which failure it was.
+  escape-case:
+    off: 'Taste: both forms run the same, so a finding is a rewrite with no bug behind it.'
+  explicit-length-check:
+    off: 'Taste: both forms run the same, so a finding is a rewrite with no bug behind it.'
+  explicit-timer-delay:
+    off: 'Taste: both forms run the same, so a finding is a rewrite with no bug behind it.'
+  filename-case:
+    off: File naming is taste; the rule reports 2,665 files in effect.
+  import-style:
+    off: It wants a default import of `node:path`; a named import such as `import { join }` says what a file uses.
+  max-nested-calls:
+    off: The kit keeps one size limit, `complexity`; Effect's pipelines nest calls by design (17,819 findings in effect).
+  new-for-builtins:
+    off: TypeScript types `Date()` as a string and refuses `Map()` without `new` (TS2348); the rest is taste.
+  no-abusive-eslint-disable:
+    off: The kit's suppression check refuses every `oxlint-disable` and `eslint-disable` comment.
+  no-accessor-recursion:
+    on: [base]
+    why: A getter or setter that reads or writes its own property calls itself until the stack overflows.
+  no-anonymous-default-export:
+    off: A Workers entry point (`export default { fetch }`) is an anonymous default export by contract.
+  no-array-callback-reference:
+    off: Point-free callbacks are Effect's style (1,338 findings in effect), and TypeScript checks each callback against the arguments it receives.
+  no-array-fill-with-reference-type:
+    on: [base]
+    why: '`new Array(3).fill({})` puts the same object in every slot, so writing one writes all.'
+  no-array-for-each:
+    off: 'Taste: both forms run the same, so a finding is a rewrite with no bug behind it.'
+  no-array-method-this-argument:
+    off: 'Taste: both forms run the same, so a finding is a rewrite with no bug behind it.'
+  no-array-reduce:
+    off: 'Taste: both forms run the same, so a finding is a rewrite with no bug behind it.'
+  no-array-reverse:
+    on: [base]
+    why: '`reverse` reorders the array in place, including one the caller still holds; `toReversed` returns a copy.'
+  no-array-sort:
+    on: [base]
+    why: '`sort` reorders the array in place, including one the caller still holds; `toSorted` returns a copy.'
+  no-await-expression-member:
+    off: 'Taste: both forms run the same, so a finding is a rewrite with no bug behind it.'
+  no-await-in-promise-methods:
+    on: [base]
+    why: '`Promise.all([await a, await b])` waits for each in turn before `all` sees them, so nothing runs at once.'
+  no-confusing-array-with:
+    on: [base]
+    why: '`with` on an array returns a copy and leaves the array as it was, which reads as an in-place write.'
+  no-console-spaces:
+    off: 'Taste: both forms run the same, so a finding is a rewrite with no bug behind it.'
+  no-document-cookie:
+    off: A browser API; the UI layers decide browser rules.
+  no-empty-file:
+    on: [base]
+    why: A file with no code is a leftover from a move or a split.
+  no-hex-escape:
+    off: 'Taste: both forms run the same, so a finding is a rewrite with no bug behind it.'
+  no-immediate-mutation:
+    off: 'Taste: both forms run the same, so a finding is a rewrite with no bug behind it.'
+  no-instanceof-array:
+    on: [base]
+    why: '`instanceof Array` is false for an array from another realm (a worker, `vm`, an iframe); `Array.isArray` is not. Its fix is safe.'
+  no-instanceof-builtins:
+    on: [base]
+    why: '`x instanceof String` is false for every string primitive.'
+  no-invalid-fetch-options:
+    on: [base]
+    why: '`fetch` with a body on a GET or HEAD request throws a TypeError.'
+  no-invalid-remove-event-listener:
+    on: [base]
+    why: '`removeEventListener` with a fresh function or `bind` result removes nothing, so the listener leaks.'
+  no-length-as-slice-end:
+    off: 'Taste: both forms run the same, so a finding is a rewrite with no bug behind it.'
+  no-lonely-if:
+    off: 'Taste: both forms run the same, so a finding is a rewrite with no bug behind it.'
+  no-magic-array-flat-depth:
+    off: 'Taste: both forms run the same, so a finding is a rewrite with no bug behind it.'
+  no-negated-condition:
+    off: 'Taste: both forms run the same, so a finding is a rewrite with no bug behind it.'
+  no-negation-in-equality-check:
+    on: [base]
+    why: '`!a === b` negates `a` first; `a !== b` was meant.'
+  no-nested-ternary:
+    off: The formatter breaks a nested conditional over lines, one branch per line; the shape is taste.
+  no-new-array:
+    off: TypeScript knows whether the one argument is a length, and `new Array(length)` is how code preallocates.
+  no-new-buffer:
+    off: '`@types/node` marks `new Buffer()` `@deprecated` (buffer.buffer.d.ts:15-22), so `typescript/no-deprecated` reports it.'
+  no-null:
+    off: '`null` is how JSON, SQL and the DOM say "no value"; banning it moves the distinction, it does not remove it.'
+  no-object-as-default-parameter:
+    off: 'Taste: both forms run the same, so a finding is a rewrite with no bug behind it.'
+  no-process-exit:
+    off: A command-line tool ends with `process.exit` after printing why, to set its exit status.
+  no-single-promise-in-promise-methods:
+    on: [base]
+    why: '`Promise.all([p])` wraps one promise in an array for nothing, often a list left half-written.'
+  no-static-only-class:
+    off: A class of only static members works like a module; this is taste.
+  no-thenable:
+    on: [base]
+    why: An object with a `then` method is treated as a promise by `await` and `Promise.resolve`, so the value is never seen.
+  no-this-assignment:
+    off: A generator function cannot be an arrow, so `const self = this` is how one reads the outer `this`.
+  no-typeof-undefined:
+    off: 'Taste: both forms run the same, so a finding is a rewrite with no bug behind it.'
+  no-unnecessary-array-flat-depth:
+    off: 'Taste: both forms run the same, so a finding is a rewrite with no bug behind it.'
+  no-unnecessary-array-splice-count:
+    off: 'Taste: both forms run the same, so a finding is a rewrite with no bug behind it.'
+  no-unnecessary-await:
+    off: '`typescript/await-thenable` reports every await of a non-promise, using types.'
+  no-unnecessary-slice-end:
+    off: 'Taste: both forms run the same, so a finding is a rewrite with no bug behind it.'
+  no-unreadable-array-destructuring:
+    off: Skipping leading members of a fixed-position value (`[, , third]`) is clearer than indexing by number.
+  no-unreadable-iife:
+    off: 'Taste: both forms run the same, so a finding is a rewrite with no bug behind it.'
+  no-useless-collection-argument:
+    off: 'Taste: both forms run the same, so a finding is a rewrite with no bug behind it.'
+  no-useless-error-capture-stack-trace:
+    on: [base]
+    why: 'Dead code: the removed part changes nothing, and the fix is safe.'
+  no-useless-fallback-in-spread:
+    on: [base]
+    why: 'Dead code: the removed part changes nothing, and the fix is safe.'
+  no-useless-iterator-to-array:
+    off: 'Taste: both forms run the same, so a finding is a rewrite with no bug behind it.'
+  no-useless-length-check:
+    on: [base]
+    why: 'Dead code: the removed part changes nothing, and the fix is safe.'
+  no-useless-promise-resolve-reject:
+    on: [base]
+    why: 'Dead code: the removed part changes nothing, and the fix is safe.'
+  no-useless-spread:
+    on: [base]
+    why: 'Dead code: the removed part changes nothing, and the fix is safe.'
+  no-useless-switch-case:
+    on: [base]
+    why: 'Dead code: the removed part changes nothing, and the fix is safe.'
+  no-useless-undefined:
+    off: '`noImplicitReturns` needs `return undefined` in some branches, a parameter typed `T | undefined` must still be passed, and `() => undefined` stubs a function in a test; its fix breaks all three.'
+  no-zero-fractions:
+    off: 'Taste: both forms run the same, so a finding is a rewrite with no bug behind it.'
+  number-literal-case:
+    off: Number formatting belongs to oxfmt.
+  numeric-separators-style:
+    off: 'Taste: both forms run the same, so a finding is a rewrite with no bug behind it.'
+  prefer-add-event-listener:
+    off: 'Taste: both forms run the same, so a finding is a rewrite with no bug behind it.'
+  prefer-array-find:
+    off: '`typescript/prefer-find` reports the same calls using types.'
+  prefer-array-flat:
+    off: 'Taste: both forms run the same, so a finding is a rewrite with no bug behind it.'
+  prefer-array-flat-map:
+    off: 'Taste: both forms run the same, so a finding is a rewrite with no bug behind it.'
+  prefer-array-index-of:
+    off: 'Taste: both forms run the same, so a finding is a rewrite with no bug behind it.'
+  prefer-array-some:
+    off: 'Taste: both forms run the same, so a finding is a rewrite with no bug behind it.'
+  prefer-at:
+    off: Under `noUncheckedIndexedAccess` both `a[a.length - 1]` and `a.at(-1)` are `T | undefined`; the choice is taste.
+  prefer-bigint-literals:
+    off: 'Taste: both forms run the same, so a finding is a rewrite with no bug behind it.'
+  prefer-blob-reading-methods:
+    off: 'Taste: both forms run the same, so a finding is a rewrite with no bug behind it.'
+  prefer-class-fields:
+    off: 'Taste: both forms run the same, so a finding is a rewrite with no bug behind it.'
+  prefer-classlist-toggle:
+    off: A browser API; the UI layers decide browser rules.
+  prefer-code-point:
+    off: '`codePointAt` returns `number | undefined`, so each fix needs a fallback, and on a binary string `charCodeAt` is the exact read.'
+  prefer-date-now:
+    off: 'Taste: both forms run the same, so a finding is a rewrite with no bug behind it.'
+  prefer-default-parameters:
+    off: 'Taste: both forms run the same, so a finding is a rewrite with no bug behind it.'
+  prefer-dom-node-append:
+    off: A browser API; the UI layers decide browser rules.
+  prefer-dom-node-dataset:
+    off: A browser API; the UI layers decide browser rules.
+  prefer-dom-node-remove:
+    off: A browser API; the UI layers decide browser rules.
+  prefer-dom-node-text-content:
+    off: A browser API; the UI layers decide browser rules.
+  prefer-event-target:
+    off: 'Taste: both forms run the same, so a finding is a rewrite with no bug behind it.'
+  prefer-export-from:
+    off: 'Taste: both forms run the same, so a finding is a rewrite with no bug behind it.'
+  prefer-global-this:
+    off: 'Taste: both forms run the same, so a finding is a rewrite with no bug behind it.'
+  prefer-import-meta-properties:
+    off: 'Taste: both forms run the same, so a finding is a rewrite with no bug behind it.'
+  prefer-includes:
+    off: 'Taste: both forms run the same, so a finding is a rewrite with no bug behind it.'
+  prefer-keyboard-event-key:
+    off: A browser API; the UI layers decide browser rules.
+  prefer-logical-operator-over-ternary:
+    off: 'Taste: both forms run the same, so a finding is a rewrite with no bug behind it.'
+  prefer-math-min-max:
+    off: 'Taste: both forms run the same, so a finding is a rewrite with no bug behind it.'
+  prefer-math-trunc:
+    on: [base]
+    why: '`x | 0` and `~~x` truncate to 32 bits, so a number past 2^31 wraps negative; `Math.trunc` does not.'
+  prefer-modern-dom-apis:
+    off: A browser API; the UI layers decide browser rules.
+  prefer-modern-math-apis:
+    off: 'Taste: both forms run the same, so a finding is a rewrite with no bug behind it.'
+  prefer-module:
+    on: [base]
+    why: '`__dirname`, `__filename` and `require` do not exist in an ES module, yet `@types/node` declares them, so TypeScript accepts code that throws at run time.'
+  prefer-native-coercion-functions:
+    off: 'Taste: both forms run the same, so a finding is a rewrite with no bug behind it.'
+  prefer-negative-index:
+    off: 'Taste: both forms run the same, so a finding is a rewrite with no bug behind it.'
+  prefer-node-protocol:
+    on: [base]
+    why: Workers find Node's modules only by their `node:` name, and the prefix says a core module is meant, not a package of the same name. Its fix is safe.
+  prefer-number-coercion:
+    off: Its fix turns `Number.parseFloat` on a length such as `24px` into `Number()`, which returns NaN.
+  prefer-number-properties:
+    off: TypeScript types the global `isNaN` and `isFinite` to take numbers, so their coercion bug is a type error; the rest is taste.
+  prefer-object-from-entries:
+    off: 'Taste: both forms run the same, so a finding is a rewrite with no bug behind it.'
+  prefer-optional-catch-binding:
+    off: 'Taste: both forms run the same, so a finding is a rewrite with no bug behind it.'
+  prefer-prototype-methods:
+    off: 'Taste: both forms run the same, so a finding is a rewrite with no bug behind it.'
+  prefer-query-selector:
+    off: A browser API; the UI layers decide browser rules.
+  prefer-reflect-apply:
+    off: 'Taste: both forms run the same, so a finding is a rewrite with no bug behind it.'
+  prefer-regexp-test:
+    off: Its fix moves a global regular expression to `test`, which keeps `lastIndex` between calls and starts the next match midway.
+  prefer-response-static-json:
+    on: [base]
+    why: '`Response.json(data)` sets `content-type: application/json`, which a response built from `JSON.stringify` forgets.'
+  prefer-set-has:
+    off: 'Taste: both forms run the same, so a finding is a rewrite with no bug behind it.'
+  prefer-set-size:
+    off: 'Taste: both forms run the same, so a finding is a rewrite with no bug behind it.'
+  prefer-single-call:
+    off: 'Taste: both forms run the same, so a finding is a rewrite with no bug behind it.'
+  prefer-spread:
+    off: 'Taste: both forms run the same, so a finding is a rewrite with no bug behind it.'
+  prefer-string-raw:
+    off: 'Taste: both forms run the same, so a finding is a rewrite with no bug behind it.'
+  prefer-string-replace-all:
+    off: 'Taste: both forms run the same, so a finding is a rewrite with no bug behind it.'
+  prefer-string-slice:
+    off: 'Taste: both forms run the same, so a finding is a rewrite with no bug behind it.'
+  prefer-string-starts-ends-with:
+    off: 'Taste: both forms run the same, so a finding is a rewrite with no bug behind it.'
+  prefer-string-trim-start-end:
+    off: 'Taste: both forms run the same, so a finding is a rewrite with no bug behind it.'
+  prefer-structured-clone:
+    on: [base]
+    why: '`JSON.parse(JSON.stringify(x))` turns dates into strings and drops `undefined`, maps and sets; `structuredClone` keeps them.'
+  prefer-ternary:
+    off: 'Taste: both forms run the same, so a finding is a rewrite with no bug behind it.'
+  prefer-top-level-await:
+    off: 'Taste: both forms run the same, so a finding is a rewrite with no bug behind it.'
+  prefer-type-error:
+    off: 'Taste: both forms run the same, so a finding is a rewrite with no bug behind it.'
+  relative-url-style:
+    off: 'Taste: both forms run the same, so a finding is a rewrite with no bug behind it.'
+  require-array-join-separator:
+    off: 'Taste: both forms run the same, so a finding is a rewrite with no bug behind it.'
+  require-module-attributes:
+    on: [base]
+    why: An empty `with {}` on an import names no attribute, a leftover of a removed `type`. Its fix is safe.
+  require-module-specifiers:
+    off: '`import/no-empty-named-blocks` reports the same empty braces.'
+  require-number-to-fixed-digits-argument:
+    off: 'Taste: both forms run the same, so a finding is a rewrite with no bug behind it.'
+  require-post-message-target-origin:
+    off: Most `postMessage` calls go to a worker or a MessagePort, whose second argument is a transfer list; the window case belongs to the UI layers.
+  switch-case-braces:
+    off: 'Taste: both forms run the same, so a finding is a rewrite with no bug behind it.'
+  switch-case-break-position:
+    off: 'Taste: both forms run the same, so a finding is a rewrite with no bug behind it.'
+  text-encoding-identifier-case:
+    off: '`utf8` and `utf-8` are the same label to Node and the Encoding standard; the rule''s fix also rewrites an HTML `charset`, whose value the HTML standard spells `utf-8`.'
+  throw-new-error:
+    off: '`Error()` and `new Error()` build the same object.'

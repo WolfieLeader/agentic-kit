@@ -36,6 +36,10 @@ jobs:
           go build -o "$RUNNER_TEMP/tools/bin/kit" ./cmd/kit
           go build -o "$RUNNER_TEMP/tools/bin/kit-vet" ./kits/go/analyzers/cmd/kit-vet
           go build -o "$RUNNER_TEMP/tools/bin/deadcode" golang.org/x/tools/cmd/deadcode
+      # The TypeScript kit's tests run the tools it pins, from this folder.
+      - name: Install the TypeScript tools
+        run: pnpm install --frozen-lockfile
+        working-directory: kits/typescript/testdata/tools
       # The kit checks itself with the command a project runs.
       - name: Check
         run: kit check

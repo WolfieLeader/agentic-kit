@@ -5,7 +5,6 @@ import (
 	"encoding/json/v2"
 	"errors"
 	"fmt"
-	"os"
 	"regexp"
 	"slices"
 	"strings"
@@ -100,21 +99,6 @@ func skipPatterns(skips []kit.Skip) ([]*regexp.Regexp, error) {
 	}
 
 	return patterns, nil
-}
-
-// project reads the project's Go section, checked as kit sync checks it.
-func (c *checker) project() (*kit.Project, error) {
-	root, err := os.OpenRoot(c.module)
-	if err != nil {
-		return nil, fmt.Errorf("open the project folder: %w", err)
-	}
-
-	project, _, _, err := render(root)
-	if err = errors.Join(err, root.Close()); err != nil {
-		return nil, err
-	}
-
-	return project, nil
 }
 
 // testEvent is a line of go test -json: a test event (`go doc test2json`), or

@@ -1,7 +1,7 @@
 #!/bin/sh
 # Checks the two tool lists.
 #
-#   sh tools/check.sh             the lists agree with each other and with the Go kit's pins
+#   sh tools/check.sh             the lists agree with each other and with the kits' pins
 #   sh tools/check.sh installed   every tool is on PATH and answers
 #   sh tools/check.sh installed <folder>   and is the one in that folder
 set -eu
@@ -76,6 +76,14 @@ rows | awk -F "$tab" '$1 == "go" { print $2 }' | sort -u | grep -q "^go$go_relea
 	fail "tools.tsv does not pin a Go $go_release release, which kits/go/decisions.yaml targets"
 [ "$(rows | awk -F "$tab" '$1 == "golangci-lint" { print $2 }' | sort -u)" = "$lint" ] ||
 	fail "tools.tsv does not pin golangci-lint $lint, which kits/go/decisions.yaml pins"
+
+# The TypeScript kit pins the same Node.js and pnpm.
+ts_kit="$here/../kits/typescript/toolchain.yaml"
+for tool in node pnpm; do
+	want="v$(sed -n "s/^$tool: \(.*\)$/\1/p" "$ts_kit")"
+	[ "$(rows | awk -F "$tab" -v n="$tool" '$1 == n { print $2 }' | sort -u)" = "$want" ] ||
+		fail "tools.tsv does not pin $tool $want, which kits/typescript/toolchain.yaml pins"
+done
 
 # macos.sh installs each direct tool at the release tools.tsv pins, once per architecture.
 direct="$(sed -n 's/^# direct: \(.*\)$/\1/p' "$here/Brewfile")"

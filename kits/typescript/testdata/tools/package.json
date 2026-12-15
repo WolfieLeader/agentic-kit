@@ -1,0 +1,18 @@
+{
+  "name": "kit-test-tools",
+  "private": true,
+  "description": "The tools the TypeScript kit pins, installed for the tests that run them.",
+  "type": "module",
+  "dependencies": {
+    "@effect/tsgo": "0.78.0",
+    "@effect/vitest": "4.2.1",
+    "@types/node": "26.6.12",
+    "effect": "4.2.1",
+    "oxfmt": "0.83.0",
+    "oxlint": "1.98.0",
+    "tsrs": "7.1.0-rc.4",
+    "vitest": "5.1.2",
+    "zod": "4.6.7"
+  },
+  "packageManager": "pnpm@12.29.0"
+}

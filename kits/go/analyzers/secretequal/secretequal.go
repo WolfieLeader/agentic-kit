@@ -4,8 +4,15 @@
 // crypto/subtle.ConstantTimeCompare and hmac.Equal take the same time for any
 // input of a given length.
 //
-// A secret is text or bytes held in a name that says so: it holds one of
-// secretWords. A comparison with a constant is not reported.
+// A secret is text or bytes held in a name that says so. The name is cut into
+// words at underscores and at case changes (apiToken, auth_token, HMACKey), and
+// one word must be one of secretWords, or "api" followed by "key". A word
+// that only contains a secret word does not count, so plurals (formatTokens,
+// maxTokens) and other words (tokenizer) are not secrets. Two cases of a secret
+// word are not secrets either: a token after page, next or continuation is a
+// pagination cursor (nextPageToken, NextToken), and a secret word followed by
+// name, type, kind or id labels a secret without holding it (secretName,
+// tokenType). A comparison with a constant is not reported.
 package secretequal
 
 import (
@@ -14,6 +21,7 @@ import (
 	"go/types"
 	"slices"
 	"strings"
+	"unicode"
 
 	"golang.org/x/tools/go/analysis"
 	"golang.org/x/tools/go/analysis/passes/inspect"
@@ -22,8 +30,14 @@ import (
 	"github.com/WolfieLeader/agentic-kit/kits/go/analyzers/internal/typeutil"
 )
 
-// secretWords are the parts of a name, in lower case, that mark a secret.
+// secretWords are the words of a name, in lower case, that mark a secret.
 var secretWords = []string{"secret", "token", "password", "passwd", "signature", "hmac", "apikey"}
+
+// cursorWords before "token" make it a pagination cursor, which is no secret.
+var cursorWords = []string{"page", "next", "continuation"}
+
+// labelWords after a secret word make the name a label of the secret.
+var labelWords = []string{"name", "type", "kind", "id"}
 
 // Analyzer reports secrets compared in variable time.
 var Analyzer = &analysis.Analyzer{
@@ -118,7 +132,62 @@ func secretName(pass *analysis.Pass, e ast.Expr) bool {
 		return secretName(pass, e.Fun)
 	}
 
-	lower := strings.ToLower(name)
+	return secretWordsIn(words(name))
+}
 
-	return slices.ContainsFunc(secretWords, func(word string) bool { return strings.Contains(lower, word) })
+// secretWordsIn says whether the words of a name mark a secret.
+func secretWordsIn(ws []string) bool {
+	for i, w := range ws {
+		next := i + 1
+		if w == "api" && next < len(ws) && ws[next] == "key" {
+			w, next = "apikey", next+1
+		}
+
+		if !slices.Contains(secretWords, w) {
+			continue
+		}
+
+		if w == "token" && i > 0 && slices.Contains(cursorWords, ws[i-1]) {
+			continue
+		}
+
+		if next < len(ws) && slices.Contains(labelWords, ws[next]) {
+			continue
+		}
+
+		return true
+	}
+
+	return false
+}
+
+// words cuts a Go name into lower-case words at underscores and case changes:
+// apiToken is api, token; HMACKey is hmac, key; sha256Sum is sha256, sum.
+func words(name string) []string {
+	var (
+		ws    []string
+		start int
+	)
+
+	runes := []rune(name)
+	for i, r := range runes {
+		switch {
+		case r == '_':
+			if i > start {
+				ws = append(ws, strings.ToLower(string(runes[start:i])))
+			}
+
+			start = i + 1
+		case i > start && unicode.IsUpper(r) &&
+			(!unicode.IsUpper(runes[i-1]) || i+1 < len(runes) && unicode.IsLower(runes[i+1])):
+			ws = append(ws, strings.ToLower(string(runes[start:i])))
+			start = i
+		}
+	}
+
+	if start < len(runes) {
+		ws = append(ws, strings.ToLower(string(runes[start:])))
+	}
+
+	return ws
 }

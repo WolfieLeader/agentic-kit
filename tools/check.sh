@@ -26,8 +26,16 @@ if [ "${1:-}" = installed ]; then
 		[ "$name" = ripgrep ] && bin=rg
 		[ "$name" = typos-cli ] && bin=typos
 
-		# Most tools answer --version; go answers version.
-		if ! "$bin" --version >/dev/null 2>&1 && ! "$bin" version >/dev/null 2>&1; then
+		# Most tools answer --version; go answers version. kubeconform answers
+		# -v alone (pkg/config/config.go:102 at v0.8.0) and reads any other word
+		# as a file to validate.
+		if [ "$name" = kubeconform ]; then
+			probe=-v
+		else
+			probe=--version
+		fi
+
+		if ! "$bin" "$probe" >/dev/null 2>&1 && ! "$bin" version >/dev/null 2>&1; then
 			fail "$bin is not installed or does not run"
 		elif [ -n "${2:-}" ] && [ "$(command -v "$bin")" != "$2/$bin" ]; then
 			fail "$bin runs from $(command -v "$bin"), not from $2"

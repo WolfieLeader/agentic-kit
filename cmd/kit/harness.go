@@ -20,36 +20,53 @@ import (
 var goLockfiles = []string{"**/go.mod", "**/go.sum"}
 
 // syncHarness writes the agent harness, or with check compares it with the
-// files in the folder. The harness belongs to a repository, so it is written
-// only at the top of one. It runs the kit with go tool, so only next to a
-// go.mod; without one, syncGo has said so.
+// files in the folder.
 func syncHarness(root *os.Root, check bool, out io.Writer) error {
-	if _, err := root.Stat(".git"); errors.Is(err, fs.ErrNotExist) {
+	p, err := harnessProject(root)
+	if errors.Is(err, errNoHarness) {
 		return nil
+	}
+
+	if err != nil {
+		return err
+	}
+
+	return harness.Sync(root, p, check, out)
+}
+
+// errNoHarness says that the project folder gets no harness.
+var errNoHarness = errors.New("no harness here: the harness goes at the top of a repository with a go.mod")
+
+// harnessProject returns what the harness is rendered from, or errNoHarness. The harness belongs to a repository, so it is
+// written only at the top of one. It runs the kit with go tool, so only next
+// to a go.mod; without one, syncGo has said so.
+func harnessProject(root *os.Root) (*harness.Project, error) {
+	if _, err := root.Stat(".git"); errors.Is(err, fs.ErrNotExist) {
+		return nil, errNoHarness
 	}
 
 	data, _, err := projectFile(root)
 	if err != nil {
-		return err
+		return nil, err
 	}
 
 	own, err := harness.ParseSection(data)
 	if err != nil {
-		return err
+		return nil, err
 	}
 
 	project, _, err := goModule(root)
 	if errors.Is(err, errNoGoModule) {
-		return nil
+		return nil, errNoHarness
 	}
 
 	if err != nil {
-		return err
+		return nil, err
 	}
 
 	k, err := kit.Built()
 	if err != nil {
-		return fmt.Errorf("load the kit: %w", err)
+		return nil, fmt.Errorf("load the kit: %w", err)
 	}
 
 	goKit := harness.Kit{Name: "Go", Lockfiles: goLockfiles, Servers: []harness.Server{harness.Gopls()}}
@@ -57,7 +74,7 @@ func syncHarness(root *os.Root, check bool, out io.Writer) error {
 		goKit.Picks = append(goKit.Picks, harness.Pick{Job: p.Job, Use: p.Use})
 	}
 
-	return harness.Sync(root, &harness.Project{Kits: []harness.Kit{goKit}, Own: own}, check, out)
+	return &harness.Project{Kits: []harness.Kit{goKit}, Own: own}, nil
 }
 
 // stopPayload is what Claude Code and Codex send a Stop hook on stdin

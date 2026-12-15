@@ -147,6 +147,45 @@
           }
         ]
       }
+    ],
+    "UserPromptSubmit": [
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "go",
+            "args": [
+              "-C",
+              "${CLAUDE_PROJECT_DIR}",
+              "tool",
+              "kit",
+              "hook-prompt"
+            ],
+            "timeout": 10,
+            "onFailure": "continue"
+          }
+        ]
+      }
+    ],
+    "SessionStart": [
+      {
+        "matcher": "compact",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "go",
+            "args": [
+              "-C",
+              "${CLAUDE_PROJECT_DIR}",
+              "tool",
+              "kit",
+              "hook-compact"
+            ],
+            "timeout": 10,
+            "onFailure": "continue"
+          }
+        ]
+      }
     ]
   }
 }

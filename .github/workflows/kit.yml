@@ -3,9 +3,11 @@
 name: Kit
 
 # The one status the branch rules require. No paths filter: a required
-# check that does not run leaves the pull request waiting forever.
+# check that does not run leaves the pull request waiting forever. A label
+# or a new description runs it again, for the pull request's contract.
 on:
   pull_request:
+    types: [opened, synchronize, reopened, edited, labeled, unlabeled]
   merge_group:
   push:
     branches: [main]
@@ -22,25 +24,45 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 30
     permissions:
-      contents: read
+      contents: read # the repository, to check it
+      actions: read # the passing runs of this workflow, for their trees
+      checks: read # the checks of a stacked pull request's base commit
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
+          # A pull request's own commit, whose tree a later run can reuse.
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
           persist-credentials: false
-          # The secret scan reads every commit.
+          # The secret scan reads every commit, and the contract diffs
+          # against the base.
           fetch-depth: 0
-      # Only to run go: the next step installs the Go that tools.tsv pins.
+      # Only to run go: the tools step installs the Go that tools.tsv pins.
       - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:
           go-version-file: go.mod
           cache: false
+      - name: Pull request contract
+        if: github.event_name == 'pull_request'
+        run: go tool kit ci contract
+      - name: Stacked base
+        if: github.event_name == 'pull_request'
+        run: go tool kit ci base
+        env:
+          GH_TOKEN: ${{ github.token }}
+      - name: Same tree checked
+        id: tree
+        run: go tool kit ci tree
+        env:
+          GH_TOKEN: ${{ github.token }}
       # The tools the kit runs, each at the release and sha256 its
       # tools/tools.tsv pins, from the kit's module at the version go.mod pins.
       - name: Install the tools
+        if: steps.tree.outputs.checked != 'true'
         run: |
           go mod download github.com/WolfieLeader/agentic-kit
           dir="$(go list -m -f '{{.Dir}}' github.com/WolfieLeader/agentic-kit)"
           PREFIX="$RUNNER_TEMP/tools" sh "$dir/tools/ubuntu.sh"
           echo "$RUNNER_TEMP/tools/bin" >> "$GITHUB_PATH"
       - name: Check
+        if: steps.tree.outputs.checked != 'true'
         run: go tool kit check

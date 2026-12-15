@@ -35,6 +35,7 @@ The repository is one Go module and runs the kit on itself: the kit's commands a
 - When `agent-guard` blocks a command, do what its message says instead. Rewording a command until the guard lets it pass is not a fix.
 - When a stop hands back a failing `kit check`, fix the cause, or say plainly that the check is red and why you stop.
 - Commits: Conventional Commits, no AI attribution, never on `main`. The `commit-msg` hook checks them.
+- Pull requests: one into `main` has a line `Closes #<issue>` or `No issue: <why>`. One that changes a workflow, the agents' settings, `agentic-kit.yaml`, a lockfile or a migration needs the `critical` label, which the owner adds after reading it.
 
 ### Go picks
 

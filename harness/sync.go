@@ -27,7 +27,7 @@ var Tools = []string{KitModule + "/cmd/kit", KitModule + "/guard/cmd/agent-guard
 // hooks and workflows run the kit with go tool. Before that, Sync does
 // nothing.
 func Sync(root *os.Root, p *Project, check bool, out io.Writer) error {
-	if on, err := switchedOn(root); !on || err != nil {
+	if on, err := On(root); !on || err != nil {
 		return err
 	}
 
@@ -61,9 +61,9 @@ func Sync(root *os.Root, p *Project, check bool, out io.Writer) error {
 	return errors.Join(problems...)
 }
 
-// switchedOn reports whether the project's go.mod lists the kit as a tool,
+// On reports whether the project's go.mod lists the kit as a tool,
 // and fails when it lists the kit and not every other tool the harness runs.
-func switchedOn(root *os.Root) (bool, error) {
+func On(root *os.Root) (bool, error) {
 	data, err := root.ReadFile("go.mod")
 	if err != nil {
 		return false, fmt.Errorf("read go.mod: %w", err)
@@ -115,6 +115,10 @@ func syncFile(root *os.Root, f File, check bool, out io.Writer) error {
 
 	return write(root, f.Path, f.Data, out)
 }
+
+// Marked reports whether a file carries the kit's marker in its first two
+// lines: kit sync wrote it.
+func Marked(data []byte) bool { return marked(data) }
 
 // marked reports whether a file carries the kit's marker in its first two
 // lines.

@@ -33,22 +33,21 @@ var workflows = template.Must(template.New("").Delims("[[", "]]").Parse(`
 # [[ .Marker ]]
 [[ end ]]
 
-[[- define "steps" ]]    steps:
-      - uses: [[ .Checkout ]]
-        with:
-          persist-credentials: false
-[[- if .History ]]
-          # The secret scan reads every commit.
-          fetch-depth: 0
-[[- end ]]
-      # Only to run go: the next step installs the Go that tools.tsv pins.
+[[- define "setup-go" ]]
+      # Only to run go: the tools step installs the Go that tools.tsv pins.
       - uses: [[ .SetupGo ]]
         with:
           go-version-file: go.mod
           cache: false
+[[- end ]]
+
+[[- define "install" ]]
       # The tools the kit runs, each at the release and sha256 its
       # tools/tools.tsv pins, from the kit's module at the version go.mod pins.
       - name: Install the tools
+[[- if .Skippable ]]
+        if: steps.tree.outputs.checked != 'true'
+[[- end ]]
         run: |
           go mod download [[ .Module ]]
           dir="$(go list -m -f '{{.Dir}}' [[ .Module ]])"
@@ -61,9 +60,11 @@ var workflows = template.Must(template.New("").Delims("[[", "]]").Parse(`
 name: Kit
 
 # The one status the branch rules require. No paths filter: a required
-# check that does not run leaves the pull request waiting forever.
+# check that does not run leaves the pull request waiting forever. A label
+# or a new description runs it again, for the pull request's contract.
 on:
   pull_request:
+    types: [opened, synchronize, reopened, edited, labeled, unlabeled]
   merge_group:
   push:
     branches: [main]
@@ -80,9 +81,35 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 30
     permissions:
-      contents: read
-[[ template "steps" . ]]
+      contents: read # the repository, to check it
+      actions: read # the passing runs of this workflow, for their trees
+      checks: read # the checks of a stacked pull request's base commit
+    steps:
+      - uses: [[ .Checkout ]]
+        with:
+          # A pull request's own commit, whose tree a later run can reuse.
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
+          persist-credentials: false
+          # The secret scan reads every commit, and the contract diffs
+          # against the base.
+          fetch-depth: 0
+[[- template "setup-go" . ]]
+      - name: Pull request contract
+        if: github.event_name == 'pull_request'
+        run: go tool kit ci contract
+      - name: Stacked base
+        if: github.event_name == 'pull_request'
+        run: go tool kit ci base
+        env:
+          GH_TOKEN: ${{ github.token }}
+      - name: Same tree checked
+        id: tree
+        run: go tool kit ci tree
+        env:
+          GH_TOKEN: ${{ github.token }}
+[[- template "install" . ]]
       - name: Check
+        if: steps.tree.outputs.checked != 'true'
         run: go tool kit check
 [[ end ]]
 
@@ -91,8 +118,8 @@ jobs:
 name: Audit
 
 # The checks that ask the network: their answer changes when a vulnerability
-# database does, so they run every day and when a dependency changes, not as
-# a required check.
+# database or an MCP server does, so they run every day and when a
+# dependency changes, not as a required check.
 on:
   schedule:
     - cron: "17 5 * * *"
@@ -116,7 +143,12 @@ jobs:
     timeout-minutes: 30
     permissions:
       contents: read
-[[ template "steps" . ]]
+    steps:
+      - uses: [[ .Checkout ]]
+        with:
+          persist-credentials: false
+[[- template "setup-go" . ]]
+[[- template "install" . ]]
       - name: Audit
         run: go tool kit audit
 [[ end ]]
@@ -124,8 +156,10 @@ jobs:
 
 type workflowData struct {
 	Marker, Checkout, SetupGo, Module, Job string
-	History                                bool
-	Paths                                  []string
+	// Skippable says that the steps after the tree step run only when no
+	// passing run checked the same tree.
+	Skippable bool
+	Paths     []string
 }
 
 func newWorkflowData() workflowData {
@@ -136,7 +170,7 @@ func newWorkflowData() workflowData {
 // and push to main.
 func checkData() workflowData {
 	data := newWorkflowData()
-	data.History = true
+	data.Skippable = true
 
 	return data
 }
@@ -192,11 +226,12 @@ type ruleItem struct {
 }
 
 type pullRequestRule struct {
-	Approvals        int  `json:"required_approving_review_count"`
-	DismissStale     bool `json:"dismiss_stale_reviews_on_push"`
-	CodeOwners       bool `json:"require_code_owner_review"`
-	LastPushApproval bool `json:"require_last_push_approval"`
-	ThreadResolution bool `json:"required_review_thread_resolution"`
+	MergeMethods     []string `json:"allowed_merge_methods"`
+	Approvals        int      `json:"required_approving_review_count"`
+	DismissStale     bool     `json:"dismiss_stale_reviews_on_push"`
+	CodeOwners       bool     `json:"require_code_owner_review"`
+	LastPushApproval bool     `json:"require_last_push_approval"`
+	ThreadResolution bool     `json:"required_review_thread_resolution"`
 }
 
 type statusRule struct {
@@ -225,7 +260,9 @@ func branchRules() ([]byte, error) {
 			{Type: "non_fast_forward"},
 			// No required approval: a project with one maintainer could not
 			// merge. The pull request is what runs the check.
-			{Type: "pull_request", Parameters: pullRequestRule{}},
+			// Merge only: the commits that passed the check land as they are,
+			// and the merge commit keeps the tree a passing run checked.
+			{Type: "pull_request", Parameters: pullRequestRule{MergeMethods: []string{"merge"}}},
 			{Type: "required_status_checks", Parameters: statusRule{
 				Checks: []statusCheck{{Context: CheckJob, IntegrationID: actionsApp}},
 			}},

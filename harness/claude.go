@@ -24,6 +24,13 @@ const (
 	kitTool   = "kit"
 	// stopCommand is the kit's Stop hook.
 	stopCommand = "hook-stop"
+	// promptCommand logs each prompt; compactCommand gives the prompts back
+	// after a compaction.
+	promptCommand  = "hook-prompt"
+	compactCommand = "hook-compact"
+	// promptTimeout is the budget in seconds of the prompt hooks. A prompt
+	// waits for its UserPromptSubmit hooks.
+	promptTimeout = 10
 
 	// guardTimeout is the guard's budget in seconds, as guard/README.md
 	// wires it: it walks at most 20,000 entries for a recursive search.
@@ -66,6 +73,8 @@ type claudeHooks struct {
 	PreToolUse           []hookGroup `json:"PreToolUse"`
 	PreSkillShellCommand []hookGroup `json:"PreSkillShellCommand"`
 	Stop                 []hookGroup `json:"Stop"`
+	UserPromptSubmit     []hookGroup `json:"UserPromptSubmit"`
+	SessionStart         []hookGroup `json:"SessionStart"`
 }
 
 type hookGroup struct {
@@ -120,6 +129,10 @@ func claudeSettings(p *Project) ([]byte, error) {
 			// A skill's injected commands skip PreToolUse.
 			PreSkillShellCommand: []hookGroup{{Matcher: "Bash|PowerShell", Hooks: guard}},
 			Stop:                 []hookGroup{{Hooks: []hook{claudeTool(stopTimeout, continueOnFailure, kitTool, stopCommand)}}},
+			// The compaction defense: each prompt is logged verbatim, and put
+			// back after a compaction. A failure never holds a prompt back.
+			UserPromptSubmit: []hookGroup{{Hooks: []hook{claudeTool(promptTimeout, continueOnFailure, kitTool, promptCommand)}}},
+			SessionStart:     []hookGroup{{Matcher: "compact", Hooks: []hook{claudeTool(promptTimeout, continueOnFailure, kitTool, compactCommand)}}},
 		},
 	}
 

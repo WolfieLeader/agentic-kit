@@ -1,7 +1,6 @@
 package harness
 
 import (
-	"bufio"
 	"bytes"
 	"encoding/json/v2"
 	"errors"
@@ -9,7 +8,6 @@ import (
 	"io"
 	"maps"
 	"os"
-	"os/exec"
 	"path/filepath"
 	"slices"
 	"strings"
@@ -169,7 +167,8 @@ func TestGoplsToolsAreDecided(t *testing.T) {
 	}
 }
 
-// TestGoplsToolsOnline starts the pinned gopls and asks it for its tools.
+// TestGoplsToolsOnline starts the pinned gopls and judges its tools as
+// kit audit does.
 func TestGoplsToolsOnline(t *testing.T) {
 	if os.Getenv("KIT_ONLINE") == "" {
 		t.Skip("needs the network: set KIT_ONLINE=1")
@@ -177,84 +176,14 @@ func TestGoplsToolsOnline(t *testing.T) {
 
 	gopls := Gopls()
 
-	cmd := exec.CommandContext(t.Context(), gopls.Command, gopls.Args...)
-	cmd.Dir = t.TempDir()
-
-	in, err := cmd.StdinPipe()
+	tools, err := ListTools(t.Context(), &gopls, t.TempDir())
 	if err != nil {
 		t.Fatal(err)
 	}
 
-	out, err := cmd.StdoutPipe()
-	if err != nil {
-		t.Fatal(err)
-	}
-
-	if err = cmd.Start(); err != nil {
-		t.Fatal(err)
-	}
-
-	t.Cleanup(func() {
-		if err := in.Close(); err != nil {
-			t.Error(err)
-		}
-
-		// The test's context ends before the clean-up, which kills gopls.
-		if err := cmd.Wait(); err != nil {
-			t.Logf("gopls: %v", err)
-		}
-	})
-
-	lines := bufio.NewScanner(out)
-	lines.Buffer(nil, 1<<20)
-
-	send := func(message string) {
-		if _, err := io.WriteString(in, message+"\n"); err != nil {
-			t.Fatal(err)
-		}
-	}
-
-	type message struct {
-		Result struct {
-			Instructions *string `json:"instructions"`
-			Tools        []struct {
-				Name string `json:"name"`
-			} `json:"tools"`
-		} `json:"result"`
-	}
-
-	answer := func() message {
-		if !lines.Scan() {
-			t.Fatalf("gopls said nothing: %v", lines.Err())
-		}
-
-		var m message
-		if err := json.Unmarshal(lines.Bytes(), &m, json.RejectUnknownMembers(false)); err != nil {
-			t.Fatal(err)
-		}
-
-		return m
-	}
-
-	send(`{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-06-18","capabilities":{},"clientInfo":{"name":"kit","version":"0"}}}`)
-
-	if init := answer(); init.Result.Instructions != nil {
-		t.Errorf("gopls sends instructions at start now: decide whether agents should read them")
-	}
-
-	send(`{"jsonrpc":"2.0","method":"notifications/initialized"}`)
-	send(`{"jsonrpc":"2.0","id":2,"method":"tools/list"}`)
-
-	var listed []string
-	for _, tool := range answer().Result.Tools {
-		listed = append(listed, tool.Name)
-	}
-
-	slices.Sort(listed)
-
-	if decided := gopls.Decided(); !slices.Equal(listed, decided) {
-		t.Errorf("gopls %s lists %v, and the kit decides %v: decide the new tools, and write the list to testdata/gopls-tools.txt",
-			GoplsVersion, listed, decided)
+	if problems := gopls.Judge(tools); len(problems) > 0 {
+		t.Errorf("gopls %s: decide the tools, and write their names to testdata/gopls-tools.txt:\n%s",
+			GoplsVersion, strings.Join(problems, "\n"))
 	}
 }
 

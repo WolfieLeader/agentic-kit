@@ -52,6 +52,7 @@ func steps() []step {
 		{"hidden text", true, (*checker).hiddenText},
 		{"actionlint", true, (*checker).workflows},
 		{"zizmor", true, (*checker).workflowAudit},
+		{"entrypoint", true, (*checker).entrypoint},
 		{"shellcheck", true, (*checker).shell},
 		{"shfmt", true, (*checker).shellFormat},
 		{"hadolint", true, (*checker).dockerfiles},
@@ -73,6 +74,7 @@ func auditSteps() []step {
 	return []step{
 		{"govulncheck", false, goOnly((*checker).dependencies)},
 		{"osv-scanner", false, (*checker).lockfiles},
+		{"mcp tools", false, (*checker).mcpTools},
 	}
 }
 

@@ -83,6 +83,11 @@ type Section struct {
 	// Budget caps the bytes of AGENTS.md and CLAUDE.md, which every agent
 	// reads on every turn. Zero means the kit's cap.
 	Budget int `yaml:"budget"`
+	// Servers are the project's own MCP servers.
+	Servers []OwnServer `yaml:"servers"`
+	// Critical are path patterns, on top of the kit's, of files whose change
+	// needs the critical label on the pull request.
+	Critical []string `yaml:"critical"`
 }
 
 // Allow is one permission rule that loosens the kit, with its reason.
@@ -138,6 +143,12 @@ func (s *Section) check() error {
 		problems = append(problems, fmt.Errorf("harness: budget is %d bytes, and must be between 1 and %d: Codex reads no more of AGENTS.md", s.Budget, codexDocLimit))
 	}
 
+	for _, c := range s.Critical {
+		if err := checkPattern(c); err != nil {
+			problems = append(problems, fmt.Errorf("harness: critical: %w", err))
+		}
+	}
+
 	return errors.Join(problems...)
 }
 
@@ -165,7 +176,7 @@ type File struct {
 
 // Render returns every file of the harness, in the order sync writes them.
 func Render(p *Project) ([]File, error) {
-	if err := p.Own.check(); err != nil {
+	if err := errors.Join(p.Own.check(), p.checkServers()); err != nil {
 		return nil, err
 	}
 
@@ -212,7 +223,12 @@ func Render(p *Project) ([]File, error) {
 	return append(files, File{Path: agentsFile, Data: agentsSection(p, Owned(files))}), nil
 }
 
-// servers returns the MCP servers of every kit the project uses.
+// Servers returns the MCP servers of every kit the project uses, then the
+// project's own.
+func (p *Project) Servers() []Server { return p.servers() }
+
+// servers returns the MCP servers of every kit the project uses, then the
+// project's own.
 func (p *Project) servers() []Server {
 	var all []Server
 
@@ -222,6 +238,10 @@ func (p *Project) servers() []Server {
 				all = append(all, s)
 			}
 		}
+	}
+
+	for i := range p.Own.Servers {
+		all = append(all, p.Own.Servers[i].server())
 	}
 
 	return all

@@ -32,7 +32,7 @@ func passing() map[string]string {
 		"skills/demo/SKILL.md": "---\nname: demo\ndescription: Example skill.\n---\n\n# Demo\n\nBody.\n",
 		".github/workflows/ci.yml": "name: CI\n\non:\n  pull_request:\n\npermissions:\n  contents: read\n\njobs:\n  test:\n    name: Test\n" +
 			"    runs-on: ubuntu-24.04\n    steps:\n      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1\n" +
-			"        with:\n          persist-credentials: false\n      - run: go test ./...\n",
+			"        with:\n          persist-credentials: false\n      - run: go tool kit check\n",
 		".github/dependabot.yml":   "version: 2\nupdates:\n  - package-ecosystem: gomod\n    directory: /\n    schedule:\n      interval: weekly\n    cooldown:\n      default-days: 7\n",
 		"build.sh":                 "#!/bin/sh\nset -eu\n\nif [ \"${1:-}\" = fast ]; then\n\tgo build ./...\nfi\n",
 		"Dockerfile":               "FROM scratch\nCOPY app /app\nENTRYPOINT [\"/app\"]\n",
@@ -231,7 +231,11 @@ func TestCheckFindsOneDefectPerTool(t *testing.T) {
 		{"zizmor", ".github/workflows/ci.yml", strings.Replace(workflow, "  contents: read\n", "  contents: write\n", 1)},
 		{"zizmor", ".github/workflows/ci.yml", strings.Replace(workflow, "    runs-on: ubuntu-24.04\n", "    runs-on: ubuntu-24.04\n    container:\n      image: golang:1.27\n", 1)},
 		{"zizmor", ".github/workflows/ci.yml", workflow + "        env:\n          TOKEN: ${{ secrets.DEPLOY_TOKEN }}\n"},
-		{"zizmor", ".github/workflows/ci.yml", strings.Replace(workflow, "run: go test ./...", "run: echo \"${{ github.sha }}\"", 1)},
+		{"zizmor", ".github/workflows/ci.yml", strings.Replace(workflow, "run: go tool kit check", "run: echo \"${{ github.sha }}\"", 1)},
+		{"entrypoint", ".github/workflows/ci.yml", strings.Replace(workflow, "run: go tool kit check", "run: go test ./...", 1)},
+		{"entrypoint", ".github/workflows/ci.yml", strings.Replace(workflow, "run: go tool kit check", "run: GOFLAGS=-race golangci-lint run", 1)},
+		{"entrypoint", ".github/workflows/ci.yml", strings.Replace(strings.Replace(workflow, "name: Test", "name: Check", 1),
+			"  pull_request:\n", "  pull_request:\n    paths: [\"**.go\"]\n", 1)},
 		{"zizmor", ".github/actions/setup/action.yml", "name: Setup\ndescription: Setup\nruns:\n  using: composite\n  steps:\n    - uses: actions/checkout@v4\n"},
 		{"zizmor", ".github/dependabot.yml", "version: 2\nupdates:\n  - package-ecosystem: gomod\n    directory: /\n    schedule:\n      interval: weekly\n"},
 		{"shellcheck", "build.sh", "#!/bin/sh\nset -eu\n\ngo build $1\n"},

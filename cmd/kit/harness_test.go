@@ -170,6 +170,29 @@ func TestHarnessHooksRun(t *testing.T) {
 			t.Errorf("%s: the block does not say why: %q", r.name, stderr.String())
 		}
 	}
+
+	// The compaction defense: a prompt logged by UserPromptSubmit comes back
+	// from SessionStart after a compaction.
+	for _, h := range []struct{ event, payload string }{
+		{"UserPromptSubmit", `{"session_id":"s1","prompt":"Merge only, never squash.","cwd":"` + below + `"}`},
+		{"SessionStart", `{"session_id":"s1","source":"compact","cwd":"` + below + `"}`},
+	} {
+		command := claude[h.event]
+
+		cmd := exec.CommandContext(t.Context(), filepath.Join(fake, "go"), command[1:]...)
+		cmd.Dir = below
+		cmd.Env = env
+		cmd.Stdin = strings.NewReader(h.payload)
+
+		said, err := cmd.CombinedOutput()
+		if err != nil {
+			t.Fatalf("%s: %v\n%s", h.event, err, said)
+		}
+
+		if h.event == "SessionStart" && !strings.Contains(string(said), "Merge only, never squash.") {
+			t.Errorf("SessionStart after a compaction gave back %q", said)
+		}
+	}
 }
 
 // claudeHooks returns the command of each hook event in the rendered

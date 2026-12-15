@@ -49,6 +49,8 @@ func agentsSection(p *Project, owned []string) []byte {
 	line("- When `agent-guard` blocks a command, do what its message says instead. Rewording a command until the guard lets it pass is not a fix.")
 	line("- When a stop hands back a failing `kit check`, fix the cause, or say plainly that the check is red and why you stop.")
 	line("- Commits: Conventional Commits, no AI attribution, never on `main`. The `commit-msg` hook checks them.")
+	line("- Pull requests: one into `main` has a line `Closes #<issue>` or `No issue: <why>`. " +
+		"One that changes a workflow, the agents' settings, `" + ProjectFile + "`, a lockfile or a migration needs the `" + CriticalLabel + "` label, which the owner adds after reading it.")
 
 	for _, k := range p.Kits {
 		if len(k.Picks) == 0 {

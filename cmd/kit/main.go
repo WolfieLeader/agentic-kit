@@ -28,6 +28,10 @@
 //	                   before a push
 //	kit findings       counts the Finding: trailers in the history, most
 //	                   repeated first; -classes lists the classes
+//	kit ci <step>      runs a step of the CI workflow kit sync writes:
+//	                   contract (the pull request's label and issue line),
+//	                   base (a stacked pull request's base passed), tree
+//	                   (a passing run already checked this tree)
 //	kit verify-binary  verifies a built Go binary's Go version, CGO, trimpath,
 //	                   race flag, and VCS cleanliness
 package main
@@ -50,7 +54,7 @@ import (
 	kit "github.com/WolfieLeader/agentic-kit/kits/go"
 )
 
-const usage = "usage: kit sync [-check] | kit check [-fast] [-quiet] | kit audit [-quiet] | kit fix | kit hooks | kit findings [-classes] | kit verify-binary [-allow-cgo] [-allow-dirty] <binary>"
+const usage = "usage: kit sync [-check] | kit check [-fast] [-quiet] | kit audit [-quiet] | kit fix | kit hooks | kit findings [-classes] | kit ci contract|base|tree | kit verify-binary [-allow-cgo] [-allow-dirty] <binary>"
 
 func main() {
 	if err := run(context.Background(), os.Args[1:], ".", os.Stdout); err != nil {
@@ -102,6 +106,12 @@ func run(ctx context.Context, args []string, dir string, out io.Writer) error {
 		return hookPrePush(ctx, dir, os.Stdin, out)
 	case "hook-stop":
 		return hookStop(ctx, dir, os.Stdin, out)
+	case "hook-prompt":
+		return hookPrompt(ctx, dir, os.Stdin)
+	case "hook-compact":
+		return hookCompact(ctx, dir, os.Stdin, out)
+	case "ci":
+		return ci(ctx, dir, args[1:], out)
 	default:
 		return errors.New(usage)
 	}

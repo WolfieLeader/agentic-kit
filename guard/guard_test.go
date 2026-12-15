@@ -454,7 +454,7 @@ func TestCheckFile(t *testing.T) {
 	t.Parallel()
 
 	f := newFixture(t)
-	feat := f.dirs["feat"]
+	feat, pub := f.dirs["feat"], f.dirs["pub"]
 
 	for _, tc := range []struct {
 		tool, path, glob string
@@ -472,6 +472,19 @@ func TestCheckFile(t *testing.T) {
 		{"Grep", feat, ".env*", false},
 		{"Grep", feat, "*.pem", false},
 		{"Grep", "", "**/.env", false},
+		{"Read", pub + "/.env.test", "", false},
+		{"Read", pub + "/.env.crypt", "", false},
+		{"Read", pub + "/local.pem", "", false},
+		{"Read", pub + "/bad.pem", "", false},
+		{"Read", pub + "/.env", "", false},
+		{"Grep", pub + "/staged.key", "", false},
+		{"Read", "../pub/.env.test", "", false},
+		{"Read", pub + "/.npmrc", "", true},
+		{"Read", pub + "/testdata/cert.pem", "", true},
+		{"Read", "../pub/.envrc", "", true},
+		{"Read", pub + "/good.pem", "", true},
+		{"NotebookRead", pub + "/prod.tfvars", "", true},
+		{"Grep", pub + "/testdata/.env", "", true},
 		{"Read", feat + "/.env.example", "", true},
 		{"Read", feat + "/src/main.go", "", true},
 		{"Read", "~/.ssh/id_ed25519.pub", "", true},

@@ -47,6 +47,8 @@ func TestMain(m *testing.M) {
 //   - out: a folder outside any repository, with a .env.
 //   - loops: a folder of symlink loops.
 //   - rfeat and rmain: the corpus repositories (testdata/fixture.md).
+//   - pub: a repository with commits, whose secret-named files are
+//     committed, changed since, staged only, untracked, ignored, or links.
 type fixture struct {
 	root, home, guard string
 	dirs              map[string]string
@@ -103,6 +105,7 @@ func newFixture(t testing.TB) *fixture {
 
 	f.dirs["rfeat"] = f.corpusRepo(t, "rfeat", "feat/login")
 	f.dirs["rmain"] = f.corpusRepo(t, "rmain", "main")
+	f.dirs["pub"] = f.pub(t)
 
 	return f
 }
@@ -241,6 +244,56 @@ func (f *fixture) corpusRepo(t testing.TB, name, branch string) string {
 	write(t, filepath.Join(dir, "src", "new.ts"), "export const y = 2\n")
 
 	return dir
+}
+
+// pub makes a repository with two commits. Committed and unchanged:
+// .npmrc, .envrc, prod.tfvars, testdata/cert.pem, testdata/.env, and the
+// links good.pem and docs/cert.pem to testdata/cert.pem. Changed since
+// the commit: .env.test. Committed through a clean filter, as git-crypt
+// commits a file, so the bytes on disk differ: .env.crypt. Staged only:
+// staged.key. Untracked: local.pem and keys/real.key, which the committed
+// link bad.pem points at. Ignored: .env. prod.tfvars changed in the
+// second commit.
+func (f *fixture) pub(t testing.TB) string {
+	t.Helper()
+
+	dir := filepath.Join(f.root, "pub")
+	gitRun(t, f.root, "init", "-q", "-b", "main", dir)
+	gitRun(t, dir, "config", "filter.upper.clean", "tr a-z A-Z")
+	gitRun(t, dir, "config", "filter.upper.smudge", "tr A-Z a-z")
+	writeAll(t, dir, map[string]string{
+		".gitignore":        "/.env\n",
+		".gitattributes":    ".env.crypt filter=upper\n",
+		".npmrc":            "registry=https://registry.npmjs.org/\n",
+		".envrc":            "use flake\n",
+		"prod.tfvars":       "region = \"us-east-1\"\n",
+		"testdata/cert.pem": "-----BEGIN CERTIFICATE-----\n",
+		"testdata/.env":     "PORT=3000\n",
+		".env.test":         "PORT=3000\n",
+		".env.crypt":        "api_token=not-a-real-token\n",
+	})
+	link(t, "testdata/cert.pem", filepath.Join(dir, "good.pem"))
+	link(t, "../testdata/cert.pem", filepath.Join(dir, "docs", "cert.pem"))
+	link(t, "keys/real.key", filepath.Join(dir, "bad.pem"))
+	gitRun(t, dir, "add", "-A")
+	commit(t, dir)
+	write(t, filepath.Join(dir, "prod.tfvars"), "region = \"eu-west-1\"\n")
+	gitRun(t, dir, "add", "prod.tfvars")
+	commit(t, dir)
+	writeAll(t, dir, map[string]string{
+		".env.test": fakeEnv, "staged.key": "not a real key\n", "local.pem": "not a real key\n",
+		"keys/real.key": "not a real key\n", ".env": fakeEnv,
+	})
+	gitRun(t, dir, "add", "staged.key")
+
+	return dir
+}
+
+// commit commits the index as a fixture author; the tests run with no
+// global git config.
+func commit(t testing.TB, dir string) {
+	t.Helper()
+	gitRun(t, dir, "-c", "user.name=fixture", "-c", "user.email=fixture@example.com", "commit", "-q", "-m", "fixture")
 }
 
 func gitRun(t testing.TB, dir string, args ...string) {

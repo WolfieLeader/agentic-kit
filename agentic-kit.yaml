@@ -5,6 +5,10 @@ go:
       text: ^G204
       path: ^cmd/kit/check\.go$
       why: kit check runs the project's tools. Each program is named by a constant in that file, and a file name is passed with ./ before it.
+    - linter: gosec
+      text: ^G204
+      path: ^guard/guard\.go$
+      why: agent-guard runs only git, with the subcommands its code names. A path or revision taken from the command comes after -- or --end-of-options, so git never reads it as an option.
     - linter: nilnil
       path: ^kits/go/analyzers/internal/typeutil/typeutil\.go$
       why: go/analysis requires Analyzer.Run to return (nil, nil) when Analyzer.ResultType is nil; returning a non-nil result fails analysis.Validate.

@@ -128,10 +128,9 @@ func oneLine(s string) string {
 
 // checker holds what one Check call knows.
 type checker struct {
-	// ls lists, relative to dir, the files git does not track and
-	// .gitignore does not list, or with tracked the files git tracks. It
-	// reports false when git fails, as outside a repository.
-	ls    func(dir string, tracked bool) ([]string, bool)
+	// git runs git in dir and returns its output, or false when it fails,
+	// as outside a repository.
+	git   func(dir string, args ...string) (string, bool)
 	home  string
 	start string
 	// grepSkips is Options.GrepSkipsIgnored.
@@ -151,31 +150,41 @@ type checker struct {
 	quiet, printing bool
 }
 
+// ls lists, relative to dir, the files git does not track and .gitignore
+// does not list, or with tracked the files git tracks. It reports false
+// when git fails, as outside a repository.
+func (c *checker) ls(dir string, tracked bool) ([]string, bool) {
+	args := []string{"ls-files", "-z", "--others", "--exclude-standard"}
+	if tracked {
+		args = args[:2]
+	}
+
+	out, ok := c.git(dir, args...)
+	if !ok {
+		return nil, false
+	}
+
+	return strings.Split(strings.TrimSuffix(out, "\x00"), "\x00"), true
+}
+
 func newChecker(ctx context.Context, opts Options) *checker {
 	c := &checker{
 		home: opts.Home, start: opts.Cwd, grepSkips: opts.GrepSkipsIgnored, piped: map[*syntax.Stmt]string{},
 		feeds: map[*syntax.Stmt]bool{},
 	}
-	c.ls = func(dir string, tracked bool) ([]string, bool) {
+	c.git = func(dir string, args ...string) (string, bool) {
 		gctx, cancel := context.WithTimeout(ctx, gitTimeout)
 		defer cancel()
 
 		// The index can name a core.fsmonitor hook that git runs when it
 		// reads the index (git-config(1) core.fsmonitor); the guard's own
 		// lookups run nothing.
-		cmd := exec.CommandContext(gctx, "git", "-c", "core.fsmonitor=false", "ls-files", "-z", "--others", "--exclude-standard")
-		if tracked {
-			cmd = exec.CommandContext(gctx, "git", "-c", "core.fsmonitor=false", "ls-files", "-z")
-		}
-
+		cmd := exec.CommandContext(gctx, "git", append([]string{"-c", "core.fsmonitor=false"}, args...)...)
 		cmd.Dir = dir
 
 		out, err := cmd.Output()
-		if err != nil {
-			return nil, false
-		}
 
-		return strings.Split(strings.TrimSuffix(string(out), "\x00"), "\x00"), true
+		return string(out), err == nil
 	}
 
 	if c.start == "" {

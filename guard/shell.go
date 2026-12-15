@@ -55,6 +55,9 @@ type word struct {
 	known bool
 	// pats are the glob patterns of the word the field came from.
 	pats []string
+	// lead is the literal text an unknown word starts with, before its
+	// first expansion: build/ in build/"$X".
+	lead string
 }
 
 // call is one simple command, as the rules see it.
@@ -476,7 +479,7 @@ func (c *checker) fields(w *syntax.Word) []word {
 	}
 
 	if !ok {
-		return []word{{s: source(w)}}
+		return []word{{s: source(w), lead: lead(w)}}
 	}
 
 	out := make([]word, len(pats))
@@ -501,6 +504,38 @@ func (c *checker) literal(w *syntax.Word) (string, bool) {
 	}
 
 	return s, true
+}
+
+// lead returns the literal text w starts with, up to its first expansion
+// or $'…' string.
+func lead(w *syntax.Word) string {
+	var b strings.Builder
+
+	for _, p := range w.Parts {
+		switch p := p.(type) {
+		case *syntax.Lit:
+			b.WriteString(p.Value)
+		case *syntax.SglQuoted:
+			if p.Dollar {
+				return b.String()
+			}
+
+			b.WriteString(p.Value)
+		case *syntax.DblQuoted:
+			for _, q := range p.Parts {
+				l, ok := q.(*syntax.Lit)
+				if !ok {
+					return b.String()
+				}
+
+				b.WriteString(l.Value)
+			}
+		default:
+			return b.String()
+		}
+	}
+
+	return b.String()
 }
 
 // hasGlob reports whether w holds an unquoted glob character.
@@ -584,7 +619,7 @@ func (c *checker) redirects(s *syntax.Stmt, k *call) error {
 		case r.Op == syntax.WordHdoc:
 			k.input, _ = c.literal(r.Word)
 		case r.Op == syntax.RdrIn || r.Op == syntax.RdrInOut:
-			if p, ok := c.literal(r.Word); ok && c.isSecret(k.dir, p) {
+			if p, ok := c.literal(r.Word); ok && c.unshared(k.dir, p) {
 				return deny(famSecrets, "reading %s, a secret file, puts its values in the output%s", p, readInstead)
 			}
 		}

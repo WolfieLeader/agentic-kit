@@ -115,6 +115,12 @@ func (c *checker) findExec(k *call, run, roots []word, narrowed bool) error {
 // files of the working directory or its parents.
 func (c *checker) rmTree(dir string, w word, narrowed bool) error {
 	if !w.known {
+		// An unknown end, as in build/"$X", stays in a named folder inside
+		// the working directory, which it deletes when it is empty.
+		if d, ok := under(w.lead); ok {
+			return c.rmPath(dir, w.s, d, false)
+		}
+
 		return deny(famRM, "cannot read the path %s a recursive delete removes; an empty variable can make it /, so name the path", w.s)
 	}
 
@@ -128,6 +134,21 @@ func (c *checker) rmTree(dir string, w word, narrowed bool) error {
 	}
 
 	return c.rmPath(dir, w.s, w.s, narrowed)
+}
+
+// under returns the folder that a path starting with lead stays in: its
+// part before the last /, when that is a plain relative path inside the
+// working directory, not it, and not in a .git folder. A glob, ~, a brace,
+// or a backslash in it fails, since the shell changes those.
+func under(lead string) (string, bool) {
+	i := strings.LastIndex(lead, "/")
+	if i < 0 || strings.ContainsAny(lead[:i], "*?[{~\\") {
+		return "", false
+	}
+
+	d := filepath.Clean(lead[:i])
+
+	return d, d != "." && filepath.IsLocal(d) && !slices.Contains(strings.Split(d, "/"), ".git")
 }
 
 func (c *checker) rmPath(dir, shown, p string, narrowed bool) error {

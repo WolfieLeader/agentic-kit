@@ -108,6 +108,48 @@ func (c *checker) isSecret(dir, p string) bool {
 	return secretPath(c.home, full) || secretPath(c.home, realPath(full))
 }
 
+// unshared reports whether p, relative to dir, is a secret file that not
+// everyone who has its repository already has: see shared.
+func (c *checker) unshared(dir, p string) bool {
+	return c.isSecret(dir, p) && !c.shared(dir, p)
+}
+
+// shared reports whether the file at p, relative to dir, holds after links
+// the bytes its repository's HEAD commits, which everyone who has the
+// repository already has. A change since the commit, a file that is only
+// staged, untracked, or ignored, and one a clean filter changes on its way
+// in, as git-crypt's does, fail; so does any path git cannot answer for.
+// hash-object --no-filters hashes the bytes on disk as they are
+// (git-hash-object(1)), and HEAD:./name names the committed file in the
+// folder git runs in (gitrevisions(7)).
+func (c *checker) shared(dir, p string) bool {
+	full := abs(dir, p)
+	if full == "" {
+		return false
+	}
+
+	d, name := filepath.Split(realPath(full))
+	head, committed := c.git(d, "rev-parse", "--verify", "--quiet", "--end-of-options", "HEAD:./"+name)
+	disk, read := c.git(d, "hash-object", "--no-filters", "--", name)
+
+	return committed && read && head == disk
+}
+
+// headBlob reports whether git's rev:path names the bytes HEAD commits at
+// path, as HEAD:.env does, and main:.env when main's .env is HEAD's. An
+// older commit, the index (:path), and a stash may hold others.
+func (c *checker) headBlob(dir, spec string) bool {
+	i := strings.Index(spec, ":")
+	if i < 0 || dir == "" {
+		return false
+	}
+
+	blob, ok := c.git(dir, "rev-parse", "--verify", "--quiet", "--end-of-options", spec)
+	head, committed := c.git(dir, "rev-parse", "--verify", "--quiet", "--end-of-options", "HEAD:"+spec[i+1:])
+
+	return ok && committed && blob == head
+}
+
 // picksSecrets reports whether a glob picks out secret files by name, such
 // as .env* or *.pem, rather than matching every file. With dots set, * also
 // matches a leading dot, as in ripgrep's globs.
@@ -180,17 +222,35 @@ func (c *checker) readsSecret(k *call) error {
 		}
 
 		// curl reads @file and name=@file, and git rev:path.
+		spec := s
 		s = s[strings.LastIndex(s, "@")+1:]
 		if name == "git" {
 			s = s[strings.Index(s, ":")+1:]
 		}
 
-		if c.isSecret(k.dir, s) || len(w.pats) > 0 && slices.Contains(w.pats, s) && picksSecrets(s, false) {
+		if c.printsSecret(name, k.dir, spec, s) || len(w.pats) > 0 && slices.Contains(w.pats, s) && picksSecrets(s, false) {
 			return deny(famSecrets, "%s reads %s, a secret file, and puts its values in the output%s", name, w.s, readInstead)
 		}
 	}
 
 	return nil
+}
+
+// printsSecret reports whether name puts the secret file s, relative to
+// dir, in the output; spec is the word as written, as git's rev:path. curl
+// sends the file elsewhere, and git can print versions other than the one
+// on disk, so only cat and the like may read a shared file.
+func (c *checker) printsSecret(name, dir, spec, s string) bool {
+	switch {
+	case !c.isSecret(dir, s):
+		return false
+	case name == "curl":
+		return true
+	case name == "git":
+		return !c.headBlob(dir, spec)
+	}
+
+	return !c.shared(dir, s)
 }
 
 // curlFiles returns the words of a curl command that send a file: @file
@@ -605,7 +665,7 @@ func (c *checker) fileTool(tool, p, glob string) error {
 		p = filepath.Join(c.home, p[2:])
 	}
 
-	if c.isSecret(c.start, p) {
+	if c.unshared(c.start, p) {
 		return deny(famSecrets, "%s of %s, a secret file, puts its values in the conversation%s", tool, p, readInstead)
 	}
 

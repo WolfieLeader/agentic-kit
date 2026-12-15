@@ -22,6 +22,7 @@ type Group struct {
 func checkLists() map[string]func(on, off []string) map[string]any {
 	return map[string]func(on, off []string) map[string]any{
 		"gocritic":    func(on, _ []string) map[string]any { return map[string]any{"disable-all": true, "enabled-checks": on} },
+		"godoclint":   func(on, _ []string) map[string]any { return map[string]any{"default": "none", "enable": on} },
 		"gosec":       func(on, _ []string) map[string]any { return map[string]any{"includes": on} },
 		"govet":       func(on, _ []string) map[string]any { return map[string]any{"disable-all": true, "enable": on} },
 		"modernize":   func(_, off []string) map[string]any { return map[string]any{"disable": off} },
@@ -36,7 +37,7 @@ func checkLists() map[string]func(on, off []string) map[string]any {
 // them.
 func otherLists() []string {
 	return []string{
-		"checks", "confidence", "disable", "disable-all", "disabled-checks", "disabled-tags", "enable", "enable-all",
+		"checks", "confidence", "default", "disable", "disable-all", "disabled-checks", "disabled-tags", "enable", "enable-all",
 		"enable-all-rules", "enable-default-rules", "enabled-checks", "enabled-tags", "excludes", "includes", "severity",
 	}
 }

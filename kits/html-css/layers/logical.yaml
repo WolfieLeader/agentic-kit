@@ -1,0 +1,2 @@
+layer: logical
+why: For a project that ships right-to-left or vertical text, where a physical property, unit or keyword lays out the wrong side; it turns on the three layout-mapping rules.

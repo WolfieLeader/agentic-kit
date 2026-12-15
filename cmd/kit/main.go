@@ -2,15 +2,20 @@
 //
 // A project describes its use of the kits in agentic-kit.yaml, one section per
 // kit: for the Go kit, next to its go.mod, its role, the choices it takes, and
-// its exceptions. The checks that are not about one language (secrets,
+// its exceptions; for the TypeScript kit, next to the root package.json, its
+// layers and exceptions. The checks that are not about one language (secrets,
 // spelling, links, Markdown, skills, workflows, shell, Dockerfiles, Makefiles,
 // migrations, Protocol Buffers) read the whole repository, with or without a
 // go.mod. Run from the project's folder:
 //
-//	kit sync           writes .golangci.yml, and at the top of a repository
-//	                   the agent harness: Claude Code's and Codex's settings
-//	                   and hooks, .mcp.json, the kit's section of AGENTS.md,
-//	                   the CI workflows, and the branch rules
+//	kit sync           writes .golangci.yml, for TypeScript .oxlintrc.json,
+//	                   .oxfmtrc.json and tsconfig.kit.json, and when
+//	                   agentic-kit.yaml at the top of the repository has a
+//	                   harness section, the agent harness there: Claude
+//	                   Code's and Codex's settings and hooks, .mcp.json, the
+//	                   kit's section of AGENTS.md, the CI workflows, and the
+//	                   branch rules; and it installs the kit the agent hooks
+//	                   run in git's common folder
 //	kit sync -check    fails when a file is not what sync would write,
 //	                   when a directive goes around agentic-kit.yaml,
 //	                   or when golangci-lint skips code that agentic-kit.yaml
@@ -24,14 +29,21 @@
 //	                   vulnerabilities in the dependencies
 //	kit fix            syncs .golangci.yml and applies safe mechanical fixes
 //	kit hooks          writes git hooks: check -fast before a commit,
-//	                   commit-msg hygiene, and protected-branch + full check
-//	                   before a push
+//	                   commit-msg hygiene, protected-branch + full check
+//	                   before a push, and a fresh install of the kit the
+//	                   agent hooks run after a checkout, merge or rebase;
+//	                   it installs that kit too
+//	kit guard          the agent guard, as the agent hooks run it
 //	kit findings       counts the Finding: trailers in the history, most
 //	                   repeated first; -classes lists the classes
 //	kit ci <step>      runs a step of the CI workflow kit sync writes:
-//	                   contract (the pull request's label and issue line),
-//	                   base (a stacked pull request's base passed), tree
-//	                   (a passing run already checked this tree)
+//	                   contract (the critical label), base (a stacked pull
+//	                   request's base passed), tree (a passing run already
+//	                   checked this tree)
+//	kit eval run       runs the two-arm evals of instruction lines and
+//	                   skills: it calls the model, so it is a manual lane
+//	kit eval verify    refuses an eval result that is malformed, expired,
+//	                   stale, or missing an arm
 //	kit verify-binary  verifies a built Go binary's Go version, CGO, trimpath,
 //	                   race flag, and VCS cleanliness
 package main
@@ -49,14 +61,22 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"time"
 
+	guardhook "github.com/WolfieLeader/agentic-kit/guard/hook"
 	"github.com/WolfieLeader/agentic-kit/harness"
 	kit "github.com/WolfieLeader/agentic-kit/kits/go"
+	hc "github.com/WolfieLeader/agentic-kit/kits/html-css"
 )
 
-const usage = "usage: kit sync [-check] | kit check [-fast] [-quiet] | kit audit [-quiet] | kit fix | kit hooks | kit findings [-classes] | kit ci contract|base|tree | kit verify-binary [-allow-cgo] [-allow-dirty] <binary>"
+const usage = "usage: kit sync [-check] | kit check [-fast] [-quiet] | kit audit [-quiet] | kit fix | kit hooks | kit findings [-classes] | kit ci contract|base|tree | kit eval run|verify | kit verify-binary [-allow-cgo] [-allow-dirty] <binary>"
 
 func main() {
+	// The guard answers with its exit code: 2 blocks the agent's call.
+	if len(os.Args) > 1 && os.Args[1] == "guard" {
+		os.Exit(guardhook.Run(context.Background(), os.Args[2:], os.Stdin, os.Stderr))
+	}
+
 	if err := run(context.Background(), os.Args[1:], ".", os.Stdout); err != nil {
 		fmt.Fprintln(os.Stderr, "kit:", err)
 		os.Exit(1)
@@ -106,12 +126,12 @@ func run(ctx context.Context, args []string, dir string, out io.Writer) error {
 		return hookPrePush(ctx, dir, os.Stdin, out)
 	case "hook-stop":
 		return hookStop(ctx, dir, os.Stdin, out)
-	case "hook-prompt":
-		return hookPrompt(ctx, dir, os.Stdin)
-	case "hook-compact":
-		return hookCompact(ctx, dir, os.Stdin, out)
+	case "hook-install":
+		return hookInstall(ctx, dir, out)
 	case "ci":
 		return ci(ctx, dir, args[1:], out)
+	case "eval":
+		return evalCommand(ctx, args[1:], dir, out)
 	default:
 		return errors.New(usage)
 	}
@@ -133,29 +153,68 @@ func run(ctx context.Context, args []string, dir string, out io.Writer) error {
 		return findingCounts(ctx, dir, *classesFlag, out)
 	}
 
+	return sync(ctx, dir, *checkFlag, out)
+}
+
+// sync writes what every kit in use renders, and the agent harness at the
+// top of the repository, or with check compares them with the files.
+func sync(ctx context.Context, dir string, check bool, out io.Writer) error {
 	root, err := os.OpenRoot(dir)
 	if err != nil {
 		return fmt.Errorf("open the project folder: %w", err)
 	}
 
-	return errors.Join(sync(root, *checkFlag, out), root.Close())
-}
-
-// sync writes what every kit in use renders, and the agent harness, or with
-// check compares them with the files in the folder.
-func sync(root *os.Root, check bool, out io.Writer) error {
-	return errors.Join(syncGo(root, check, out), syncHarness(root, check, out))
-}
-
-// syncGo renders the project's configuration and writes it, or with check
-// compares it with the one in the folder and reads the code for directives
-// that go around the project file.
-func syncGo(root *os.Root, check bool, out io.Writer) error {
-	project, want, modulePath, err := render(root)
-	if errors.Is(err, errNoGoModule) {
-		return say(out, "no go.mod here: the Go kit has nothing to write\n")
+	// Every kit reads the file; one error says it is missing.
+	if _, _, err = projectFile(root); err != nil {
+		return errors.Join(err, root.Close())
 	}
 
+	return errors.Join(syncKits(root, check, out), syncTerraform(root, check, out), syncHarness(ctx, dir, check, out), root.Close())
+}
+
+// syncKits renders the configuration of each kit the project uses and
+// writes it, or with check compares it with the one in the folder.
+func syncKits(root *os.Root, check bool, out io.Writer) error {
+	_, keys, err := projectFile(root)
+	if err != nil {
+		return err
+	}
+
+	typescript, htmlCSS := slices.Contains(keys, "typescript"), slices.Contains(keys, hc.Section)
+
+	err = syncGo(root, check, out)
+	if errors.Is(err, errNoGoModule) {
+		err = nil
+		if !typescript && !htmlCSS {
+			err = say(out, "no go.mod here: the Go kit has nothing to write\n")
+		}
+	}
+
+	if typescript {
+		err = errors.Join(err, syncTypeScript(root, check, out))
+	}
+
+	if htmlCSS {
+		err = errors.Join(err, syncHTMLCSS(root, typescript, check, out))
+	}
+
+	return err
+}
+
+// syncGo renders the Go kit's configuration and writes it, or with check
+// compares it with the one in the folder and reads the code for directives
+// that go around the project file. Without a go.mod it returns errNoGoModule.
+func syncGo(root *os.Root, check bool, out io.Writer) error {
+	// An exception for a new release ends when the release is old enough.
+	// Only a plain sync removes it, so the check gives the same answer
+	// every day.
+	if !check {
+		if err := removeEnded(root, time.Now(), out); err != nil {
+			return err
+		}
+	}
+
+	project, want, modulePath, err := render(root)
 	if err != nil {
 		return err
 	}
@@ -250,9 +309,10 @@ func render(root *os.Root) (*kit.Project, []byte, string, error) {
 		return nil, nil, "", fmt.Errorf("load the kit: %w", err)
 	}
 
-	config, err := k.Config(project)
+	module := parseModulePath(modData)
+	config, err := k.Config(project, module)
 
-	return project, config, parseModulePath(modData), err
+	return project, config, module, err
 }
 
 // parseModulePath returns the module path from a go.mod file, or "".

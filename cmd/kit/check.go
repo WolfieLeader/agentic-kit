@@ -19,6 +19,7 @@ import (
 	"strings"
 	"time"
 
+	actions "github.com/WolfieLeader/agentic-kit/kits/github-actions"
 	kit "github.com/WolfieLeader/agentic-kit/kits/go"
 	"go.yaml.in/yaml/v4"
 )
@@ -44,14 +45,27 @@ func steps() []step {
 		{"modules", true, (*checker).modules},
 		{"golangci-lint", true, goOnly((*checker).lint)},
 		{"kit-vet", true, goOnly((*checker).vet)},
+		{"test files", true, goOnly((*checker).testFiles)},
+		{"architecture", true, goOnly((*checker).architecture)},
+		{"deadcode", false, goOnly((*checker).deadCode)},
+		{"typescript toolchain", true, tsOnly((*checker).tsToolchain)},
+		{"oxfmt", true, tsOnly((*checker).oxfmt)},
+		{"oxlint", true, tsOnly((*checker).oxlint)},
+		{"type check", true, tsOnly((*checker).typeCheck)},
+		{"html-css toolchain", true, htmlOnly((*checker).htmlToolchain)},
+		{"html-css format", true, htmlOnly((*checker).htmlFormat)},
+		{"stylelint", true, htmlOnly((*checker).stylelint)},
+		{"html-validate", true, htmlOnly((*checker).htmlValidate)},
 		{"gitleaks", true, (*checker).secrets},
 		{"typos", true, (*checker).spelling},
 		{"lychee", true, (*checker).links},
 		{"rumdl", true, (*checker).markdown},
 		{"skills", true, (*checker).skills},
+		{"eval results", true, (*checker).evalResults},
 		{"hidden text", true, (*checker).hiddenText},
 		{"actionlint", true, (*checker).workflows},
 		{"zizmor", true, (*checker).workflowAudit},
+		{"github actions", true, (*checker).workflowChecks},
 		{"entrypoint", true, (*checker).entrypoint},
 		{"shellcheck", true, (*checker).shell},
 		{"shfmt", true, (*checker).shellFormat},
@@ -61,9 +75,15 @@ func steps() []step {
 		{"migration history", true, (*checker).migrationHistory},
 		{"sqlc", true, (*checker).sqlQueries},
 		{"buf", true, (*checker).protos},
+		{"kubernetes", true, (*checker).manifests},
+		{"terraform checks", true, terraformOnly((*checker).terraformChecks)},
+		{"terraform fmt", true, terraformOnly((*checker).terraformFormat)},
+		{"tflint", true, terraformOnly((*checker).tflint)},
+		{"terraform validate", false, terraformOnly((*checker).terraformValidate)},
 		{"go mod tidy", false, goOnly((*checker).tidy)},
 		{"go generate", false, goOnly((*checker).generated)},
 		{"go test", false, goOnly((*checker).tests)},
+		{"vitest", false, tsOnly((*checker).vitest)},
 	}
 }
 
@@ -74,6 +94,9 @@ func auditSteps() []step {
 	return []step{
 		{"govulncheck", false, goOnly((*checker).dependencies)},
 		{"osv-scanner", false, (*checker).lockfiles},
+		{"zizmor online", false, (*checker).workflowAuditOnline},
+		{"terraform init", false, terraformOnly((*checker).terraformInit)},
+		{"release age", false, goOnly((*checker).releaseAge)},
 		{"mcp tools", false, (*checker).mcpTools},
 	}
 }
@@ -82,6 +105,9 @@ func fixSteps() []step {
 	return []step{
 		{"kit sync", true, (*checker).syncConfig},
 		{"golangci-lint", true, goOnly((*checker).lintFix)},
+		{"oxlint", true, tsOnly((*checker).oxlintFix)},
+		{"oxfmt", true, tsOnly((*checker).oxfmtFix)},
+		{"html-css format", true, htmlOnly((*checker).htmlFormatFix)},
 		{"shfmt", true, (*checker).shellFix},
 		{"buf", true, (*checker).protosFix},
 		{"rumdl", true, (*checker).markdownFix},
@@ -92,6 +118,12 @@ func fixSteps() []step {
 type inapplicable string
 
 func (s inapplicable) Error() string { return string(s) }
+
+// note is what a step returns when it passed and has something to say, such
+// as an exception that has ended on its own.
+type note string
+
+func (n note) Error() string { return string(n) }
 
 // goOnly runs a step of the Go kit in a folder with a go.mod, and skips it
 // in any other.
@@ -205,12 +237,21 @@ func (c *checker) run(ctx context.Context, chosen []step, out io.Writer) error {
 	for _, s := range chosen {
 		err := s.run(c, ctx)
 
-		var nothing inapplicable
+		var (
+			nothing inapplicable
+			noted   note
+		)
 
 		switch {
 		case errors.As(err, &nothing):
 			if !c.quiet {
 				err = say(out, "skip  %s: %s\n", s.name, nothing)
+			} else {
+				err = nil
+			}
+		case errors.As(err, &noted):
+			if !c.quiet {
+				err = say(out, "note  %s\n%s\n", s.name, indent(string(noted)))
 			} else {
 				err = nil
 			}
@@ -605,12 +646,18 @@ func installed(name string) error {
 //     repository's zizmor.yml (crates/zizmor/src/cli.rs:252).
 //   - SHELLCHECK_OPTS: shellcheck v0.12.0 takes options from it, -e among
 //     them (shellcheck.hs:202), and actionlint runs shellcheck too.
+//   - TF_CLI_ARGS and TF_CLI_ARGS_<command> add flags to every Terraform and
+//     OpenTofu command, TF_DATA_DIR and TF_CLI_CONFIG_FILE move what they
+//     read, TERRAFORM_CONFIG is the old name of the latter, and
+//     TFLINT_CONFIG_FILE and TFLINT_PLUGIN_DIR do the same for TFLint
+//     v0.66.0 (docs/user-guide/environment_variables.md).
 func overrides(variable string) bool {
 	name, _, _ := strings.Cut(variable, "=")
 
 	return name == "GOFLAGS" || name == "SHELLCHECK_OPTS" ||
 		strings.HasPrefix(name, "GOLANGCI_") && name != "GOLANGCI_LINT_CACHE" ||
-		strings.HasPrefix(name, "HADOLINT_") || strings.HasPrefix(name, "ZIZMOR_")
+		strings.HasPrefix(name, "HADOLINT_") || strings.HasPrefix(name, "ZIZMOR_") ||
+		strings.HasPrefix(name, "TF_") || strings.HasPrefix(name, "TOFU_") || strings.HasPrefix(name, "TFLINT_") || name == "TERRAFORM_CONFIG"
 }
 
 // execute runs a command in dir with input and the environment added to the
@@ -673,6 +720,12 @@ func (c *checker) matched(match func(string) bool) []string {
 
 // over runs a tool on the files that match, or skips when none does.
 func (c *checker) over(ctx context.Context, what string, match func(string) bool, name string, args ...string) error {
+	return c.overFrom(ctx, what, match, "", name, args...)
+}
+
+// overFrom is over for a tool that reads input, such as the kit's default
+// settings when the step names noSettings.
+func (c *checker) overFrom(ctx context.Context, what string, match func(string) bool, input, name string, args ...string) error {
 	files := c.matched(match)
 	if len(files) == 0 {
 		return inapplicable("the repository has no " + what)
@@ -683,13 +736,15 @@ func (c *checker) over(ctx context.Context, what string, match func(string) bool
 		files[i] = "./" + file
 	}
 
-	return tool(ctx, c.repo, name, append(args, files...)...)
+	_, err := outputFrom(ctx, c.repo, input, name, append(args, files...)...)
+
+	return err
 }
 
 // noSettings is what a step names as a tool's settings file when the
-// repository has none: the step writes settings that set nothing on the
-// tool's standard input. A tool that finds no file of the project goes on to
-// one of the user's, outside the repository.
+// repository has none: the step writes the kit's default settings, or none, on
+// the tool's standard input. A tool that finds no file of the project goes on
+// to one of the user's, outside the repository.
 const noSettings = "/dev/stdin"
 
 // topFile returns the first of the names that is a file at the top of the
@@ -704,21 +759,12 @@ func (c *checker) topFile(names ...string) string {
 	return ""
 }
 
-func (c *checker) synced(context.Context) error {
-	return c.runSync(true)
+func (c *checker) synced(ctx context.Context) error {
+	return sync(ctx, c.module, true, io.Discard)
 }
 
-func (c *checker) syncConfig(context.Context) error {
-	return c.runSync(false)
-}
-
-func (c *checker) runSync(checkOnly bool) error {
-	root, err := os.OpenRoot(c.module)
-	if err != nil {
-		return fmt.Errorf("open the project folder: %w", err)
-	}
-
-	return errors.Join(sync(root, checkOnly, io.Discard), root.Close())
+func (c *checker) syncConfig(ctx context.Context) error {
+	return sync(ctx, c.module, false, io.Discard)
 }
 
 // modules finds the Go modules of the repository that no run of the checks
@@ -815,17 +861,21 @@ func (c *checker) vet(ctx context.Context) error {
 		command = []string{"kit-vet", "./..."}
 	}
 
-	tags, err := c.buildTags()
+	project, err := c.project()
 	if err != nil {
 		return err
 	}
 
+	// Some analyzers skip what a role does on purpose, such as a cli that
+	// catches only SIGINT. An environment variable, not a flag: a kit-vet
+	// pinned at an older release ignores it instead of failing.
+	env := []string{roleEnv + "=" + project.Role}
+
 	// kit-vet takes -tags and does nothing with it (x/tools v0.54.0,
 	// go/analysis/internal/analysisflags/flags.go:86). The go command it
 	// loads the packages with takes the tags from GOFLAGS.
-	var env []string
-	if tags != "" {
-		env = []string{"GOFLAGS=-tags=" + tags}
+	if len(project.Tags) > 0 {
+		env = append(env, "GOFLAGS=-tags="+strings.Join(project.Tags, ","))
 	}
 
 	stdout, stderr, err := execute(ctx, c.module, "", env, command[0], command[1:]...)
@@ -836,19 +886,33 @@ func (c *checker) vet(ctx context.Context) error {
 	return nil
 }
 
+// roleEnv names the variable that tells kit-vet the project's role
+// (analyzers.RoleEnv; TestVetPassesTheRole fails when the two differ).
+const roleEnv = "AGENTIC_KIT_ROLE"
+
 // buildTags returns the project's build tags, as -tags takes them.
 func (c *checker) buildTags() (string, error) {
-	root, err := os.OpenRoot(c.module)
+	project, err := c.project()
 	if err != nil {
-		return "", fmt.Errorf("open the project folder: %w", err)
-	}
-
-	project, _, _, err := render(root)
-	if err = errors.Join(err, root.Close()); err != nil {
 		return "", err
 	}
 
 	return strings.Join(project.Tags, ","), nil
+}
+
+// project reads the project's agentic-kit.yaml.
+func (c *checker) project() (*kit.Project, error) {
+	root, err := os.OpenRoot(c.module)
+	if err != nil {
+		return nil, fmt.Errorf("open the project folder: %w", err)
+	}
+
+	project, _, _, err := render(root)
+	if err = errors.Join(err, root.Close()); err != nil {
+		return nil, err
+	}
+
+	return project, nil
 }
 
 func (c *checker) hasGoModTool(name string) bool {
@@ -936,9 +1000,12 @@ func (c *checker) secrets(ctx context.Context) error {
 	return nil
 }
 
-// spelling hands typos the list of files: by itself it walks the folder and
-// leaves out every file and folder whose name begins with a dot. With
-// --force-exclude the project's typos.toml still takes files out.
+// spelling hands typos the prose files: by itself it walks the folder and
+// leaves out every file and folder whose name begins with a dot. Code is left
+// out: what typos reports there is mostly encoded data and fixtures that
+// misspell on purpose, and fixing those breaks them, while a typo in a name or
+// a comment is no bug. With --force-exclude the project's typos.toml still
+// takes files out.
 //
 // For each file, typos v1.53.0 reads the settings of the nearest folder above
 // it with a typos.toml, _typos.toml or .typos.toml, or a Cargo.toml or
@@ -947,49 +1014,30 @@ func (c *checker) secrets(ctx context.Context) error {
 // replace the repository's for its files. With --isolated it reads none of
 // them, and the step names the file at the top.
 func (c *checker) spelling(ctx context.Context) error {
+	files := c.matched(prose)
+	if len(files) == 0 {
+		return inapplicable("the repository has no Markdown or text file")
+	}
+
 	args := []string{"--format", "brief", "--force-exclude", "--isolated", "--file-list", "-"}
 	if config := c.topFile("typos.toml", "_typos.toml", ".typos.toml", "Cargo.toml", "pyproject.toml"); config != "" {
 		args = append(args, "--config", config)
 	}
 
-	_, err := outputFrom(ctx, c.repo, strings.Join(c.files, "\n"), "typos", args...)
+	_, err := outputFrom(ctx, c.repo, strings.Join(files, "\n"), "typos", args...)
 
 	return err
 }
 
-func workflow(file string) bool {
-	ext := path.Ext(file)
-
-	return path.Dir(file) == ".github/workflows" && (ext == ".yml" || ext == ".yaml")
-}
-
-func action(file string) bool {
-	base := path.Base(file)
-
-	return strings.HasPrefix(file, ".github/actions/") && (base == "action.yml" || base == "action.yaml")
-}
-
-func githubAction(file string) bool {
-	return workflow(file) || action(file)
-}
-
-// zizmorInput is a file zizmor audits: a workflow, a composite action, or the
-// Dependabot configuration, whose updates need a cooldown.
-func zizmorInput(file string) bool {
-	return githubAction(file) || file == ".github/dependabot.yml" || file == ".github/dependabot.yaml"
-}
-
-func (c *checker) workflows(ctx context.Context) error {
-	// actionlint v1.7.12 checks the scripts of the workflows with
-	// shellcheck, and leaves them unchecked when it is not on PATH
-	// (linter.go:574).
-	if len(c.matched(workflow)) > 0 {
-		if err := installed("shellcheck"); err != nil {
-			return fmt.Errorf("actionlint checks the scripts of the workflows with shellcheck: %w", err)
-		}
+// prose matches the files people read as text: Markdown, plain text and the
+// other documentation formats.
+func prose(file string) bool {
+	switch path.Ext(file) {
+	case ".md", ".mdx", ".markdown", ".txt", ".rst", ".adoc":
+		return true
 	}
 
-	return c.over(ctx, "workflow", workflow, "actionlint", "-no-color")
+	return false
 }
 
 // shellExtensions make a file a shell script: shfmt's (mvdan.cc/sh/v3 v3.15.0,
@@ -1123,7 +1171,7 @@ func (c *checker) shell(ctx context.Context) error {
 	}
 
 	// A run step's disable directive turns checks off as a script's does.
-	problems = append(problems, c.judgeLines(c.matched(action), shellcheckIgnore))
+	problems = append(problems, c.judgeLines(c.matched(actions.Action), shellcheckIgnore))
 
 	for _, step := range steps {
 		problems = append(problems, step.check(ctx, c.repo))
@@ -1173,7 +1221,7 @@ type actionStep struct {
 // refuses an action.yml, zizmor runs no shellcheck, and shfmt finds no script
 // in YAML.
 func (c *checker) actionSteps() ([]actionStep, error) {
-	files := c.matched(action)
+	files := c.matched(actions.Action)
 	if len(files) == 0 {
 		return nil, nil
 	}
@@ -1438,10 +1486,20 @@ func makefile(file string) bool {
 
 // makefiles runs checkmake with checkmake.ini at the top of the repository
 // alone: without one it reads $HOME/checkmake.ini (cmd/checkmake/main.go,
-// v0.3.2).
+// v0.3.2), so the step gives it checkmakeDefaults instead.
 func (c *checker) makefiles(ctx context.Context) error {
-	return c.over(ctx, "Makefile", makefile, "checkmake", "--config", cmp.Or(c.topFile("checkmake.ini"), noSettings))
+	if config := c.topFile("checkmake.ini"); config != "" {
+		return c.over(ctx, "Makefile", makefile, "checkmake", "--config", config)
+	}
+
+	return c.overFrom(ctx, "Makefile", makefile, checkmakeDefaults, "checkmake", "--config", noSettings)
 }
+
+// checkmakeDefaults turns off the two rules whose fix makes a Makefile worse:
+// minphony asks for all, clean and test targets a project may not have, and
+// maxbodylength cuts a recipe up at five lines. checkmake v0.3.2 skips a rule
+// whose settings say disabled = true (validator/validator.go:29).
+const checkmakeDefaults = "[minphony]\ndisabled = true\n\n[maxbodylength]\ndisabled = true\n"
 
 func markdownFile(file string) bool {
 	return path.Ext(file) == ".md"
@@ -1731,104 +1789,6 @@ func (c *checker) snapshot(ctx context.Context) (map[string]content, error) {
 	return files, root.Close()
 }
 
-// testZone is the local time zone the tests run in: 12:45 or 13:45 ahead of
-// UTC, so a test that reads local time as UTC, or as whole hours, fails on
-// every machine and not only on one abroad.
-const testZone = "Pacific/Chatham"
-
-// tests runs the tests in testZone, and fails a package whose tests did not
-// run. When a TestMain returns without calling m.Run, the test binary exits
-// with the code only m.Run sets, still 0 (go1.27.5,
-// src/cmd/go/internal/load/test.go:884), and go test reports ok. The events
-// of -json show whether a test ran.
-func (c *checker) tests(ctx context.Context) error {
-	stdout, stderr, err := execute(ctx, c.module, "", nil, "go", "test", "-json", "-race", "-count=1", "-shuffle=on", "-exec", "env TZ="+testZone, "./...")
-	text, unrun := readTests(stdout)
-
-	var problems []error
-
-	if err != nil {
-		problems = append(problems, failure(text, stderr, err))
-	}
-
-	for _, pkg := range unrun {
-		problems = append(problems, fmt.Errorf("%s: its TestMain returned before m.Run, so its tests did not run: call m.Run on every path through TestMain", pkg))
-	}
-
-	return errors.Join(problems...)
-}
-
-// testEvent is a line of go test -json: a test event (`go doc test2json`), or
-// a build event, which names its package in ImportPath (`go help buildjson`).
-type testEvent struct {
-	Action  string `json:"Action"`
-	Package string `json:"Package"`
-	Test    string `json:"Test"`
-	Output  string `json:"Output"`
-}
-
-// noTestsToRun is the line m.Run prints when it finds no test to run
-// (go1.27.5, src/testing/testing.go:2607). go test looks for the same line
-// (src/cmd/go/internal/test/test.go:1395).
-const noTestsToRun = "testing: warning: no tests to run\n"
-
-// readTests reads the events of go test -json. It returns the text plain go
-// test prints: the output of a test that failed, everything a package that
-// failed printed, the last line of every other package, and the build's
-// output. It also returns the packages that passed without running m.Run: no
-// test ran, and m.Run did not say it found none.
-func readTests(stream string) (string, []string) {
-	type key struct{ pkg, test string }
-
-	var (
-		events []testEvent
-		failed = map[key]bool{}
-		ran    = map[string]bool{}
-		last   = map[string]int{}
-		passed []string
-	)
-
-	for line := range strings.Lines(stream) {
-		var e testEvent
-		if json.Unmarshal([]byte(line), &e) != nil {
-			e = testEvent{Action: "output", Output: line}
-		}
-
-		switch {
-		case e.Action == "run", e.Output == noTestsToRun:
-			ran[e.Package] = true
-		case e.Action == "fail":
-			failed[key{e.Package, e.Test}] = true
-		case e.Action == "pass" && e.Test == "":
-			passed = append(passed, e.Package)
-		}
-
-		if e.Test == "" && e.Output != "" {
-			last[e.Package] = len(events)
-		}
-
-		events = append(events, e)
-	}
-
-	var text strings.Builder
-
-	for i, e := range events {
-		if e.Package == "" || failed[key{e.Package, e.Test}] || e.Test == "" && last[e.Package] == i {
-			text.WriteString(e.Output)
-		}
-	}
-
-	var unrun []string
-
-	for _, pkg := range passed {
-		if !ran[pkg] {
-			unrun = append(unrun, pkg)
-		}
-	}
-
-	return text.String(), unrun
-}
-
 // osvLockfiles are the lockfiles and manifests osv-scanner v2.7.1 reads by
 // name (docs/supported_languages_and_lockfiles.md:48-62), less go.mod:
 // govulncheck owns Go, and reports only what the code can reach.
@@ -1853,7 +1813,9 @@ func (c *checker) lockfiles(ctx context.Context) error {
 		return inapplicable("the repository has no lockfile osv-scanner reads, other than go.mod")
 	}
 
-	args := []string{"scan", "source", "--format=table"}
+	// Empty settings override every osv-scanner.toml, whose ignores would lift
+	// findings outside agentic-kit.yaml (pkg/osvscanner/osvscanner.go:179 at v2.7.1).
+	args := []string{"scan", "source", "--format=table", "--config", noSettings}
 	for _, file := range files {
 		args = append(args, "--lockfile=./"+file)
 	}

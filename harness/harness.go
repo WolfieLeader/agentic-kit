@@ -3,8 +3,10 @@
 // kits need, a section of AGENTS.md, the CI workflows, and the branch rules.
 // kit sync writes them, and kit sync -check fails when one differs.
 //
-// The kit owns each file whole, or one marked section of AGENTS.md, and
-// nothing else. A project changes them only through the harness section of
+// The kit owns each file whole, or one marked section of AGENTS.md, or in
+// .claude/settings.json and .mcp.json the entries a manifest in the file
+// counts and names; the rest of those two is the project's. A project
+// changes the kit's part only through the harness section of
 // agentic-kit.yaml. A file the kit did not write is never overwritten.
 package harness
 
@@ -13,6 +15,8 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"path"
+	"path/filepath"
 	"regexp"
 	"slices"
 	"strings"
@@ -27,6 +31,10 @@ const (
 	// file, the value of the first key of a JSON file, the opening comment
 	// of the AGENTS.md section.
 	Marker = "Written by kit sync from " + ProjectFile + ". Do not edit: change " + ProjectFile + " and run `go tool kit sync`."
+	// MergeMarker marks a file the kit writes entries into, and the project
+	// may too: the value of its first key.
+	MergeMarker = "Written by kit sync from " + ProjectFile + ", in part: the entries that \"" + manifestKey + "\" counts and names are the kit's. " +
+		"Change those in " + ProjectFile + " and run `go tool kit sync`. Add the project's own after the kit's."
 	// markedBy is the start of Marker that every version of the kit writes,
 	// so a later kit knows an earlier kit's file.
 	markedBy = "Written by kit sync"
@@ -61,6 +69,9 @@ type Kit struct {
 	Lockfiles []string
 	// Servers are the MCP servers the kit gives agents.
 	Servers []Server
+	// Node says the kit runs npm tools from the project's node_modules, so
+	// CI installs the lockfile at the top of the repository first.
+	Node bool
 }
 
 // Pick is one job and what the project uses for it.
@@ -88,6 +99,10 @@ type Section struct {
 	// Critical are path patterns, on top of the kit's, of files whose change
 	// needs the critical label on the pull request.
 	Critical []string `yaml:"critical"`
+	// Pnpm are folders, from the top of the repository, where CI runs
+	// pnpm install --frozen-lockfile before kit check, besides the top
+	// itself when a kit runs npm tools.
+	Pnpm []string `yaml:"pnpm"`
 }
 
 // Allow is one permission rule that loosens the kit, with its reason.
@@ -136,6 +151,12 @@ func (s *Section) check() error {
 
 		if !sentence(a.Why) {
 			problems = append(problems, fmt.Errorf("harness: allow %q: why must be one sentence that ends with a period", a.Rule))
+		}
+	}
+
+	for _, p := range s.Pnpm {
+		if !filepath.IsLocal(p) || p != path.Clean(p) {
+			problems = append(problems, fmt.Errorf("harness: pnpm: %q is not a folder below the top of the repository, written with / and no ./ or ..", p))
 		}
 	}
 
@@ -190,16 +211,16 @@ func Render(p *Project) ([]File, error) {
 		{Path: codexConfigFile, Data: codexConfig(p)},
 	}
 
-	if servers := p.servers(); len(servers) > 0 {
-		mcp, mcpErr := mcpConfig(servers)
-		if mcpErr != nil {
-			return nil, mcpErr
-		}
-
-		files = append(files, File{Path: mcpFile, Data: mcp})
+	// With no server of the kit's, .mcp.json is written only to take the
+	// kit's old entries out.
+	mcp, err := mcpConfig(p.servers())
+	if err != nil {
+		return nil, err
 	}
 
-	check, err := execute("check", checkData())
+	files = append(files, File{Path: mcpFile, Data: mcp})
+
+	check, err := execute("check", checkData(p))
 	if err != nil {
 		return nil, err
 	}
@@ -252,7 +273,7 @@ func Owned(files []File) []string {
 	var paths []string
 
 	for _, f := range files {
-		if f.Path != agentsFile {
+		if f.Path != agentsFile && !shared(f.Path) {
 			paths = append(paths, f.Path)
 		}
 	}

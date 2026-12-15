@@ -326,6 +326,12 @@ picks:
     use: the testing package, with t.Cleanup and subtests
     why: testify's README says its suite package does not support parallel tests.
     imports: [github.com/stretchr/testify/suite]
+  - id: goroutine-leaks
+    job: Find the goroutines a test leaves running
+    use: go.uber.org/goleak, with goleak.VerifyTestMain in TestMain
+    why: goleak checks every package's goroutines after its tests in one TestMain line, and kit check requires it where a package starts one; leaktest has had no release since v1.3.0 in 2018 and is called in each test.
+    imports: [github.com/fortytw2/leaktest]
+    keep: [go.uber.org/goleak]
 
   # Calls.
   - id: print-builtin

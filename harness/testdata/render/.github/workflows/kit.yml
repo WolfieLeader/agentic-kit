@@ -4,10 +4,10 @@ name: Kit
 
 # The one status the branch rules require. No paths filter: a required
 # check that does not run leaves the pull request waiting forever. A label
-# or a new description runs it again, for the pull request's contract.
+# runs it again, for the critical label.
 on:
   pull_request:
-    types: [opened, synchronize, reopened, edited, labeled, unlabeled]
+    types: [opened, synchronize, reopened, labeled, unlabeled]
   merge_group:
   push:
     branches: [main]

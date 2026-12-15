@@ -4,10 +4,10 @@ name: Kit
 
 # The one status the branch rules require. No paths filter: a required
 # check that does not run leaves the pull request waiting forever. A label
-# or a new description runs it again, for the pull request's contract.
+# runs it again, for the critical label.
 on:
   pull_request:
-    types: [opened, synchronize, reopened, edited, labeled, unlabeled]
+    types: [opened, synchronize, reopened, labeled, unlabeled]
   merge_group:
   push:
     branches: [main]
@@ -63,6 +63,16 @@ jobs:
           dir="$(go list -m -f '{{.Dir}}' github.com/WolfieLeader/agentic-kit)"
           PREFIX="$RUNNER_TEMP/tools" sh "$dir/tools/ubuntu.sh"
           echo "$RUNNER_TEMP/tools/bin" >> "$GITHUB_PATH"
+      # The npm tools the kits run, at the versions the lockfile pins.
+      - name: Install the npm tools in kits/typescript/testdata/tools
+        if: steps.tree.outputs.checked != 'true'
+        run: pnpm install --frozen-lockfile
+        working-directory: kits/typescript/testdata/tools
+      # The npm tools the kits run, at the versions the lockfile pins.
+      - name: Install the npm tools in kits/html-css/testdata/tools
+        if: steps.tree.outputs.checked != 'true'
+        run: pnpm install --frozen-lockfile
+        working-directory: kits/html-css/testdata/tools
       - name: Check
         if: steps.tree.outputs.checked != 'true'
         run: go tool kit check

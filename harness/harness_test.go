@@ -6,6 +6,7 @@ import (
 	"errors"
 	"flag"
 	"io"
+	"io/fs"
 	"maps"
 	"os"
 	"path/filepath"
@@ -199,6 +200,11 @@ func TestParseSection(t *testing.T) {
 		{"bad rule", "harness:\n  deny: [\"read files\"]\n", "not a permission rule"},
 		{"no why", "harness:\n  allow:\n    - rule: Bash(make)\n", "why must be one sentence"},
 		{"budget past Codex", "harness:\n  budget: 40000\n", "budget"},
+		{"pnpm folders", "harness:\n  pnpm: [web, kits/ts/testdata/tools]\n", ""},
+		{"pnpm above the top", "harness:\n  pnpm: [../web]\n", "not a folder below the top"},
+		{"pnpm absolute", "harness:\n  pnpm: [/srv/web]\n", "not a folder below the top"},
+		{"pnpm not clean", "harness:\n  pnpm: [./web]\n", "not a folder below the top"},
+		{"pnpm empty", "harness:\n  pnpm: [\"\"]\n", "not a folder below the top"},
 	} {
 		t.Run(c.name, func(t *testing.T) {
 			t.Parallel()
@@ -215,15 +221,66 @@ func TestParseSection(t *testing.T) {
 	}
 }
 
-// folder makes a project folder at the top of a repository, whose go.mod
-// lists the tools.
+// TestCheckInstallsNpmTools: the check workflow installs the lockfile at the
+// top when a kit runs npm tools, then each folder the project names, once
+// each; with neither it runs no pnpm.
+func TestCheckInstallsNpmTools(t *testing.T) {
+	t.Parallel()
+
+	install := "run: pnpm install --frozen-lockfile\n        working-directory: "
+
+	for _, c := range []struct {
+		name string
+		kits []Kit
+		pnpm []string
+		want []string
+	}{
+		{"none", []Kit{{Name: "Go"}}, nil, nil},
+		{"a node kit", []Kit{{Name: "Go"}, {Name: "TypeScript", Node: true}}, nil, []string{"."}},
+		{"folders", []Kit{{Name: "Go"}}, []string{"web", "tools"}, []string{"web", "tools"}},
+		{"both, once each", []Kit{{Name: "TypeScript", Node: true}, {Name: "HTML and CSS", Node: true}}, []string{".", "web"}, []string{".", "web"}},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			t.Parallel()
+
+			files, err := Render(&Project{Kits: c.kits, Own: Section{Pnpm: c.pnpm}})
+			if err != nil {
+				t.Fatal(err)
+			}
+
+			i := slices.IndexFunc(files, func(f File) bool { return f.Path == checkWorkflowFile })
+			check := string(files[i].Data)
+
+			var got []string
+
+			for rest := check; ; {
+				_, after, ok := strings.Cut(rest, install)
+				if !ok {
+					break
+				}
+
+				dir, tail, _ := strings.Cut(after, "\n")
+				got, rest = append(got, dir), tail
+			}
+
+			if !slices.Equal(got, c.want) {
+				t.Errorf("installs in %q, want %q", got, c.want)
+			}
+
+			if c.want != nil && strings.Index(check, install) > strings.Index(check, "run: go tool kit check") {
+				t.Error("pnpm install runs after kit check")
+			}
+		})
+	}
+}
+
+// folder makes a project folder at the top of a repository.
 func folder(t *testing.T, files map[string]string) *os.Root {
 	t.Helper()
 
 	dir := t.TempDir()
 	all := map[string]string{
 		".git/HEAD": "ref: refs/heads/main\n",
-		"go.mod":    "module example.com/app\n\ngo 1.27.0\n\ntool (\n\t" + strings.Join(Tools, "\n\t") + "\n)\n",
 	}
 
 	maps.Copy(all, files)
@@ -311,24 +368,177 @@ func TestSyncWritesThenChecks(t *testing.T) {
 	}
 }
 
-// TestSyncRefusesFilesItDidNotWrite: a workflow or a settings file the
-// project wrote stays as it is, and sync says where its content goes.
+// TestSyncRefusesFilesItDidNotWrite: a Codex configuration or a workflow
+// the project wrote stays as it is.
 func TestSyncRefusesFilesItDidNotWrite(t *testing.T) {
 	t.Parallel()
 
-	own := "{\n  \"permissions\": {\"allow\": [\"Bash(*)\"]}\n}\n"
-	root := folder(t, map[string]string{claudeSettingsFile: own})
+	own := "model = \"o3\"\n"
+	root := folder(t, map[string]string{codexConfigFile: own})
 
 	for _, check := range []bool{false, true} {
 		err := Sync(root, project(), check, io.Discard)
-		if err == nil || !strings.Contains(err.Error(), claudeSettingsFile+" was not written by kit sync") ||
-			!strings.Contains(err.Error(), "harness section of "+ProjectFile) {
+		if err == nil || !strings.Contains(err.Error(), codexConfigFile+" was not written by kit sync") {
 			t.Errorf("check %v: %v", check, err)
 		}
 	}
 
-	if got := read(t, root, claudeSettingsFile); got != own {
+	if got := read(t, root, codexConfigFile); got != own {
 		t.Errorf("sync changed the project's file to %q", got)
+	}
+}
+
+// TestSyncWritesNothingWhenAFileFails: one file sync cannot write leaves
+// every file as it was.
+func TestSyncWritesNothingWhenAFileFails(t *testing.T) {
+	t.Parallel()
+
+	root := folder(t, map[string]string{codexConfigFile: "model = \"o3\"\n", agentsFile: "# App\n"})
+
+	if err := Sync(root, project(), false, io.Discard); err == nil {
+		t.Fatal("sync wrote over a file it did not write")
+	}
+
+	for _, name := range []string{claudeSettingsFile, mcpFile, claudeMD, checkWorkflowFile} {
+		if _, err := root.Stat(name); !errors.Is(err, fs.ErrNotExist) {
+			t.Errorf("sync wrote %s: %v", name, err)
+		}
+	}
+
+	if got := read(t, root, agentsFile); got != "# App\n" {
+		t.Errorf("sync wrote AGENTS.md: %q", got)
+	}
+}
+
+// TestSyncKeepsTheProjectsEntries: the project's own keys, permission
+// rules, hooks and MCP servers stay in the files the kit writes into; the
+// kit owns only the entries its manifest counts or names. A second sync
+// changes nothing, a hand edit of the kit's entries fails the check, and
+// an entry the project drops from the harness section leaves the file.
+func TestSyncKeepsTheProjectsEntries(t *testing.T) {
+	t.Parallel()
+
+	settings := `{
+  "env": {"API_URL": "http://localhost:8080"},
+  "permissions": {"allow": ["Bash(make test)"], "defaultMode": "acceptEdits"},
+  "hooks": {
+    "PreToolUse": [{"matcher": "Write", "hooks": [{"type": "command", "command": "./lint.sh"}]}],
+    "SessionStart": [{"hooks": [{"type": "command", "command": "./hello.sh"}]}]
+  }
+}
+`
+	servers := `{"mcpServers": {"db": {"command": "db-mcp", "args": []}}}`
+
+	root := folder(t, map[string]string{claudeSettingsFile: settings, mcpFile: servers})
+	p := project()
+	p.Own.Deny = []string{"Read(./private/**)"}
+
+	if err := Sync(root, p, false, io.Discard); err != nil {
+		t.Fatalf("sync: %v", err)
+	}
+
+	got := read(t, root, claudeSettingsFile)
+	for _, want := range []string{`"API_URL"`, `"Bash(make test)"`, `"acceptEdits"`, `"./lint.sh"`, `"./hello.sh"`, `"Read(./private/**)"`, KitBinary, `"//kit"`} {
+		if !strings.Contains(got, want) {
+			t.Errorf("%s lacks %s:\n%s", claudeSettingsFile, want, got)
+		}
+	}
+
+	if got := read(t, root, mcpFile); !strings.Contains(got, `"db-mcp"`) || !strings.Contains(got, `"gopls"`) {
+		t.Errorf("%s:\n%s", mcpFile, got)
+	}
+
+	var out bytes.Buffer
+	if err := Sync(root, p, false, &out); err != nil || strings.Contains(out.String(), "wrote") {
+		t.Fatalf("a second sync: %v\n%s", err, out.String())
+	}
+
+	if err := Sync(root, p, true, io.Discard); err != nil {
+		t.Fatalf("check: %v", err)
+	}
+
+	edited := strings.Replace(read(t, root, claudeSettingsFile), `"Read(./private/**)"`, `"Read(./privat/**)"`, 1)
+	if err := root.WriteFile(claudeSettingsFile, []byte(edited), 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	if err := Sync(root, p, true, io.Discard); err == nil || !strings.Contains(err.Error(), claudeSettingsFile) {
+		t.Errorf("check after an edit of the kit's rule: %v", err)
+	}
+
+	p.Own.Deny = nil
+	if err := Sync(root, p, false, io.Discard); err != nil {
+		t.Fatal(err)
+	}
+
+	got = read(t, root, claudeSettingsFile)
+	if strings.Contains(got, "./privat") || strings.Contains(got, "./private") || !strings.Contains(got, `"Bash(make test)"`) {
+		t.Errorf("after the section dropped its rule:\n%s", got)
+	}
+
+	if err := Sync(root, p, true, io.Discard); err != nil {
+		t.Errorf("check after the second sync: %v", err)
+	}
+}
+
+// TestSyncRefusesAServerOfTheKitsName: a project's server with the name of
+// a kit's server is not overwritten.
+func TestSyncRefusesAServerOfTheKitsName(t *testing.T) {
+	t.Parallel()
+
+	servers := `{"mcpServers": {"gopls": {"command": "my-gopls", "args": []}}}`
+	root := folder(t, map[string]string{mcpFile: servers})
+
+	if err := Sync(root, project(), false, io.Discard); err == nil || !strings.Contains(err.Error(), "gopls") {
+		t.Errorf("sync: %v", err)
+	}
+
+	if got := read(t, root, mcpFile); got != servers {
+		t.Errorf("sync changed %s to %s", mcpFile, got)
+	}
+}
+
+// TestSyncLeavesAFileWithNothingOfTheKits: with no server of the kit's,
+// the project's .mcp.json stays as it is.
+func TestSyncLeavesAFileWithNothingOfTheKits(t *testing.T) {
+	t.Parallel()
+
+	servers := `{"mcpServers": {"db": {"command": "db-mcp", "args": []}}}`
+	root := folder(t, map[string]string{mcpFile: servers})
+
+	if err := Sync(root, &Project{}, false, io.Discard); err != nil {
+		t.Fatal(err)
+	}
+
+	if got := read(t, root, mcpFile); got != servers {
+		t.Errorf("sync changed %s to %s", mcpFile, got)
+	}
+}
+
+// TestSettingsNameTheClaudeCodeVersion: the hooks need onFailure and
+// PreSkillShellCommand, so the section names the version that has both.
+func TestSettingsNameTheClaudeCodeVersion(t *testing.T) {
+	t.Parallel()
+
+	files, err := Render(project())
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	section := string(files[len(files)-1].Data)
+	for _, want := range []string{"v2.1.332", "code.claude.com/docs/en/hooks#preskillshellcommand", "code.claude.com/docs/en/hooks#block-the-action-when-a-hook-fails"} {
+		if !strings.Contains(section, want) {
+			t.Errorf("the AGENTS.md section lacks %s", want)
+		}
+	}
+
+	settings, err := claudeSettings(project())
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	if !strings.Contains(string(settings), `"matcher": "Bash|PowerShell|Read|Grep"`) {
+		t.Errorf("the guard's matcher:\n%s", settings)
 	}
 }
 
@@ -446,46 +656,5 @@ func TestSyncHoldsTheBudget(t *testing.T) {
 	err := Sync(root, p, false, io.Discard)
 	if err == nil || !strings.Contains(err.Error(), "over the budget of 4000") {
 		t.Errorf("sync: %v", err)
-	}
-}
-
-// TestSyncWaitsForTheTools: the harness is written once go.mod lists the
-// kit, in a tool block or on a line of its own, and not before. Listing the
-// kit and not the guard is an error: the guard hook would block every call.
-func TestSyncWaitsForTheTools(t *testing.T) {
-	t.Parallel()
-
-	for _, c := range []struct {
-		name, mod string
-		writes    bool
-		fails     string
-	}{
-		{"no tools", "module a\n\ngo 1.27.0\n", false, ""},
-		{"a tool block", "module a\n\ngo 1.27.0\n\ntool (\n\t" + Tools[0] + "\n\t" + Tools[1] + "\n)\n", true, ""},
-		{"tool lines", "module a\n\ngo 1.27.0\n\ntool " + Tools[0] + "\ntool " + Tools[1] + "\n", true, ""},
-		{"the kit alone", "module a\n\ngo 1.27.0\n\ntool " + Tools[0] + "\n", false, "go get -tool " + Tools[1]},
-	} {
-		t.Run(c.name, func(t *testing.T) {
-			t.Parallel()
-
-			root := folder(t, map[string]string{"go.mod": c.mod})
-			err := Sync(root, project(), false, io.Discard)
-
-			switch {
-			case c.fails == "" && err != nil:
-				t.Fatalf("sync: %v", err)
-			case c.fails != "" && (err == nil || !strings.Contains(err.Error(), c.fails)):
-				t.Fatalf("got %v, want an error with %q", err, c.fails)
-			}
-
-			_, err = root.Stat(claudeSettingsFile)
-			if wrote := err == nil; wrote != c.writes {
-				t.Errorf("wrote the harness: %v, want %v", wrote, c.writes)
-			}
-
-			if !c.writes && !errors.Is(err, os.ErrNotExist) {
-				t.Errorf("stat: %v", err)
-			}
-		})
 	}
 }

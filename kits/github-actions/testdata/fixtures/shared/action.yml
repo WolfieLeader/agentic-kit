@@ -1,0 +1,11 @@
+name: Setup
+description: Sets the build up.
+inputs:
+  mode:
+    description: How much to build.
+    required: true
+runs:
+  using: composite
+  steps:
+    - run: make setup
+      shell: bash

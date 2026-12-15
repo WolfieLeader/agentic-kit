@@ -16,13 +16,8 @@ import (
 // server's tools change with its release, and the first start may download
 // it, so this is a step of kit audit.
 func (c *checker) mcpTools(ctx context.Context) error {
-	root, err := os.OpenRoot(c.repo)
+	servers, err := configuredServers(c.repo)
 	if err != nil {
-		return fmt.Errorf("open the repository: %w", err)
-	}
-
-	servers, err := configuredServers(root)
-	if err = errors.Join(err, root.Close()); err != nil {
 		return err
 	}
 
@@ -34,19 +29,20 @@ func (c *checker) mcpTools(ctx context.Context) error {
 }
 
 // configuredServers returns the MCP servers the harness writes into the
-// repository: none when it writes no harness.
-func configuredServers(root *os.Root) ([]harness.Server, error) {
-	p, err := harnessProject(root)
-	if errors.Is(err, errNoHarness) {
-		return nil, nil
-	}
-
-	if err != nil {
+// repository the folder is in: none when the harness is off.
+func configuredServers(dir string) ([]harness.Server, error) {
+	top, on, err := harnessOn(dir)
+	if !on || err != nil {
 		return nil, err
 	}
 
-	on, err := harness.On(root)
-	if !on || err != nil {
+	root, err := os.OpenRoot(top)
+	if err != nil {
+		return nil, fmt.Errorf("open the top of the repository: %w", err)
+	}
+
+	p, err := harnessProject(root)
+	if err = errors.Join(err, root.Close()); err != nil {
 		return nil, err
 	}
 

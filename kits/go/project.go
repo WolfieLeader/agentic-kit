@@ -50,6 +50,14 @@ type Project struct {
 	// the kit. golangci-lint reports findings only in lines changed after
 	// it, so the code from before can be brought up to the kit in steps.
 	Adopted string `yaml:"adopted"`
+	// TestTimeout, Skips, Unreachable, NewReleases and Layout are read by
+	// the test, dead code, release age and architecture steps of kit
+	// (hygiene.go).
+	TestTimeout *TestTimeout  `yaml:"test-timeout"`
+	Skips       []Skip        `yaml:"skips"`
+	Unreachable []Unreachable `yaml:"unreachable"`
+	NewReleases []NewRelease  `yaml:"new-releases"`
+	Layout      *Layout       `yaml:"layout"`
 }
 
 // Ban is an import a project bans for itself. A project adds bans; it takes
@@ -127,8 +135,8 @@ func ParseProject(data []byte) (*Project, error) {
 
 // Config renders the project's complete golangci-lint configuration: the
 // profile of its role with its choices, and its exceptions after the kit's
-// own exclusions.
-func (k *Kit) Config(p *Project) ([]byte, error) {
+// own exclusions. module is the path the project's go.mod declares.
+func (k *Kit) Config(p *Project, module string) ([]byte, error) {
 	var problems []error
 
 	if !slices.Contains(Roles(), p.Role) {
@@ -138,6 +146,7 @@ func (k *Kit) Config(p *Project) ([]byte, error) {
 	problems = append(problems, k.checkChosen(p.Choose)...)
 	problems = append(problems, p.checkTags()...)
 	problems = append(problems, p.checkGenerated()...)
+	problems = append(problems, p.checkHygiene()...)
 
 	// A branch or a tag moves, and a short hash stops being unique: neither names one commit for good.
 	if p.Adopted != "" && !commit.MatchString(p.Adopted) {
@@ -180,7 +189,7 @@ func (k *Kit) Config(p *Project) ([]byte, error) {
 		fmt.Sprintf("# Role: %s. golangci-lint %s. Every linter and every pick is explained in %s of\n", p.Role, k.Version, dir) +
 		"# " + repository + ", at the version of the kit that go.mod names.\n"
 
-	return k.configuration(head, p.Role, picks, rules, p.Tags, p.Adopted)
+	return k.configuration(head, p.Role, module, picks, rules, p.Tags, p.Adopted)
 }
 
 // bans returns the project's bans as picks, and what is wrong with them.

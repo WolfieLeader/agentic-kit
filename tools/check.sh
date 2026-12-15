@@ -1,7 +1,7 @@
 #!/bin/sh
 # Checks the two tool lists.
 #
-#   sh tools/check.sh             the lists agree with each other and with the Go kit's pins
+#   sh tools/check.sh             the lists agree with each other and with the kits' pins
 #   sh tools/check.sh installed   every tool is on PATH and answers
 #   sh tools/check.sh installed <folder>   and is the one in that folder
 set -eu
@@ -25,9 +25,27 @@ if [ "${1:-}" = installed ]; then
 		[ "$name" = delve ] && bin=dlv
 		[ "$name" = ripgrep ] && bin=rg
 		[ "$name" = typos-cli ] && bin=typos
+		[ "$name" = opentofu ] && bin=tofu
 
-		# Most tools answer --version; go answers version.
-		if ! "$bin" --version >/dev/null 2>&1 && ! "$bin" version >/dev/null 2>&1; then
+		# A TFLint ruleset is a plugin: it runs only under TFLint, and answers nothing.
+		case "$name" in
+		tflint-ruleset-*)
+			command -v "$bin" >/dev/null 2>&1 || fail "$bin is not installed"
+			[ -z "${2:-}" ] || [ "$(command -v "$bin")" = "$2/$bin" ] || fail "$bin runs from $(command -v "$bin"), not from $2"
+			continue
+			;;
+		esac
+
+		# Most tools answer --version; go answers version. kubeconform answers
+		# -v alone (pkg/config/config.go:102 at v0.8.0) and reads any other word
+		# as a file to validate.
+		if [ "$name" = kubeconform ]; then
+			probe=-v
+		else
+			probe=--version
+		fi
+
+		if ! "$bin" "$probe" >/dev/null 2>&1 && ! "$bin" version >/dev/null 2>&1; then
 			fail "$bin is not installed or does not run"
 		elif [ -n "${2:-}" ] && [ "$(command -v "$bin")" != "$2/$bin" ]; then
 			fail "$bin runs from $(command -v "$bin"), not from $2"
@@ -67,8 +85,22 @@ rows | awk -F "$tab" '$1 == "go" { print $2 }' | sort -u | grep -q "^go$go_relea
 [ "$(rows | awk -F "$tab" '$1 == "golangci-lint" { print $2 }' | sort -u)" = "$lint" ] ||
 	fail "tools.tsv does not pin golangci-lint $lint, which kits/go/decisions.yaml pins"
 
-squawk_ver="$(rows | awk -F "$tab" '$1 == "squawk" { print $2 }' | sort -u)"
-grep -q "squawk/releases/download/$squawk_ver/" "$here/macos.sh" ||
-	fail "macos.sh does not pin squawk $squawk_ver, which tools.tsv pins"
+# The TypeScript kit pins the same Node.js and pnpm.
+ts_kit="$here/../kits/typescript/toolchain.yaml"
+for tool in node pnpm; do
+	want="v$(sed -n "s/^$tool: \(.*\)$/\1/p" "$ts_kit")"
+	[ "$(rows | awk -F "$tab" -v n="$tool" '$1 == n { print $2 }' | sort -u)" = "$want" ] ||
+		fail "tools.tsv does not pin $tool $want, which kits/typescript/toolchain.yaml pins"
+done
+
+# macos.sh installs each direct tool at the release tools.tsv pins, once per architecture.
+direct="$(sed -n 's/^# direct: \(.*\)$/\1/p' "$here/Brewfile")"
+while read -r name; do
+	version="$(rows | awk -F "$tab" -v n="$name" '$1 == n { print $2 }' | sort -u)"
+	found="$(grep -c "^	direct $name $version " "$here/macos.sh" || true)"
+	[ "$found" = 2 ] || fail "macos.sh installs $name $version $found times, want 2: once per architecture"
+done <<EOF
+$direct
+EOF
 
 exit "$bad"

@@ -1,7 +1,11 @@
 // Package shutdown reports common graceful-shutdown bugs in Go services:
 //
 //  1. signal.Notify or signal.NotifyContext listing os.Interrupt / SIGINT
-//     without SIGTERM (containers and orchestrators send SIGTERM).
+//     without SIGTERM (containers and orchestrators send SIGTERM), when no
+//     other call in the package's non-test files handles SIGTERM. A program
+//     often catches SIGINT in a cross-platform file and SIGTERM in a
+//     build-tagged one, so one call alone says nothing. Skipped when the
+//     project's role is cli (typeutil.RoleEnv).
 //  2. (*http.Server).Shutdown called with context.Background() or context.TODO()
 //     instead of a bounded context.WithTimeout.
 //  3. (*http.Server).Close called outside tests in a function that does not
@@ -23,13 +27,15 @@ import (
 // Analyzer reports graceful-shutdown defects in non-test Go code.
 var Analyzer = &analysis.Analyzer{
 	Name:     "shutdown",
-	Doc:      "report signal handlers missing SIGTERM, unbounded http.Server.Shutdown, and hard http.Server.Close",
+	Doc:      "report packages that catch SIGINT but never SIGTERM, unbounded http.Server.Shutdown, and hard http.Server.Close",
 	Requires: []*analysis.Analyzer{inspect.Analyzer},
 	Run:      run,
 }
 
 func run(pass *analysis.Pass) (any, error) {
 	return typeutil.RunInspect(pass, func(insp *inspector.Inspector) {
+		var signals signalCalls
+
 		nodes := []ast.Node{
 			(*ast.File)(nil),
 			(*ast.CallExpr)(nil),
@@ -56,7 +62,7 @@ func run(pass *analysis.Pass) (any, error) {
 
 			switch {
 			case typeutil.IsFunc(fn, "os/signal", "Notify") || typeutil.IsFunc(fn, "os/signal", "NotifyContext"):
-				checkSignalNotify(pass, call)
+				signals.add(pass, call)
 			case typeutil.IsMethod(fn, "net/http", "Server", "Shutdown"):
 				checkServerShutdown(pass, call)
 			case typeutil.IsMethod(fn, "net/http", "Server", "Close"):
@@ -65,16 +71,46 @@ func run(pass *analysis.Pass) (any, error) {
 
 			return true
 		})
+
+		signals.report(pass)
 	})
 }
 
-func checkSignalNotify(pass *analysis.Pass, call *ast.CallExpr) {
-	// First arg is chan<- os.Signal (Notify) or context.Context (NotifyContext).
-	if len(call.Args) <= 1 {
+// signalCalls gathers a package's signal.Notify and NotifyContext calls.
+type signalCalls struct {
+	intOnly     []*ast.CallExpr // calls that catch SIGINT without SIGTERM
+	handlesTerm bool            // some call catches SIGTERM
+}
+
+func (s *signalCalls) add(pass *analysis.Pass, call *ast.CallExpr) {
+	hasInt, hasTerm := notifySignals(pass, call)
+	s.handlesTerm = s.handlesTerm || hasTerm
+
+	if hasInt && !hasTerm {
+		s.intOnly = append(s.intOnly, call)
+	}
+}
+
+// report flags the SIGINT-only calls when no call in the package catches
+// SIGTERM. A cli is skipped: a person stops it with Ctrl-C, and a SIGINT
+// handler there restores a terminal or cancels a prompt.
+func (s *signalCalls) report(pass *analysis.Pass) {
+	if s.handlesTerm || typeutil.Role() == "cli" {
 		return
 	}
 
-	var hasInt, hasTerm bool
+	for _, call := range s.intOnly {
+		pass.Reportf(call.Pos(), "signal handler listens for SIGINT/Interrupt and no call in this package catches syscall.SIGTERM; containers send SIGTERM")
+	}
+}
+
+// notifySignals says whether a signal.Notify or signal.NotifyContext call
+// lists SIGINT (or os.Interrupt) and SIGTERM.
+func notifySignals(pass *analysis.Pass, call *ast.CallExpr) (hasInt, hasTerm bool) {
+	// First arg is chan<- os.Signal (Notify) or context.Context (NotifyContext).
+	if len(call.Args) <= 1 {
+		return false, false
+	}
 
 	for _, arg := range call.Args[1:] {
 		if isSignal(pass.TypesInfo, arg, "os", "Interrupt") ||
@@ -89,9 +125,7 @@ func checkSignalNotify(pass *analysis.Pass, call *ast.CallExpr) {
 		}
 	}
 
-	if hasInt && !hasTerm {
-		pass.Reportf(call.Pos(), "signal handler listens for SIGINT/Interrupt without syscall.SIGTERM; containers send SIGTERM")
-	}
+	return hasInt, hasTerm
 }
 
 func checkServerShutdown(pass *analysis.Pass, call *ast.CallExpr) {

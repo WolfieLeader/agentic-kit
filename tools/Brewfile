@@ -23,4 +23,15 @@ brew "buf"
 brew "sqlc"
 brew "osv-scanner"
 brew "scc"
+brew "helm"
+brew "kubeconform"
+brew "kube-linter"
+brew "node"
+brew "pnpm"
 # direct: squawk
+# direct: terraform
+# direct: opentofu
+# direct: tflint
+# direct: tflint-ruleset-aws
+# direct: tflint-ruleset-google
+# direct: tflint-ruleset-azurerm

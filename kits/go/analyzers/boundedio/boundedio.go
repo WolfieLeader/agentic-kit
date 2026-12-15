@@ -7,6 +7,15 @@
 //   - io.ReadAll on (*http.Response).Body unless wrapped with io.LimitReader.
 //   - io.ReadAll / io.Copy on *compress/gzip.Reader unless wrapped with
 //     io.LimitReader or http.MaxBytesReader (decompression bomb defense).
+//
+// The messages do not prescribe io.LimitReader: it "stops with EOF after n
+// bytes" (Go 1.27.5 src/io/io.go:458-459), so a body over the limit reads as
+// shorter, corrupt data and no error. io.CopyN has the same gap: it returns nil
+// once it copied n bytes, whatever follows (src/io/io.go:357-372).
+// http.MaxBytesReader returns a *MaxBytesError for a read past the limit
+// (src/net/http/request.go:1202-1205), so the messages name it for request
+// bodies, and for the rest a read of at most n+1 bytes that fails when the
+// n+1st arrives.
 package boundedio
 
 import (
@@ -133,6 +142,11 @@ func isBoundingCall(info *types.Info, expr ast.Expr) bool {
 	return false
 }
 
+// readAtMost is the fix for a reader with no http.ResponseWriter behind it.
+// io.LimitReader alone truncates without an error, so the fix reads one byte
+// past the limit to tell a full body from a cut one.
+const readAtMost = "read at most n+1 bytes (io.LimitReader(r, n+1)) and return an error when more than n arrive"
+
 func checkCall(pass *analysis.Pass, call *ast.CallExpr, bounded map[types.Object]bool) {
 	fn := typeutil.CalleeFunc(pass.TypesInfo, call)
 	readerArg, isReadAll := readTarget(pass.TypesInfo, fn, call)
@@ -141,20 +155,20 @@ func checkCall(pass *analysis.Pass, call *ast.CallExpr, bounded map[types.Object
 	}
 
 	if typeutil.IsNamedOrPtr(pass.TypesInfo.TypeOf(readerArg), "compress/gzip", "Reader") {
-		pass.Reportf(readerArg.Pos(), "unbounded read of *gzip.Reader risks decompression bombs; wrap with io.LimitReader or use io.CopyN")
+		pass.Reportf(readerArg.Pos(), "unbounded read of *gzip.Reader risks decompression bombs; "+readAtMost)
 
 		return
 	}
 
 	if reqObj := httpBodyOwner(pass.TypesInfo, readerArg, "Request"); reqObj != nil && !bounded[reqObj] {
-		pass.Reportf(readerArg.Pos(), "unbounded read of http.Request.Body; wrap with http.MaxBytesReader or io.LimitReader")
+		pass.Reportf(readerArg.Pos(), "unbounded read of http.Request.Body; wrap it with http.MaxBytesReader, which fails with *http.MaxBytesError past the limit")
 
 		return
 	}
 
 	if isReadAll {
 		if respObj := httpBodyOwner(pass.TypesInfo, readerArg, "Response"); respObj != nil && !bounded[respObj] {
-			pass.Reportf(readerArg.Pos(), "unbounded io.ReadAll on http.Response.Body; wrap with io.LimitReader")
+			pass.Reportf(readerArg.Pos(), "unbounded io.ReadAll on http.Response.Body; "+readAtMost)
 		}
 	}
 }

@@ -38,7 +38,6 @@ type ciEvent struct {
 
 // ciPull is the pull request of the event.
 type ciPull struct {
-	Body   string    `json:"body"`
 	Labels []ciLabel `json:"labels"`
 	Base   struct {
 		Ref string `json:"ref"`

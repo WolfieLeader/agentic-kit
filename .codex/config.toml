@@ -7,7 +7,7 @@ matcher = "^Bash$"
 
 [[hooks.PreToolUse.hooks]]
 type = "command"
-command = "go -C \"$(git rev-parse --show-toplevel)\" tool agent-guard"
+command = "kit=\"$(git rev-parse --path-format=absolute --git-common-dir 2>/dev/null)/agentic-kit/bin/kit\"; [ -x \"$kit\" ] || { echo \"agentic-kit: the kit the hooks run is not installed in this clone: run go tool kit hooks\" >&2; exit 2; }; exec \"$kit\" guard"
 timeout = 10
 
 # kit check -fast on a changed tree, handed back once.
@@ -15,7 +15,7 @@ timeout = 10
 
 [[hooks.Stop.hooks]]
 type = "command"
-command = "go -C \"$(git rev-parse --show-toplevel)\" tool kit hook-stop"
+command = "kit=\"$(git rev-parse --path-format=absolute --git-common-dir 2>/dev/null)/agentic-kit/bin/kit\"; [ -x \"$kit\" ] || { echo \"agentic-kit: the kit the hooks run is not installed in this clone: run go tool kit hooks\" >&2; exit 1; }; exec \"$kit\" hook-stop"
 timeout = 120
 
 [mcp_servers.gopls]

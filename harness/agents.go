@@ -39,18 +39,22 @@ func agentsSection(p *Project, owned []string) []byte {
 	line("- `go tool kit check`: every offline check, the tests too. The pre-push hook runs it.")
 	line("- `go tool kit fix`: the safe mechanical fixes.")
 	line("- `go tool kit sync`: rewrite the kit's files after a change to `" + ProjectFile + "`.")
-	line("- `go tool kit hooks`: write the git hooks, once per clone.")
+	line("- `go tool kit hooks`: write the git hooks, and install the kit that the agent hooks run, once per clone.")
 	line("")
 	line("### Rules")
 	line("")
-	line("- The kit writes " + codeList(owned) + ", and the section of this file between the `agentic-kit` markers. " +
-		"Do not edit them: change `" + ProjectFile + "` and run `go tool kit sync`. `kit check` fails when one differs.")
+	line("- The kit writes " + codeList(owned) + ", the section of this file between the `agentic-kit` markers, " +
+		"and the entries of `" + claudeSettingsFile + "` and `" + mcpFile + "` that their `" + manifestKey + "` key counts and names. " +
+		"Do not edit them: change `" + ProjectFile + "` and run `go tool kit sync`. `kit check` fails when one differs. " +
+		"Add the project's own entries after the kit's.")
+	line("- Claude Code v2.1.332 or later. Before v2.1.295 a guard that fails to run lets the call through " +
+		"(code.claude.com/docs/en/hooks#block-the-action-when-a-hook-fails), and before v2.1.332 a skill's injected commands skip it " +
+		"(code.claude.com/docs/en/hooks#preskillshellcommand).")
 	line("- No comment turns a check off. An exception goes in `" + ProjectFile + "`, names what it lifts, and says why.")
 	line("- When `agent-guard` blocks a command, do what its message says instead. Rewording a command until the guard lets it pass is not a fix.")
 	line("- When a stop hands back a failing `kit check`, fix the cause, or say plainly that the check is red and why you stop.")
 	line("- Commits: Conventional Commits, no AI attribution, never on `main`. The `commit-msg` hook checks them.")
-	line("- Pull requests: one into `main` has a line `Closes #<issue>` or `No issue: <why>`. " +
-		"One that changes a workflow, the agents' settings, `" + ProjectFile + "`, a lockfile or a migration needs the `" + CriticalLabel + "` label, which the owner adds after reading it.")
+	line("- Pull requests: one that changes a workflow, the agents' settings, `" + ProjectFile + "`, a lockfile or a migration needs the `" + CriticalLabel + "` label, which the owner adds after reading it.")
 
 	for _, k := range p.Kits {
 		if len(k.Picks) == 0 {

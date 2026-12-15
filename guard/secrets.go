@@ -213,7 +213,7 @@ func (c *checker) readsSecret(k *call) error {
 		// curl reads @file and name=@file, and git rev:path.
 		s = s[strings.LastIndex(s, "@")+1:]
 		if name == "git" {
-			s = s[strings.Index(s, ":")+1:]
+			s = gitPath(s)
 		}
 
 		if c.isSecret(k.dir, s) || len(w.pats) > 0 && slices.Contains(w.pats, s) && picksSecrets(s, false) {
@@ -222,6 +222,22 @@ func (c *checker) readsSecret(k *call) error {
 	}
 
 	return nil
+}
+
+// gitPath returns the path of git's rev:path, :path, or :<stage>:path, or
+// the word when it holds no colon (gitrevisions(7)).
+func gitPath(s string) string {
+	i := strings.Index(s, ":")
+	if i < 0 {
+		return s
+	}
+
+	p := s[i+1:]
+	if i == 0 && len(p) > 1 && p[0] >= '0' && p[0] <= '3' && p[1] == ':' {
+		return p[2:]
+	}
+
+	return p
 }
 
 // curlFiles returns the words of a curl command that send a file: @file

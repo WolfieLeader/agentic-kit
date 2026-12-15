@@ -4,7 +4,14 @@
 # rows were moved to their newest releases on 2026-12-14: each sha256 is of the downloaded file, and matches
 # GitHub's digest for the asset and the publisher's checksum file (ast-grep publishes none). squawk's rows
 # use its static musl builds: the glibc ones need glibc 2.34 or newer. They match GitHub's digests; squawk
-# publishes no checksum file.
+# publishes no checksum file. The Terraform, OpenTofu, TFLint and TFLint ruleset rows were added on 2026-12-15
+# from the publishers' checksum files (terraform_1.17.3_SHA256SUMS, tofu_1.13.11_SHA256SUMS and each
+# release's checksums.txt). The helm and kubeconform rows match the publishers' checksum files
+# (get.helm.sh/*.sha256sum, kubeconform's CHECKSUMS); kube-linter publishes none, and its rows match
+# GitHub's digests for the assets. All three were checked on 2026-12-15.
+# The node rows (2026-12-15) are from nodejs.org's SHASUMS256.txt; the pnpm rows match GitHub's digest for each
+# asset, and the amd64 one was computed from the download too. pnpm's archive holds the pnpm binary and the dist
+# folder beside it, so ubuntu.sh installs it as a tree, as it does Go.
 go	go1.27.5	amd64	https://go.dev/dl/go1.27.5.linux-amd64.tar.gz	174b28eaedab04ef98bf14ee72d24122d14f66fcde618c76028b61d9f88fff91	go
 go	go1.27.5	arm64	https://go.dev/dl/go1.27.5.linux-arm64.tar.gz	6646f0fca41f88090aef3ebbfc2b93a80b33c329f16f8a140302809eea0ebbdb	go
 ripgrep	16.0.0	amd64	https://github.com/BurntSushi/ripgrep/releases/download/16.0.0/ripgrep-16.0.0-x86_64-unknown-linux-musl.tar.gz	54268ab4643c00a290a29b0086066d64b3f56236dd805ec64629a86f9bd29fd0	ripgrep-16.0.0-x86_64-unknown-linux-musl/rg
@@ -53,3 +60,25 @@ osv-scanner	v2.7.1	amd64	https://github.com/google/osv-scanner/releases/download
 osv-scanner	v2.7.1	arm64	https://github.com/google/osv-scanner/releases/download/v2.7.1/osv-scanner_linux_arm64	983d22fbad9724514e3fcc6acc83b5fa64c5ffa6b0d9f510028f22c1b223ff81	
 scc	v4.1.0	amd64	https://github.com/boyter/scc/releases/download/v4.1.0/scc_Linux_x86_64.tar.gz	c7328436d3027f4357d3d7853f7dc3ac2bbcb4ca08f1adad91a27c593884079b	scc
 scc	v4.1.0	arm64	https://github.com/boyter/scc/releases/download/v4.1.0/scc_Linux_arm64.tar.gz	6e0d2a1f8d3540ba7df185477dec40bb7340f1b214bfd303147de5cad2bd7b8b	scc
+helm	v4.3.3	amd64	https://get.helm.sh/helm-v4.3.3-linux-amd64.tar.gz	6cdf79e68da335e67f615c89c9ff090ff4733dbfef5ee8fd5f93ffbdd7460656	linux-amd64/helm
+helm	v4.3.3	arm64	https://get.helm.sh/helm-v4.3.3-linux-arm64.tar.gz	4df87b2eb63600185b960efb3eb16524e4cc50a0165555943639fae4ca462637	linux-arm64/helm
+kubeconform	v0.8.0	amd64	https://github.com/yannh/kubeconform/releases/download/v0.8.0/kubeconform-linux-amd64.tar.gz	9bc2bffbf71f261128533edaf912153948b7ff238f9a531ae6d34466ec287883	kubeconform
+kubeconform	v0.8.0	arm64	https://github.com/yannh/kubeconform/releases/download/v0.8.0/kubeconform-linux-arm64.tar.gz	1f53fc8e81258197a35e8603054162a5af1de8c5af13746c71ab680d9534ed87	kubeconform
+kube-linter	v0.8.3	amd64	https://github.com/stackrox/kube-linter/releases/download/v0.8.3/kube-linter-linux	618d299a3e2839c8ca9d86fce0db617be0fba41f0fecbbbfb7fbf1c04299fae1	
+kube-linter	v0.8.3	arm64	https://github.com/stackrox/kube-linter/releases/download/v0.8.3/kube-linter-linux_arm64	9c39d35252e0dcafb16b26197b9e93ba578e44eb402c3c6660fc94e08f94094f	
+terraform	1.17.3	amd64	https://releases.hashicorp.com/terraform/1.17.3/terraform_1.17.3_linux_amd64.zip	c020da3e2b9e6ab1484119034bfe4233aa2b1669fc10e2455edded020ccd0510	terraform
+terraform	1.17.3	arm64	https://releases.hashicorp.com/terraform/1.17.3/terraform_1.17.3_linux_arm64.zip	f776c79bfd8ab9c2ddef36a2a2c27b8b44f9cd0ab56f7e6ce1e39e5884a985db	terraform
+opentofu	1.13.11	amd64	https://github.com/opentofu/opentofu/releases/download/v1.13.11/tofu_1.13.11_linux_amd64.tar.gz	a1a6709a90d0e83a8ad8108df9a1aeec7e9d33127670e5a4ccbe244125a79e44	tofu
+opentofu	1.13.11	arm64	https://github.com/opentofu/opentofu/releases/download/v1.13.11/tofu_1.13.11_linux_arm64.tar.gz	f161e2190a1b1c743748bc73acb2a0d9f139e01334d10fbf5213ced0cf7484aa	tofu
+tflint	0.66.0	amd64	https://github.com/terraform-linters/tflint/releases/download/v0.66.0/tflint_linux_amd64.zip	22be11cadc25cd02401e94c0ccc91aa63467debb8485c2a755d98f4c0a9d1e2e	tflint
+tflint	0.66.0	arm64	https://github.com/terraform-linters/tflint/releases/download/v0.66.0/tflint_linux_arm64.zip	1105a0a5ddee7cdac7957a3475571a946b839192ea1bc0c722c6c4686001067e	tflint
+tflint-ruleset-aws	0.50.0	amd64	https://github.com/terraform-linters/tflint-ruleset-aws/releases/download/v0.50.0/tflint-ruleset-aws_linux_amd64.zip	cdd433fdbc0929e7b9f9709dd9e72237fdfe1fc235674445c284b1e4b94a5c26	tflint-ruleset-aws
+tflint-ruleset-aws	0.50.0	arm64	https://github.com/terraform-linters/tflint-ruleset-aws/releases/download/v0.50.0/tflint-ruleset-aws_linux_arm64.zip	9be425f8a8e32b118b03a6f368d381aa8b9bebece5e4f9bb7d028e96ca9e0ee2	tflint-ruleset-aws
+tflint-ruleset-google	0.41.0	amd64	https://github.com/terraform-linters/tflint-ruleset-google/releases/download/v0.41.0/tflint-ruleset-google_linux_amd64.zip	efb3910bbc9f0b90bebd76d475ca6cd2cf04a032f6cddc8fa7a334e5011da6d6	tflint-ruleset-google
+tflint-ruleset-google	0.41.0	arm64	https://github.com/terraform-linters/tflint-ruleset-google/releases/download/v0.41.0/tflint-ruleset-google_linux_arm64.zip	d6a527cf803feb46d50e2052f85f5497875a6807040e56e64c26637cfa14b13d	tflint-ruleset-google
+tflint-ruleset-azurerm	0.33.0	amd64	https://github.com/terraform-linters/tflint-ruleset-azurerm/releases/download/v0.33.0/tflint-ruleset-azurerm_linux_amd64.zip	cd372389bd9ef17096ed7a9fbd856c0122521df141301685e974b269322819a8	tflint-ruleset-azurerm
+tflint-ruleset-azurerm	0.33.0	arm64	https://github.com/terraform-linters/tflint-ruleset-azurerm/releases/download/v0.33.0/tflint-ruleset-azurerm_linux_arm64.zip	defe24ecc0b7d86629e1e9cb949e95b8cafc775bacd8d916f6d67a1b8c5b0928	tflint-ruleset-azurerm
+node	v26.15.0	amd64	https://nodejs.org/dist/v26.15.0/node-v26.15.0-linux-x64.tar.gz	a531f5c08156828506cb0db029ef0ed4c4411482a2961763bcb1408ff2dbc0c0	node-v26.15.0-linux-x64/bin/node
+node	v26.15.0	arm64	https://nodejs.org/dist/v26.15.0/node-v26.15.0-linux-arm64.tar.gz	7fee839b2ac4e5f1ed4cf56c2e484b317e9ca8e06b7829fa10ba465a98251e67	node-v26.15.0-linux-arm64/bin/node
+pnpm	v12.29.0	amd64	https://github.com/pnpm/pnpm/releases/download/v12.29.0/pnpm-linux-x64.tar.gz	a53b536f534d100d1b1d7e7409495910bd52b2014a73156ae1dd463db8b61eaf	pnpm
+pnpm	v12.29.0	arm64	https://github.com/pnpm/pnpm/releases/download/v12.29.0/pnpm-linux-arm64.tar.gz	62da1af9a1f23233c9871b5501cfc5ba380d985f9e584018871314d7359780e2	pnpm

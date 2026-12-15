@@ -37,3 +37,5 @@ jobs:
         run: go tool kit check
         env:
           KIT_ONLINE: "1"
+          # zizmor's online audits, which the GitHub Actions kit's tests run, ask the GitHub API.
+          GH_TOKEN: ${{ github.token }}

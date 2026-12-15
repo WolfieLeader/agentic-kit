@@ -16,6 +16,7 @@ import (
 	"mvdan.cc/sh/v3/syntax"
 
 	"github.com/WolfieLeader/agentic-kit/harness"
+	actions "github.com/WolfieLeader/agentic-kit/kits/github-actions"
 )
 
 // The workflow rules (gap row 25):
@@ -48,7 +49,7 @@ type workflowFile struct {
 
 // entrypoint checks the workflows against the rules above.
 func (c *checker) entrypoint(_ context.Context) error {
-	files := c.matched(workflow)
+	files := c.matched(actions.Workflow)
 	if len(files) == 0 {
 		return inapplicable("the repository has no workflow")
 	}

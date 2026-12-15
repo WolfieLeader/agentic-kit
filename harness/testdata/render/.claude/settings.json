@@ -1,5 +1,5 @@
 {
-  "//": "Written by kit sync from agentic-kit.yaml. Do not edit: change agentic-kit.yaml and run `go tool kit sync`.",
+  "//": "Written by kit sync from agentic-kit.yaml, in part: the entries that \"//kit\" counts and names are the kit's. Change those in agentic-kit.yaml and run `go tool kit sync`. Add the project's own after the kit's.",
   "$schema": "https://json.schemastore.org/claude-code-settings.json",
   "attribution": {
     "commit": "",
@@ -84,6 +84,7 @@
       "Read(~/.aws/cli/**)",
       "Edit(//**/.git/hooks/**)",
       "Edit(//**/.git/config)",
+      "Edit(//**/.git/agentic-kit/**)",
       "mcp__gopls__go_vulncheck",
       "Read(./private/**)"
     ]
@@ -91,18 +92,11 @@
   "hooks": {
     "PreToolUse": [
       {
-        "matcher": "Bash|PowerShell|Read|NotebookRead|Grep",
+        "matcher": "Bash|PowerShell|Read|Grep",
         "hooks": [
           {
             "type": "command",
-            "command": "go",
-            "args": [
-              "-C",
-              "${CLAUDE_PROJECT_DIR}",
-              "tool",
-              "agent-guard",
-              "--grep-skips-ignored"
-            ],
+            "command": "kit=\"$(git -C \"$CLAUDE_PROJECT_DIR\" rev-parse --path-format=absolute --git-common-dir 2>/dev/null)/agentic-kit/bin/kit\"; [ -x \"$kit\" ] || { echo \"agentic-kit: the kit the hooks run is not installed in this clone: run go tool kit hooks\" >&2; exit 2; }; exec \"$kit\" guard --grep-skips-ignored",
             "timeout": 10,
             "onFailure": "block"
           }
@@ -115,14 +109,7 @@
         "hooks": [
           {
             "type": "command",
-            "command": "go",
-            "args": [
-              "-C",
-              "${CLAUDE_PROJECT_DIR}",
-              "tool",
-              "agent-guard",
-              "--grep-skips-ignored"
-            ],
+            "command": "kit=\"$(git -C \"$CLAUDE_PROJECT_DIR\" rev-parse --path-format=absolute --git-common-dir 2>/dev/null)/agentic-kit/bin/kit\"; [ -x \"$kit\" ] || { echo \"agentic-kit: the kit the hooks run is not installed in this clone: run go tool kit hooks\" >&2; exit 2; }; exec \"$kit\" guard --grep-skips-ignored",
             "timeout": 10,
             "onFailure": "block"
           }
@@ -134,54 +121,8 @@
         "hooks": [
           {
             "type": "command",
-            "command": "go",
-            "args": [
-              "-C",
-              "${CLAUDE_PROJECT_DIR}",
-              "tool",
-              "kit",
-              "hook-stop"
-            ],
+            "command": "kit=\"$(git -C \"$CLAUDE_PROJECT_DIR\" rev-parse --path-format=absolute --git-common-dir 2>/dev/null)/agentic-kit/bin/kit\"; [ -x \"$kit\" ] || { echo \"agentic-kit: the kit the hooks run is not installed in this clone: run go tool kit hooks\" >&2; exit 1; }; exec \"$kit\" hook-stop",
             "timeout": 120,
-            "onFailure": "continue"
-          }
-        ]
-      }
-    ],
-    "UserPromptSubmit": [
-      {
-        "hooks": [
-          {
-            "type": "command",
-            "command": "go",
-            "args": [
-              "-C",
-              "${CLAUDE_PROJECT_DIR}",
-              "tool",
-              "kit",
-              "hook-prompt"
-            ],
-            "timeout": 10,
-            "onFailure": "continue"
-          }
-        ]
-      }
-    ],
-    "SessionStart": [
-      {
-        "matcher": "compact",
-        "hooks": [
-          {
-            "type": "command",
-            "command": "go",
-            "args": [
-              "-C",
-              "${CLAUDE_PROJECT_DIR}",
-              "tool",
-              "kit",
-              "hook-compact"
-            ],
-            "timeout": 10,
             "onFailure": "continue"
           }
         ]

@@ -1,0 +1,161 @@
+# oxlint `jsx-a11y` plugin: every rule at oxlint 1.98.0, on or off.
+#
+# The list is `oxlint --rules -f json`, scope "jsx_a11y" (36 rules). These rules read JSX, so they
+# belong to the React layer; plain HTML templates and stylesheets are the HTML and CSS kit's.
+# A rule is on when what it reports keeps a keyboard or screen-reader user from using the page,
+# which is a bug for that user. WCAG numbers refer to WCAG 2.2 (https://www.w3.org/TR/WCAG22/).
+#
+# Each source is the rule's file at https://github.com/oxc-project/oxc/blob/oxlint_v1.98.0/crates/oxc_linter/src/rules/jsx_a11y/
+# (commit 0c45df6e8cde88bdeaef432ace6b00620420135a), whose docs give the failure.
+plugin: jsx_a11y
+tool: oxlint
+rules:
+  alt-text:
+    on: [react]
+    why: An image, area or input of type image without alt text is announced as its file name or not at all (WCAG 1.1.1).
+    source: https://github.com/oxc-project/oxc/blob/oxlint_v1.98.0/crates/oxc_linter/src/rules/jsx_a11y/alt_text.rs
+  anchor-ambiguous-text:
+    off: It matches a fixed English word list ("click here", "learn more"), so it misses every other language, and WCAG 2.4.4 accepts link text whose purpose comes from its context.
+  anchor-has-content:
+    on: [react]
+    why: A link with no accessible content is announced as "link" with nothing to say where it goes (WCAG 2.4.4).
+    source: https://github.com/oxc-project/oxc/blob/oxlint_v1.98.0/crates/oxc_linter/src/rules/jsx_a11y/anchor_has_content.rs
+  anchor-is-valid:
+    on: [react]
+    why: An <a> without a real href, or with href="#" and an onClick, is not a link to the keyboard or to assistive technology; a button is the element for an action.
+    source: https://github.com/oxc-project/oxc/blob/oxlint_v1.98.0/crates/oxc_linter/src/rules/jsx_a11y/anchor_is_valid.rs
+  aria-activedescendant-has-tabindex:
+    on: [react]
+    why: An element with aria-activedescendant that cannot take focus never gets keyboard input, so the active item it points to cannot be reached.
+    source: https://github.com/oxc-project/oxc/blob/oxlint_v1.98.0/crates/oxc_linter/src/rules/jsx_a11y/aria_activedescendant_has_tabindex.rs
+  aria-props:
+    on: [react]
+    why: A misspelled aria-* attribute passes tsc, which allows any hyphenated name, and assistive technology ignores it.
+    source: https://github.com/oxc-project/oxc/blob/oxlint_v1.98.0/crates/oxc_linter/src/rules/jsx_a11y/aria_props.rs
+  aria-proptypes:
+    on: [react]
+    why: An ARIA attribute with a value outside its allowed tokens is ignored or misread by assistive technology, and @types/react types several of them as plain strings.
+    source: https://github.com/oxc-project/oxc/blob/oxlint_v1.98.0/crates/oxc_linter/src/rules/jsx_a11y/aria_proptypes.rs
+  aria-role:
+    on: [react]
+    why: React types role as any string, so a misspelled or abstract role passes tsc and assistive technology falls back to no role (WCAG 4.1.2).
+    source: https://github.com/oxc-project/oxc/blob/oxlint_v1.98.0/crates/oxc_linter/src/rules/jsx_a11y/aria_role.rs
+  aria-unsupported-elements:
+    on: [react]
+    why: ARIA on elements that are never rendered, such as meta, script or style, does nothing and hides a mistake.
+    source: https://github.com/oxc-project/oxc/blob/oxlint_v1.98.0/crates/oxc_linter/src/rules/jsx_a11y/aria_unsupported_elements.rs
+  autocomplete-valid:
+    on: [react]
+    why: React types autoComplete as any string, so a misspelled token passes tsc and the browser cannot fill the field (WCAG 1.3.5).
+    source: https://github.com/oxc-project/oxc/blob/oxlint_v1.98.0/crates/oxc_linter/src/rules/jsx_a11y/autocomplete_valid.rs
+  click-events-have-key-events:
+    on: [react]
+    why: A non-interactive element with onClick and no key handler cannot be used from the keyboard (WCAG 2.1.1).
+    source: https://github.com/oxc-project/oxc/blob/oxlint_v1.98.0/crates/oxc_linter/src/rules/jsx_a11y/click_events_have_key_events.rs
+  control-has-associated-label:
+    off: On five public React apps 122 of its 221 findings were elements passed as a render prop (render={<a href="#" />}), which get their text from the component, and it missed text inside nested components; the aria-label its message asks for would override the visible text (WCAG 2.5.3).
+  heading-has-content:
+    on: [react]
+    why: An empty heading is announced as a heading with no text and breaks navigation by headings (WCAG 2.4.6).
+    source: https://github.com/oxc-project/oxc/blob/oxlint_v1.98.0/crates/oxc_linter/src/rules/jsx_a11y/heading_has_content.rs
+  html-has-lang:
+    on: [react]
+    why: Without lang on <html>, a screen reader reads the page in the user's default language, whatever the page is in (WCAG 3.1.1); a TanStack Start root route renders <html> in JSX.
+    source: https://github.com/oxc-project/oxc/blob/oxlint_v1.98.0/crates/oxc_linter/src/rules/jsx_a11y/html_has_lang.rs
+  iframe-has-title:
+    on: [react]
+    why: A screen reader announces an iframe by its title, so an untitled frame cannot be told apart from others (WCAG 4.1.2).
+    source: https://github.com/oxc-project/oxc/blob/oxlint_v1.98.0/crates/oxc_linter/src/rules/jsx_a11y/iframe_has_title.rs
+  img-redundant-alt:
+    off: It reports credits such as alt="Photo by <author> on Unsplash" (found on a public React app), where dropping the word breaks the sentence, and the gain is one repeated word.
+  interactive-supports-focus:
+    on: [react]
+    why: An element with an interactive role and a click or key handler that cannot take focus cannot be reached with the keyboard (WCAG 2.1.1).
+    source: https://github.com/oxc-project/oxc/blob/oxlint_v1.98.0/crates/oxc_linter/src/rules/jsx_a11y/interactive_supports_focus.rs
+  label-has-associated-control:
+    on: [react]
+    why: A label tied to no control, through nesting or htmlFor, names nothing, and clicking it does not focus the field (WCAG 1.3.1).
+    source: https://github.com/oxc-project/oxc/blob/oxlint_v1.98.0/crates/oxc_linter/src/rules/jsx_a11y/label_has_associated_control.rs
+    options:
+      depth:
+        value: 25
+        why: 'The default depth of 2 missed the text in <label><div><span>{text}</span></div><input /></label> on a public React app and asked for an aria-label the label already has; 25 is the rule''s cap (label_has_associated_control.rs line 148).'
+  lang:
+    on: [react]
+    why: A lang value that is not a BCP 47 tag is ignored, so the screen reader falls back to the user's default language (WCAG 3.1.1).
+    source: https://github.com/oxc-project/oxc/blob/oxlint_v1.98.0/crates/oxc_linter/src/rules/jsx_a11y/lang.rs
+  media-has-caption:
+    on: [react]
+    why: Audio or video without a captions track shuts out deaf users (WCAG 1.2.2); muted video is exempt, so a decorative loop does not trip it.
+    source: https://github.com/oxc-project/oxc/blob/oxlint_v1.98.0/crates/oxc_linter/src/rules/jsx_a11y/media_has_caption.rs
+  mouse-events-have-key-events:
+    on: [react]
+    why: Content shown on mouseover with no focus handler never appears for keyboard users (WCAG 2.1.1).
+    source: https://github.com/oxc-project/oxc/blob/oxlint_v1.98.0/crates/oxc_linter/src/rules/jsx_a11y/mouse_events_have_key_events.rs
+  no-access-key:
+    on: [react]
+    why: '`accessKey` shortcuts collide with screen reader and browser shortcuts, and differ by browser.'
+    source: https://github.com/oxc-project/oxc/blob/oxlint_v1.98.0/crates/oxc_linter/src/rules/jsx_a11y/no_access_key.rs
+  no-aria-hidden-on-focusable:
+    on: [react]
+    why: A focusable element with aria-hidden="true" takes keyboard focus but is silent to a screen reader, which then announces nothing.
+    source: https://github.com/oxc-project/oxc/blob/oxlint_v1.98.0/crates/oxc_linter/src/rules/jsx_a11y/no_aria_hidden_on_focusable.rs
+  no-autofocus:
+    on: [react]
+    why: '`autoFocus` moves focus without user input and skips a screen reader past the content before it; dialogs and popovers are exempt.'
+    source: https://github.com/oxc-project/oxc/blob/oxlint_v1.98.0/crates/oxc_linter/src/rules/jsx_a11y/no_autofocus.rs
+  no-distracting-elements:
+    on: [react]
+    why: '`<marquee>` and `<blink>` move or flash content the user cannot pause (WCAG 2.2.2), and browsers have dropped blink.'
+    source: https://github.com/oxc-project/oxc/blob/oxlint_v1.98.0/crates/oxc_linter/src/rules/jsx_a11y/no_distracting_elements.rs
+  no-interactive-element-to-noninteractive-role:
+    on: [react]
+    why: A non-interactive role on a button, link or input hides the control from assistive technology while it still works by mouse.
+    source: https://github.com/oxc-project/oxc/blob/oxlint_v1.98.0/crates/oxc_linter/src/rules/jsx_a11y/no_interactive_element_to_noninteractive_role.rs
+  no-noninteractive-element-interactions:
+    off: On public React apps it reported an onKeyDown on <form> that cancels on Escape and an onClick on an input group that focuses its input, both correct; no-static-element-interactions and click-events-have-key-events cover clicks on divs and spans.
+  no-noninteractive-element-to-interactive-role:
+    on: [react]
+    why: An interactive role on content such as <li> or <h2> promises keyboard behavior the element does not have; use the real control.
+    source: https://github.com/oxc-project/oxc/blob/oxlint_v1.98.0/crates/oxc_linter/src/rules/jsx_a11y/no_noninteractive_element_to_interactive_role.rs
+    # An option replaces the rule's whole default map, so every element is written out: the
+    # defaults (eslint-plugin-jsx-a11y's recommended list), plus listbox and option.
+    options:
+      ul:
+        value: [listbox, menu, menubar, radiogroup, tablist, tree, treegrid]
+        why: The defaults plus listbox, which the WAI-ARIA Authoring Practices listbox example puts on a <ul> (https://www.w3.org/WAI/ARIA/apg/patterns/listbox/examples/listbox-scrollable/).
+      ol:
+        value: [listbox, menu, menubar, radiogroup, tablist, tree, treegrid]
+        why: An ordered list takes the same composite roles as <ul>.
+      li:
+        value: [menuitem, menuitemcheckbox, menuitemradio, option, row, tab, treeitem]
+        why: The defaults plus option, which the Authoring Practices listbox example puts on each <li>.
+      fieldset:
+        value: [radiogroup, presentation]
+        why: The rule's default for <fieldset>, kept because a list replaces the whole map.
+  no-noninteractive-tabindex:
+    off: Its fix removes tabIndex={0} from scrolling regions such as <pre> code blocks, which keyboard users need to scroll them (axe-core 4.14.1 rule scrollable-region-focusable, WCAG 2.1.1), and from articles in an ARIA feed, which the feed pattern makes focusable.
+  no-redundant-roles:
+    off: It reports <ul role="list">, which restores list semantics that Safari's VoiceOver drops when CSS sets list-style none (WebKit bug 170179), so its fix breaks lists for those users.
+  no-static-element-interactions:
+    on: [react]
+    why: A <div> or <span> with a click handler and no role is invisible to assistive technology as a control (WCAG 4.1.2).
+    source: https://github.com/oxc-project/oxc/blob/oxlint_v1.98.0/crates/oxc_linter/src/rules/jsx_a11y/no_static_element_interactions.rs
+  prefer-tag-over-role:
+    off: It asks for <output> in place of every role="status" live region and <section> for every role="region" (oxlint 1.98.0 on a probe file), rewrites that change no behavior for the user.
+  role-has-required-aria-props:
+    on: [react]
+    why: A role without its required state, such as checkbox without aria-checked, is announced with no state (WCAG 4.1.2).
+    source: https://github.com/oxc-project/oxc/blob/oxlint_v1.98.0/crates/oxc_linter/src/rules/jsx_a11y/role_has_required_aria_props.rs
+  role-supports-aria-props:
+    on: [react]
+    why: An ARIA attribute the element's role does not support is ignored, so the state it was meant to convey is lost.
+    source: https://github.com/oxc-project/oxc/blob/oxlint_v1.98.0/crates/oxc_linter/src/rules/jsx_a11y/role_supports_aria_props.rs
+  scope:
+    on: [react]
+    why: '`scope` on anything but <th> misleads screen readers about which cells a header covers.'
+    source: https://github.com/oxc-project/oxc/blob/oxlint_v1.98.0/crates/oxc_linter/src/rules/jsx_a11y/scope.rs
+  tabindex-no-positive:
+    on: [react]
+    why: A positive tabIndex moves the element ahead of the page's order, so keyboard focus jumps around the page (WCAG 2.4.3).
+    source: https://github.com/oxc-project/oxc/blob/oxlint_v1.98.0/crates/oxc_linter/src/rules/jsx_a11y/tabindex_no_positive.rs

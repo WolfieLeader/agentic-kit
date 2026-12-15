@@ -61,10 +61,10 @@ name: Kit
 
 # The one status the branch rules require. No paths filter: a required
 # check that does not run leaves the pull request waiting forever. A label
-# or a new description runs it again, for the pull request's contract.
+# runs it again, for the critical label.
 on:
   pull_request:
-    types: [opened, synchronize, reopened, edited, labeled, unlabeled]
+    types: [opened, synchronize, reopened, labeled, unlabeled]
   merge_group:
   push:
     branches: [main]
@@ -108,6 +108,13 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
 [[- template "install" . ]]
+[[- range .Pnpm ]]
+      # The npm tools the kits run, at the versions the lockfile pins.
+      - name: Install the npm tools in [[ . ]]
+        if: steps.tree.outputs.checked != 'true'
+        run: pnpm install --frozen-lockfile
+        working-directory: [[ . ]]
+[[- end ]]
       - name: Check
         if: steps.tree.outputs.checked != 'true'
         run: go tool kit check
@@ -151,6 +158,9 @@ jobs:
 [[- template "install" . ]]
       - name: Audit
         run: go tool kit audit
+        env:
+          # zizmor online and release age ask the GitHub API.
+          GH_TOKEN: ${{ github.token }}
 [[ end ]]
 `))
 
@@ -158,8 +168,8 @@ type workflowData struct {
 	Marker, Checkout, SetupGo, Module, Job string
 	// Skippable says that the steps after the tree step run only when no
 	// passing run checked the same tree.
-	Skippable bool
-	Paths     []string
+	Skippable   bool
+	Paths, Pnpm []string
 }
 
 func newWorkflowData() workflowData {
@@ -168,9 +178,19 @@ func newWorkflowData() workflowData {
 
 // checkData is for the workflow that runs kit check on every pull request
 // and push to main.
-func checkData() workflowData {
+func checkData(p *Project) workflowData {
 	data := newWorkflowData()
 	data.Skippable = true
+
+	if slices.ContainsFunc(p.Kits, func(k Kit) bool { return k.Node }) {
+		data.Pnpm = append(data.Pnpm, ".")
+	}
+
+	for _, f := range p.Own.Pnpm {
+		if !slices.Contains(data.Pnpm, f) {
+			data.Pnpm = append(data.Pnpm, f)
+		}
+	}
 
 	return data
 }

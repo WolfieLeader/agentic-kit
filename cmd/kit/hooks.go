@@ -19,19 +19,24 @@ import (
 const hookMarker = "# Written by kit hooks: run it again to change this file."
 
 var (
-	conventionalHeader = regexp.MustCompile(`^(feat|fix|docs|style|refactor|perf|test|build|ci|chore|revert)(\([a-z0-9][a-z0-9._/-]*\))?!?: .+$`)
+	// A scope may be a ticket key, such as ABC-123.
+	conventionalHeader = regexp.MustCompile(`^(feat|fix|docs|style|refactor|perf|test|build|ci|chore|revert)(\([A-Za-z0-9][A-Za-z0-9._/-]*\))?!?: .+$`)
 	autosquashPrefix   = regexp.MustCompile(`^((fixup|squash|amend)! )+`)
 	commitAITrailer    = regexp.MustCompile(`(?i)(co-authored-by\s*:[^\n]*(claude|anthropic|codex|openai|copilot|gemini|cursor)|generated\s+with\s+\[?claude)`)
 )
 
 // hookRuns says what each hook runs: fast checks before a commit, message and
-// branch checks on commit-msg, and protected-branch + clean-tree + full checks
-// before a push.
+// branch checks on commit-msg, protected-branch + clean-tree + full checks
+// before a push, and an install of the kit the agent hooks run after git
+// changes the tree, which may change the kit's version.
 func hookRuns() map[string]string {
 	return map[string]string{
-		"pre-commit": "check -fast",
-		"commit-msg": `hook-commit-msg "$1"`,
-		"pre-push":   "hook-pre-push",
+		"pre-commit":    "check -fast",
+		"commit-msg":    `hook-commit-msg "$1"`,
+		"pre-push":      "hook-pre-push",
+		"post-checkout": "hook-install",
+		"post-merge":    "hook-install",
+		"post-rewrite":  "hook-install",
 	}
 }
 
@@ -67,7 +72,12 @@ func hooks(ctx context.Context, dir string, out io.Writer) error {
 		problems = append(problems, writeHook(root, name, filepath.ToSlash(within), out))
 	}
 
-	return errors.Join(append(problems, root.Close())...)
+	problems = append(problems, root.Close())
+	if err = errors.Join(problems...); err != nil {
+		return err
+	}
+
+	return hookInstall(ctx, dir, out)
 }
 
 // hookCommitMsg enforces commit hygiene: no direct commits on main/master,

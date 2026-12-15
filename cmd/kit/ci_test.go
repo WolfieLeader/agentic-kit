@@ -57,10 +57,10 @@ func ciRepository(t *testing.T, changes map[string]string) (dir, base string) {
 	return dir, strings.TrimSpace(out)
 }
 
-func pullRequestRun(dir, baseRef, baseSHA, body string, labels ...string) *ciRun {
+func pullRequestRun(dir, baseRef, baseSHA string, labels ...string) *ciRun {
 	run := &ciRun{dir: dir, repo: "o/r", eventName: "pull_request"}
 	run.event.Repository.DefaultBranch = "main"
-	run.event.PullRequest = &ciPull{Body: body}
+	run.event.PullRequest = &ciPull{}
 	run.event.PullRequest.Base.Ref = baseRef
 	run.event.PullRequest.Base.SHA = baseSHA
 
@@ -71,30 +71,26 @@ func pullRequestRun(dir, baseRef, baseSHA, body string, labels ...string) *ciRun
 	return run
 }
 
-// TestCIContract: a change to a check path needs the critical label, and a
-// pull request into main names its issue.
+// TestCIContract: a change to a check path needs the critical label.
 func TestCIContract(t *testing.T) {
 	for _, c := range []struct {
 		name    string
 		changes map[string]string
 		base    string
-		body    string
 		labels  []string
 		fails   []string
 	}{
-		{"plain change into main", map[string]string{"app.go": "package app\n"}, "main", "Adds.\n\nCloses #12\n", nil, nil},
-		{"no issue line", map[string]string{"app.go": "package app\n"}, "main", "Adds.", nil, []string{"Closes #<issue>"}},
-		{"no issue with a reason", map[string]string{"app.go": "package app\n"}, "main", "No issue: a typo.\n", nil, nil},
-		{"a workflow without the label", map[string]string{".github/workflows/x.yml": "on: push\n"}, "feature", "", nil, []string{`"critical" label`, ".github/workflows/x.yml"}},
-		{"a project path without the label", map[string]string{"guard/rules.go": "package guard\n"}, "feature", "", nil, []string{"guard/rules.go"}},
-		{"a lockfile with the label", map[string]string{"go.sum": "x\n"}, "feature", "", []string{"critical"}, nil},
-		{"both wrong", map[string]string{"sub/go.mod": "module x\n"}, "main", "", nil, []string{"critical", "Closes"}},
+		{"plain change into main", map[string]string{"app.go": "package app\n"}, "main", nil, nil},
+		{"a workflow without the label", map[string]string{".github/workflows/x.yml": "on: push\n"}, "feature", nil, []string{`"critical" label`, ".github/workflows/x.yml"}},
+		{"a project path without the label", map[string]string{"guard/rules.go": "package guard\n"}, "feature", nil, []string{"guard/rules.go"}},
+		{"a lockfile with the label", map[string]string{"go.sum": "x\n"}, "feature", []string{"critical"}, nil},
+		{"a module into main without the label", map[string]string{"sub/go.mod": "module x\n"}, "main", nil, []string{"critical", "sub/go.mod"}},
 	} {
 		t.Run(c.name, func(t *testing.T) {
 			dir, base := ciRepository(t, c.changes)
 
 			var out bytes.Buffer
-			err := ciContract(t.Context(), pullRequestRun(dir, c.base, base, c.body, c.labels...), &out)
+			err := ciContract(t.Context(), pullRequestRun(dir, c.base, base, c.labels...), &out)
 
 			if len(c.fails) == 0 && err != nil {
 				t.Fatalf("contract: %v", err)
@@ -125,7 +121,7 @@ func TestCIBase(t *testing.T) {
 		{"another app", `{"check_runs":[{"conclusion":"success","app":{"id":1}}]}`, false},
 		{"not yet", `{"check_runs":[]}`, false},
 	} {
-		run := pullRequestRun(".", "feature", "abc", "")
+		run := pullRequestRun(".", "feature", "abc")
 		run.api = fakeAPI(map[string]string{endpoint: c.answer})
 
 		err := ciBase(t.Context(), run, &bytes.Buffer{})
@@ -135,7 +131,7 @@ func TestCIBase(t *testing.T) {
 	}
 
 	// Into the default branch, the branch rules guard the base: no call.
-	run := pullRequestRun(".", "main", "abc", "")
+	run := pullRequestRun(".", "main", "abc")
 	run.api = fakeAPI(nil)
 
 	if err := ciBase(t.Context(), run, &bytes.Buffer{}); err != nil {

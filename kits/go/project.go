@@ -50,6 +50,14 @@ type Project struct {
 	// the kit. golangci-lint reports findings only in lines changed after
 	// it, so the code from before can be brought up to the kit in steps.
 	Adopted string `yaml:"adopted"`
+	// TestTimeout, Skips, Unreachable, NewReleases and Layout are read by
+	// the test, dead code, release age and architecture steps of kit
+	// (hygiene.go).
+	TestTimeout *TestTimeout  `yaml:"test-timeout"`
+	Skips       []Skip        `yaml:"skips"`
+	Unreachable []Unreachable `yaml:"unreachable"`
+	NewReleases []NewRelease  `yaml:"new-releases"`
+	Layout      *Layout       `yaml:"layout"`
 }
 
 // Ban is an import a project bans for itself. A project adds bans; it takes
@@ -138,6 +146,7 @@ func (k *Kit) Config(p *Project, module string) ([]byte, error) {
 	problems = append(problems, k.checkChosen(p.Choose)...)
 	problems = append(problems, p.checkTags()...)
 	problems = append(problems, p.checkGenerated()...)
+	problems = append(problems, p.checkHygiene()...)
 
 	// A branch or a tag moves, and a short hash stops being unique: neither names one commit for good.
 	if p.Adopted != "" && !commit.MatchString(p.Adopted) {

@@ -17,6 +17,8 @@ The command-line tools the kits call and agents work with, the same set on macOS
 | `typos`, `lychee`, `rumdl` | Spelling, offline Markdown links, and Markdown linting. |
 | `scc` | Count code. |
 
+Two Go tools come from the project's `go.mod` instead, at the version it requires: `kit-vet` and `deadcode` (`go get -tool golang.org/x/tools/cmd/deadcode@v0.54.0`). `kit check` runs `go tool <name>`, or the one on `PATH` when `go.mod` has no such tool.
+
 ## Install
 
 macOS (Homebrew + direct checksum-verified releases for tools not in Homebrew core, such as `squawk`):

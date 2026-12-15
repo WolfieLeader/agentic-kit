@@ -5,3 +5,13 @@ go:
       text: ^G204
       path: ^cmd/kit/check\.go$
       why: kit check runs the project's tools. Each program is named by a constant in that file, and a file name is passed with ./ before it.
+  test-timeout:
+    duration: 10m
+    why: The tests of cmd/kit build projects and run every tool over them, which took 386 seconds with the race detector on a busy laptop.
+  skips:
+    - test: ^(TestPathsResolve|TestAuditScansDependencies|TestAuditChecksReleaseAge)$
+      why: They ask the network, which they do only with KIT_ONLINE set, as the Kit workflow sets it.
+  new-releases:
+    - module: golang.org/x/tools
+      version: v0.54.0
+      why: The kit targets the newest x/tools, which kit-vet and deadcode are built from; it reaches seven days on 2026-12-16.

@@ -64,6 +64,9 @@ github.com/doug-martin/goqu
 # github.com/form3tech-oss/jwt-go v0.0.0
 ## explicit; go 1.27
 github.com/form3tech-oss/jwt-go
+# github.com/fortytw2/leaktest v0.0.0
+## explicit; go 1.27
+github.com/fortytw2/leaktest
 # github.com/ghodss/yaml v0.0.0
 ## explicit; go 1.27
 github.com/ghodss/yaml
@@ -298,6 +301,9 @@ go.uber.org/dig
 # go.uber.org/fx v0.0.0
 ## explicit; go 1.27
 go.uber.org/fx
+# go.uber.org/goleak v0.0.0
+## explicit; go 1.27
+go.uber.org/goleak
 # go.uber.org/mock/gomock v0.0.0
 ## explicit; go 1.27
 go.uber.org/mock/gomock

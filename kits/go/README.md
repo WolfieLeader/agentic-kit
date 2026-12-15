@@ -13,6 +13,7 @@ Targets Go 1.27 (`go1.27.5`) and golangci-lint v2.16.0, and nothing older.
 | `settings.yaml` | Linter settings shared by every profile. |
 | `testdata/fixtures/` | A Go module the profiles are tested on: code that must be flagged, and code that must pass. |
 | `analyzers/` | `kit-vet`: custom `go/analysis` passes and upstream `x/tools` checks omitted from `golangci-lint`. |
+| `templates/` | Code a project copies, proved by its own tests. `routes`: a service's test that fails when the routes it serves differ from a list a person reviewed. |
 | [`cmd/kit`](../../cmd/kit) | At the top of the repository, shared by every kit. `kit sync` renders a project's `.golangci.yml` from its `agentic-kit.yaml`. `kit check` runs every offline check of the project, `kit audit` the checks that ask the network, `kit fix` applies safe mechanical fixes, `kit hooks` writes hardened git hooks, and `kit verify-binary` checks compiled Go binaries. |
 
 The repository is one Go module, and its own `agentic-kit.yaml` and `.golangci.yml` sit at its top: the kit's code is a project of the kit.
@@ -20,7 +21,7 @@ The repository is one Go module, and its own `agentic-kit.yaml` and `.golangci.y
 ## What the profiles enforce
 
 - **Every linter is on or off, with a reason.** A linter is on when its findings are bugs and nearly always right, and no other linter already reports them. Two written exceptions report no bug. One holds code to the current form of the language: modernize, staticcheck's simplifications and six of its quick fixes; nothing else that only asks for another spelling is on. The other limits how hard a function is to follow: gocognit, at its default of 30, and no other limit.
-- **The stack**: the standard library first (`errors`, `slices`, `log/slog`, `uuid`, `encoding/json/v2`, `net/http` routing), then one library per job (pgx with sqlc, goose, connect, franz-go, valkey-go, testify for assertions, go.uber.org/mock for mocks). The alternatives are banned, and the message names the pick.
+- **The stack**: the standard library first (`errors`, `slices`, `log/slog`, `uuid`, `encoding/json/v2`, `net/http` routing), then one library per job (pgx with sqlc, goose, connect, franz-go, valkey-go, testify for assertions, go.uber.org/mock for mocks, goleak for goroutine leaks). The alternatives are banned, and the message names the pick.
 - **Choices**: where the pick depends on what the project runs, the project chooses. A project on a Redis server takes go-redis instead of valkey-go. It gets one of the two and the other is banned: it has both only where a written exception says so.
 - **Calls**: no `panic` outside `_test.go` files, no `os.Exit` outside `main`, no root context outside `main` and tests, no process-wide logger or HTTP client, no `time.Sleep` in tests.
 - **Security**: gosec for the code (SAST) and gitleaks for secrets in `kit check`; govulncheck for the dependencies (SCA) in `kit audit`.
@@ -62,6 +63,26 @@ The roles differ in a few rules: a command may print and may use the local time 
          text: ^G501
          path: ^internal/checksum/
          why: The checksum is not a security measure.
+     layout: # where packages sit, and which slices import each other
+       folders: [., cmd/*, internal/store, internal/features/*]
+       slices: [internal/features/*]
+       edges:
+         - from: internal/features/orders
+           to: internal/features/users
+           why: An order shows its buyer's name.
+     skips: # the tests that may skip, each with its reason
+       - test: ^TestOnline$
+         why: It asks a service that only the nightly job reaches.
+     unreachable: # the functions deadcode reports that the project keeps
+       - func: ^example\.com/app/internal/plugin\.Register$
+         why: The plugin host calls it by name.
+     new-releases: # module versions kit audit takes before they are seven days old
+       - module: golang.org/x/net
+         version: v0.50.1
+         why: It fixes a vulnerability the service is exposed to.
+     test-timeout: # in place of two minutes for each test binary
+       duration: 5m
+       why: The parser's tests replay every recorded file.
    ```
 
 3. Run `go tool kit sync`. It writes `.golangci.yml`, which golangci-lint finds on its own. Commit both files.
@@ -95,6 +116,9 @@ The class comes from a closed list, so a count means something: `go tool kit fin
 | `modules` | A `go.mod` in the repository, other than the project's, with no `agentic-kit.yaml` next to it and no `testdata` folder above it. `./...` stops at a folder with a `go.mod` of its own, so no Go step reads that module: it is a project with its own `kit check`, or test data. | yes |
 | `golangci-lint` | A finding, or a golangci-lint that is not the release the kit pins. It waits for another golangci-lint that is running, such as an editor's. | yes |
 | `kit-vet` | A finding from the custom Go analyzers and upstream `x/tools` passes (`scannererr`, `sqlrowserr`, `timeequal`, `txscope`, `boundedio`, `httpclienttimeout`, `jsonduration`, `jsonv2omitempty`, `mainrootctx`, `pgxrowsaffected`, `secretequal`, `shutdown`, `slogsafe`, `testclock`). It runs the project's `go.mod` tool, or else the `kit-vet` on `PATH`, and fails when there is neither (`go get -tool github.com/WolfieLeader/agentic-kit/kits/go/analyzers/cmd/kit-vet`). It reads the files behind the project's `build-tags`, as golangci-lint does. | yes |
+| `test files` | A test file behind the `integration` or `e2e` tag that is not named `*_integration_test.go` or `*_e2e_test.go`, a file named so without the tag, or a build line that is true with neither tag set (`integration \|\| linux`), so the unit lane builds it too: kit-vet's `testclock` reads the lane from the tag or the name, so the two agree. A package that starts a goroutine (a `go` statement, or a `Go` method that takes one function, as `sync.WaitGroup` and `errgroup.Group` have) with no `goleak.VerifyTestMain` in a test file the unit lane builds. A testcontainers image that is not a string pinned by digest (`name:tag@sha256:…`), in a `ContainerRequest`'s `Image`, `testcontainers.WithImage`, or the `Run` of `testcontainers` or a module, read with the project's `build-tags`. A file of the repository, outside `testdata`, that turns Ryuk off: `TESTCONTAINERS_RYUK_DISABLED` set to `true`, or `ryuk.disabled` set to `1`, `true`, `yes` or `on`, the values testcontainers-go v0.45.0 obeys. | yes |
+| `architecture` | When `agentic-kit.yaml` declares a `layout`: a package in no folder of `folders`, a package with code and no `doc.go`, a package of one slice that imports another slice with no edge in `edges`, and an edge no import uses. It reads the packages and imports `go list` reports with the project's `build-tags`, tests included. | yes |
+| `deadcode` | A function no main package and no test reaches, as `deadcode -test` reports it with the project's `build-tags` (generated files left out), unless `unreachable` keeps it with the reason; or an `unreachable` entry that keeps nothing. Skipped for a library, whose exported functions are for other modules. It runs the project's `go.mod` tool, or else the `deadcode` on `PATH`, and fails when there is neither (`go get -tool golang.org/x/tools/cmd/deadcode@v0.54.0`). | |
 | `gitleaks` | A secret: in what is staged (fast), or in any commit `HEAD` holds, a removed one and a merge's own lines included. `.gitattributes` cannot hide a file from it, and a scan that git stopped early fails. Other branches are left to their own runs, so the answer does not depend on which branches a clone has; the `pre-push` hook refuses to push them from here. | yes |
 | `typos` | A misspelled word, in any file, the ones whose name begins with a dot included. Its settings come from the top of the repository alone (`typos.toml`, `_typos.toml`, `.typos.toml`, or a `Cargo.toml` or `pyproject.toml` with a typos section): one in a folder below or above is not read. | yes |
 | `lychee` | A broken local Markdown link or heading anchor (runs offline), in any Markdown file, one with `[`, `]`, `*` or `?` in its path included. Its settings come from `lychee.toml` at the top of the repository alone, not from `package.json`, `pyproject.toml` or `Cargo.toml`. | yes |
@@ -111,7 +135,7 @@ The class comes from a closed list, so a count means something: `go tool kit fin
 | `buf` | A Protocol Buffers lint or formatting issue (`buf lint`, `buf format -d --exit-code`) when `buf.yaml` exists, or a `.proto` file in no module of a `buf.yaml`, which buf does not read. | yes |
 | `go mod tidy` | `go mod tidy -diff` shows a change to `go.mod` or `go.sum`. | |
 | `go generate` | Running the `//go:generate` lines changes a file that git does not ignore: what is committed is stale. The step runs the generators and leaves the new files in place. | |
-| `go test` | A failing test, or a data race: the tests run with `-race -count=1 -shuffle=on`, in the `Pacific/Chatham` time zone (12:45 or 13:45 ahead of UTC), so a test that takes local time for UTC fails on every machine. Also a package whose tests did not run because its `TestMain` returned before calling `m.Run`, which `go test` reports as ok. | |
+| `go test` | A failing test, or a data race: the tests run with `-race -count=1 -shuffle=on -timeout=2m` (or the `test-timeout` the project names, with its reason), in the `Pacific/Chatham` time zone (12:45 or 13:45 ahead of UTC), so a test that takes local time for UTC fails on every machine, and a test that hangs fails after two minutes with what it was doing, not after go test's ten. Then every benchmark runs once (`-run=^$ -bench=. -benchtime=1x`), so a broken one fails. A package whose tests did not run also fails: its `TestMain` returned before calling `m.Run`, or it has test files and no test, example, fuzz target or benchmark ran, which `go test` reports as ok. So does a test that skipped, unless `skips` names it with the reason: a run that tested less still passes. Fuzz targets run their seed corpus, as `go test` runs them; new inputs come from a scheduled job, since `-fuzz` takes one target of one package and runs until `-fuzztime` ends, and `kit check` gives the same answer every run. | |
 
 `kit audit` runs the checks that ask the network. Their answer changes when a database does, so they stay out of `kit check`, which gives the same answer on every run. Run it on a schedule and when a lockfile changes.
 
@@ -120,6 +144,7 @@ The class comes from a closed list, so a count means something: `go tool kit fin
 | `govulncheck` | A known vulnerability in code the project can reach, the files behind its `build-tags` included. It asks the Go vulnerability database. |
 | `osv-scanner` | A known vulnerability in a dependency of a lockfile other than `go.mod` (`pnpm-lock.yaml`, `Cargo.lock`, `uv.lock` and the others osv-scanner reads), outside `testdata` folders. govulncheck owns Go. It asks the OSV database. |
 | `zizmor online` | An impostor commit, a known-vulnerable action, a confusable ref or a version comment that names another release ([GitHub Actions kit](../github-actions/README.md)). It asks the GitHub API with `GH_TOKEN`, `GITHUB_TOKEN` or `gh auth token`, and fails without one. |
+| `release age` | A module `go.mod` requires directly, or one that provides a `tool` of `go.mod`, whose version the Go module proxy says was published less than seven days ago, unless `new-releases` names that version with the reason; or a `new-releases` entry that names no such version. A compromised release is usually found and pulled within days, and agents move to the newest version by default. Seven days is zizmor's default for a Dependabot cooldown, and the choice of 44 of the 53 surveyed repositories that set one ([recurring checks](../../atlases/github-actions/recurring-checks.md)). A module replaced with a folder is skipped; one replaced with another module is read as that module. |
 
 The Go steps read the module, and are skipped in a folder with no `go.mod`. The others read every file of the git repository the module is in that git does not ignore, so a project in a folder of a larger repository checks that repository's workflows and scripts too.
 
@@ -180,6 +205,8 @@ Refused:
 - a `linter` exception for `depguard`, `forbidigo` or `nolintlint`.
 
 The kit cannot tell a narrow pattern from one that happens to cover the whole project, such as `^(cmd|internal)/`. Whoever reviews `agentic-kit.yaml` reads the pattern and the reason.
+
+The steps outside golangci-lint take their exceptions under keys of their own, each with a `why`: `skips` (a pattern over a test's name, such as `^TestStore/postgres$`), `unreachable` (a pattern over a function's package path, a dot and its name), `new-releases` (a module and its exact version, so the exception ends when the version changes) and `test-timeout`. A pattern that matches everything is refused, and so is an entry that keeps nothing: an `unreachable` that matches no dead function, a `new-releases` version that is not young or not required. A test listed under `skips` that runs is fine: `KIT_ONLINE` and the like decide at run time.
 
 ### What `kit sync -check` catches
 

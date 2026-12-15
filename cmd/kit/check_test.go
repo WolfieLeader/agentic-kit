@@ -21,8 +21,9 @@ import (
 func passing() map[string]string {
 	return map[string]string{
 		"go.mod":           "module example.com/app\n\ngo 1.27.0\n",
-		"agentic-kit.yaml": "go:\n  role: library\nterraform:\n  engine: opentofu\n",
-		"app.go":           "// Package app adds numbers.\npackage app\n\n// Add returns the sum of a and b.\nfunc Add(a, b int) int { return a + b }\n",
+		"agentic-kit.yaml": "go:\n  role: library\n  layout:\n    folders: [.]\nterraform:\n  engine: opentofu\n",
+		"doc.go":           "// Package app adds numbers.\npackage app\n",
+		"app.go":           "package app\n\n// Add returns the sum of a and b.\nfunc Add(a, b int) int { return a + b }\n",
 		"app_test.go": "package app_test\n\nimport (\n\t\"testing\"\n\n\t\"example.com/app\"\n)\n\n" +
 			"func TestAdd(t *testing.T) {\n\tt.Parallel()\n\n\tif got := app.Add(1, 2); got != 3 {\n\t\tt.Errorf(\"Add(1, 2) = %d, want 3\", got)\n\t}\n}\n",
 		"README.md":            "# app\n\nAdds numbers.\n",
@@ -411,8 +412,6 @@ func only(names ...string) []step {
 func TestCheckRunsTheProject(t *testing.T) {
 	files := passing()
 	files["gen.go"] = "package app\n\n//go:generate\tsh -c \"printf '// Package app adds numbers.\\\\npackage app\\\\n' > doc.go\"\n"
-	files["doc.go"] = "// Package app adds numbers.\npackage app\n"
-	files["app.go"] = "package app\n\n// Add returns the sum of a and b.\nfunc Add(a, b int) int { return a + b }\n"
 
 	names := []string{"go mod tidy", "go generate", "go test"}
 
@@ -440,8 +439,11 @@ func TestCheckRunsTheProject(t *testing.T) {
 			"go test", "early/early_test.go", "package early_test\n\nimport \"testing\"\n\nfunc TestMain(m *testing.M) {}\n\nfunc TestNever(t *testing.T) {}\n",
 			"example.com/app/early: its TestMain returned before m.Run, so its tests did not run",
 		},
-		// m.Run finds no test, and says so.
-		{"", "none/none_test.go", "package none_test\n\nimport \"testing\"\n\nfunc TestMain(m *testing.M) { m.Run() }\n", ""},
+		// m.Run finds no test, and says so: the package has test files and tested nothing.
+		{
+			"go test", "none/none_test.go", "package none_test\n\nimport \"testing\"\n\nfunc TestMain(m *testing.M) { m.Run() }\n",
+			"example.com/app/none: no test ran, and the package has test files",
+		},
 	}
 
 	for _, tt := range tests {

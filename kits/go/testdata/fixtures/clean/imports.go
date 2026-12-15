@@ -20,6 +20,7 @@ import (
 	_ "github.com/testcontainers/testcontainers-go"
 	_ "github.com/twmb/franz-go/pkg/kgo"
 	_ "github.com/valkey-io/valkey-go"
+	_ "go.uber.org/goleak"
 	_ "go.uber.org/mock/gomock"
 	_ "go.yaml.in/yaml/v4"
 	_ "golang.org/x/crypto/argon2"

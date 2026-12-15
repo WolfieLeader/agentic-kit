@@ -1,0 +1,10 @@
+go:
+  role: service
+  build-tags: [integration, e2e]
+  layout:
+    folders: [., cmd/*, internal/*]
+    slices: [internal/*]
+    edges:
+      - from: internal/orders
+        to: internal/accounts
+        why: An order names its buyer.

@@ -194,4 +194,7 @@ Nothing on this page is dropped. The order only says what is built first.
 | [SQL atlas](atlases/sql/README.md), with the owner's open questions (the migration runner first) | done |
 | [Kubernetes kit](kits/kubernetes/README.md) | done |
 | [GitHub Actions kit](kits/github-actions/README.md) | done |
-| Kits: TypeScript, Terraform | in progress |
+| [Terraform kit](kits/terraform/README.md) | done |
+| [TypeScript kit](kits/typescript/README.md): base, Node, Workers, Effect, React and TanStack Start | done |
+| [HTML and CSS kit](kits/html-css/README.md) | done |
+| [SQL kit](kits/sql/README.md), for PostgreSQL 18 and 19 | done |

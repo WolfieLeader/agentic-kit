@@ -9,7 +9,7 @@ A kit is what an agent needs to write one language well, and what a person needs
 | [Kubernetes](kubernetes/README.md) | kubeconform, kube-linter, Pod Security Standards, own checks, fixtures and check |
 | [GitHub Actions](github-actions/README.md) | every zizmor audit and actionlint check decided, picks, fixtures, check and audit |
 | [Terraform](terraform/README.md) | every TFLint rule decided (4 rulesets), the kit's own checks, fixtures, sync, check (fmt, TFLint, validate) and audit (init) |
-| [TypeScript](typescript/README.md) | first slice: base, Node, Workers, Effect, plain, service, library and CLI; rules, picks, sync, check and fix. UI layers in progress |
+| [TypeScript](typescript/README.md) | base, Node, Workers, Effect, React and TanStack Start layers; plain, service, library, CLI and web app; rules, picks, sync, check and fix |
 | [HTML and CSS](html-css/README.md) | stylelint, use-baseline and html-validate decided; base, Tailwind 4 and logical layers; Baseline target; fixtures, sync, check and fix |
 | [SQL](sql/README.md) | squawk decisions, goose and Drizzle checks, derived goose files, database test templates |
 

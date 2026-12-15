@@ -1,0 +1,13 @@
+{
+  "//": "Written by kit sync from agentic-kit.yaml, in part: the entries that \"//kit\" counts and names are the kit's. Change those in agentic-kit.yaml and run `go tool kit sync`. Add the project's own after the kit's.",
+  "mcpServers": {
+    "gopls": {
+      "command": "go",
+      "args": [
+        "run",
+        "golang.org/x/tools/gopls@v0.25.0",
+        "mcp"
+      ]
+    }
+  }
+}

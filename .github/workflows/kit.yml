@@ -1,13 +1,16 @@
+# Written by kit sync from agentic-kit.yaml. Do not edit: change agentic-kit.yaml and run `go tool kit sync`.
+
 name: Kit
 
-# Every pull request: the check reads every file of the repository.
+# The one status the branch rules require. No paths filter: a required
+# check that does not run leaves the pull request waiting forever.
 on:
   pull_request:
+  merge_group:
   push:
     branches: [main]
 
-permissions:
-  contents: read
+permissions: {}
 
 concurrency:
   group: kit-${{ github.ref }}
@@ -17,56 +20,35 @@ jobs:
   check:
     name: Check
     runs-on: ubuntu-24.04
-    timeout-minutes: 15
+    timeout-minutes: 30
+    permissions:
+      contents: read
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
           # The secret scan reads every commit.
           fetch-depth: 0
-      # Go, golangci-lint and the other tools, at the versions tools.tsv pins.
+      # Only to run go: the next step installs the Go that tools.tsv pins.
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: go.mod
+          cache: false
+      # The tools the kit runs, each at the release and sha256 its
+      # tools/tools.tsv pins, from the kit's module at the version go.mod pins.
       - name: Install the tools
         run: |
-          PREFIX="$RUNNER_TEMP/tools" sh tools/ubuntu.sh
+          go mod download github.com/WolfieLeader/agentic-kit
+          dir="$(go list -m -f '{{.Dir}}' github.com/WolfieLeader/agentic-kit)"
+          PREFIX="$RUNNER_TEMP/tools" sh "$dir/tools/ubuntu.sh"
           echo "$RUNNER_TEMP/tools/bin" >> "$GITHUB_PATH"
-      # The repository runs kit-vet and deadcode as its go.mod tools. The
-      # tests build projects of their own, which find them on PATH.
-      - name: Build kit, kit-vet and deadcode
-        run: |
-          go build -o "$RUNNER_TEMP/tools/bin/kit" ./cmd/kit
-          go build -o "$RUNNER_TEMP/tools/bin/kit-vet" ./kits/go/analyzers/cmd/kit-vet
-          go build -o "$RUNNER_TEMP/tools/bin/deadcode" golang.org/x/tools/cmd/deadcode
-      # The TypeScript kit's tests run the tools it pins, from this folder.
-      - name: Install the TypeScript tools
+      # The npm tools the kits run, at the versions the lockfile pins.
+      - name: Install the npm tools in kits/typescript/testdata/tools
         run: pnpm install --frozen-lockfile
         working-directory: kits/typescript/testdata/tools
-      # The HTML and CSS kit's tests run the tools it pins, from this folder.
-      - name: Install the HTML and CSS tools
+      # The npm tools the kits run, at the versions the lockfile pins.
+      - name: Install the npm tools in kits/html-css/testdata/tools
         run: pnpm install --frozen-lockfile
         working-directory: kits/html-css/testdata/tools
-      # The kit checks itself with the command a project runs.
       - name: Check
-        run: kit check
-        env:
-          KIT_ONLINE: "1"
-          # zizmor's online audits, which the GitHub Actions kit's tests run, ask the GitHub API.
-          GH_TOKEN: ${{ github.token }}
-
-  # The SQL kit's database test templates, on PostgreSQL 18 and 19 in docker.
-  # kit check itself stays offline.
-  templates:
-    name: SQL templates
-    runs-on: ubuntu-24.04
-    timeout-minutes: 15
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          persist-credentials: false
-      - name: Install the tools
-        run: |
-          PREFIX="$RUNNER_TEMP/tools" sh tools/ubuntu.sh
-          echo "$RUNNER_TEMP/tools/bin" >> "$GITHUB_PATH"
-      - name: Run the templates
-        run: go test -count=1 -run TestTemplates ./kits/sql/
-        env:
-          KIT_POSTGRES: "1"
+        run: go tool kit check

@@ -95,6 +95,8 @@ require (
 )
 
 tool (
+	github.com/WolfieLeader/agentic-kit/cmd/kit
+	github.com/WolfieLeader/agentic-kit/guard/cmd/agent-guard
 	github.com/WolfieLeader/agentic-kit/kits/go/analyzers/cmd/kit-vet
 	golang.org/x/tools/cmd/deadcode
 )

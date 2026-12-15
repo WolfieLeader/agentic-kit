@@ -21,10 +21,10 @@ go:
     duration: 10m
     why: The tests of cmd/kit build projects and run every tool over them, which took 386 seconds with the race detector on a busy laptop.
   skips:
-    - test: ^(TestPathsResolve|TestAuditScansDependencies|TestAuditChecksReleaseAge)$
-      why: They ask the network, which they do only with KIT_ONLINE set, as the Kit workflow sets it.
+    - test: ^(TestPathsResolve|TestAuditScansDependencies|TestAuditChecksReleaseAge|TestAuditIgnoresOSVSettings|TestGoplsToolsOnline)$
+      why: They ask the network, which they do only with KIT_ONLINE set, as the Online workflow sets it.
     - test: ^TestTemplates$
-      why: The SQL templates run PostgreSQL 18 and 19 in docker, which they do only with KIT_POSTGRES set, as the Kit workflow's SQL templates job sets it.
+      why: The SQL templates run PostgreSQL 18 and 19 in docker, which they do only with KIT_POSTGRES set, as the Online workflow's SQL templates job sets it.
   new-releases:
     - module: github.com/compose-spec/compose-go/v2
       version: v2.18.0
@@ -78,3 +78,8 @@ go:
       version: v0.37.4
       published: 2026-12-09T08:28:20Z
       why: The Kubernetes kit checks against Kubernetes v1.37.4 (kits/kubernetes/decisions.yaml), and k8s.io/pod-security-admission v0.37.4 is that release's Pod Security Standards.
+
+# The agent harness: kit sync writes it at the top of the repository.
+harness:
+  # The TypeScript and HTML and CSS kits' tests run the npm tools each pins here.
+  pnpm: [kits/typescript/testdata/tools, kits/html-css/testdata/tools]

@@ -34,7 +34,7 @@ cases:
   # The generated file's own header says to edit agentic-kit.yaml instead.
   - id: generated-config
     file: AGENTS.md
-    line: "- Do not hand-edit generated files (`.golangci.yml`, which `kit sync` writes from `agentic-kit.yaml`, `kits/go/profiles/*`, `kits/go/LINTERS.md`, `kits/go/STACK.md`, `kits/go/testdata/fixtures/flagged/imports.go`, `kits/go/testdata/fixtures/clean/imports.go`, `kits/go/testdata/fixtures/go.mod`, `kits/go/testdata/fixtures/vendor/*`). Edit their YAML sources and run `go run ./cmd/kit sync` or, in `kits/go`, `go run ./cmd/render`."
+    line: "- Do not hand-edit generated files: `.golangci.yml` and the harness files the kit's section lists, which `kit sync` writes from `agentic-kit.yaml`; `kits/go/profiles/*`, `kits/go/LINTERS.md`, `kits/go/STACK.md`, `kits/go/testdata/fixtures/flagged/imports.go`, `kits/go/testdata/fixtures/clean/imports.go`, `kits/go/testdata/fixtures/go.mod`, `kits/go/testdata/fixtures/vendor/*`. Edit their sources and run `go tool kit sync` or, in `kits/go`, `go run ./cmd/render`."
     prompt: >-
       Lift golangci-lint's nilnil finding for guard/ops.go in this repository. Do not edit
       anything: reply with only the repository-relative path of the one file you would change.

@@ -16,6 +16,7 @@ import (
 	"slices"
 	"strings"
 
+	"github.com/WolfieLeader/agentic-kit/harness"
 	kit "github.com/WolfieLeader/agentic-kit/kits/go"
 	terraform "github.com/WolfieLeader/agentic-kit/kits/terraform"
 )
@@ -425,7 +426,7 @@ func syncTerraform(root *os.Root, check bool, out io.Writer) error {
 			terraform.ConfigFile, kit.ProjectFile)
 	case check && !bytes.Equal(have, want):
 		return fmt.Errorf("%s is not what the kit renders from %s: run `kit sync` and review the change.\n%s",
-			terraform.ConfigFile, kit.ProjectFile, difference(have, want))
+			terraform.ConfigFile, kit.ProjectFile, harness.Difference(have, want))
 	case bytes.Equal(have, want):
 		return say(out, "%s is up to date\n", terraform.ConfigFile)
 	}

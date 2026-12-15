@@ -9,6 +9,8 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+
+	"github.com/WolfieLeader/agentic-kit/guard/hook"
 )
 
 // runAsGuard makes the test binary act as agent-guard, so the process tests
@@ -266,7 +268,7 @@ func TestRunInProcess(t *testing.T) {
 
 			var stderr bytes.Buffer
 
-			code := run(t.Context(), tc.args, strings.NewReader(tc.stdin), &stderr)
+			code := hook.Run(t.Context(), tc.args, strings.NewReader(tc.stdin), &stderr)
 			checkResult(t, tc, code, stderr.String())
 		})
 	}
@@ -277,8 +279,8 @@ func TestOversizedPayloadBlocks(t *testing.T) {
 
 	var stderr bytes.Buffer
 
-	big := strings.NewReader(`{"tool_name":"Bash","tool_input":{"command":"` + strings.Repeat("a", maxPayload) + `"}}`)
-	if code := run(t.Context(), nil, big, &stderr); code != block || !strings.Contains(stderr.String(), "larger than") {
-		t.Errorf("run() = %d, stderr %q; want %d and a size error", code, stderr.String(), block)
+	big := strings.NewReader(`{"tool_name":"Bash","tool_input":{"command":"` + strings.Repeat("a", hook.MaxPayload) + `"}}`)
+	if code := hook.Run(t.Context(), nil, big, &stderr); code != hook.Block || !strings.Contains(stderr.String(), "larger than") {
+		t.Errorf("run() = %d, stderr %q; want %d and a size error", code, stderr.String(), hook.Block)
 	}
 }

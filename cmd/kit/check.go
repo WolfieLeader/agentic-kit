@@ -62,6 +62,10 @@ func steps() []step {
 		{"migration history", true, (*checker).migrationHistory},
 		{"sqlc", true, (*checker).sqlQueries},
 		{"buf", true, (*checker).protos},
+		{"terraform checks", true, terraformOnly((*checker).terraformChecks)},
+		{"terraform fmt", true, terraformOnly((*checker).terraformFormat)},
+		{"tflint", true, terraformOnly((*checker).tflint)},
+		{"terraform validate", false, terraformOnly((*checker).terraformValidate)},
 		{"go mod tidy", false, goOnly((*checker).tidy)},
 		{"go generate", false, goOnly((*checker).generated)},
 		{"go test", false, goOnly((*checker).tests)},
@@ -76,6 +80,7 @@ func auditSteps() []step {
 		{"govulncheck", false, goOnly((*checker).dependencies)},
 		{"osv-scanner", false, (*checker).lockfiles},
 		{"zizmor online", false, (*checker).workflowAuditOnline},
+		{"terraform init", false, terraformOnly((*checker).terraformInit)},
 	}
 }
 
@@ -606,12 +611,18 @@ func installed(name string) error {
 //     repository's zizmor.yml (crates/zizmor/src/cli.rs:252).
 //   - SHELLCHECK_OPTS: shellcheck v0.12.0 takes options from it, -e among
 //     them (shellcheck.hs:202), and actionlint runs shellcheck too.
+//   - TF_CLI_ARGS and TF_CLI_ARGS_<command> add flags to every Terraform and
+//     OpenTofu command, TF_DATA_DIR and TF_CLI_CONFIG_FILE move what they
+//     read, TERRAFORM_CONFIG is the old name of the latter, and
+//     TFLINT_CONFIG_FILE and TFLINT_PLUGIN_DIR do the same for TFLint
+//     v0.66.0 (docs/user-guide/environment_variables.md).
 func overrides(variable string) bool {
 	name, _, _ := strings.Cut(variable, "=")
 
 	return name == "GOFLAGS" || name == "SHELLCHECK_OPTS" ||
 		strings.HasPrefix(name, "GOLANGCI_") && name != "GOLANGCI_LINT_CACHE" ||
-		strings.HasPrefix(name, "HADOLINT_") || strings.HasPrefix(name, "ZIZMOR_")
+		strings.HasPrefix(name, "HADOLINT_") || strings.HasPrefix(name, "ZIZMOR_") ||
+		strings.HasPrefix(name, "TF_") || strings.HasPrefix(name, "TOFU_") || strings.HasPrefix(name, "TFLINT_") || name == "TERRAFORM_CONFIG"
 }
 
 // execute runs a command in dir with input and the environment added to the
@@ -674,6 +685,12 @@ func (c *checker) matched(match func(string) bool) []string {
 
 // over runs a tool on the files that match, or skips when none does.
 func (c *checker) over(ctx context.Context, what string, match func(string) bool, name string, args ...string) error {
+	return c.overFrom(ctx, what, match, "", name, args...)
+}
+
+// overFrom is over for a tool that reads input, such as the kit's default
+// settings when the step names noSettings.
+func (c *checker) overFrom(ctx context.Context, what string, match func(string) bool, input, name string, args ...string) error {
 	files := c.matched(match)
 	if len(files) == 0 {
 		return inapplicable("the repository has no " + what)
@@ -684,13 +701,15 @@ func (c *checker) over(ctx context.Context, what string, match func(string) bool
 		files[i] = "./" + file
 	}
 
-	return tool(ctx, c.repo, name, append(args, files...)...)
+	_, err := outputFrom(ctx, c.repo, input, name, append(args, files...)...)
+
+	return err
 }
 
 // noSettings is what a step names as a tool's settings file when the
-// repository has none: the step writes settings that set nothing on the
-// tool's standard input. A tool that finds no file of the project goes on to
-// one of the user's, outside the repository.
+// repository has none: the step writes the kit's default settings, or none, on
+// the tool's standard input. A tool that finds no file of the project goes on
+// to one of the user's, outside the repository.
 const noSettings = "/dev/stdin"
 
 // topFile returns the first of the names that is a file at the top of the
@@ -719,7 +738,7 @@ func (c *checker) runSync(checkOnly bool) error {
 		return fmt.Errorf("open the project folder: %w", err)
 	}
 
-	return errors.Join(sync(root, checkOnly, io.Discard), root.Close())
+	return errors.Join(sync(root, checkOnly, io.Discard), syncTerraform(root, checkOnly, io.Discard), root.Close())
 }
 
 // modules finds the Go modules of the repository that no run of the checks
@@ -937,9 +956,12 @@ func (c *checker) secrets(ctx context.Context) error {
 	return nil
 }
 
-// spelling hands typos the list of files: by itself it walks the folder and
-// leaves out every file and folder whose name begins with a dot. With
-// --force-exclude the project's typos.toml still takes files out.
+// spelling hands typos the prose files: by itself it walks the folder and
+// leaves out every file and folder whose name begins with a dot. Code is left
+// out: what typos reports there is mostly encoded data and fixtures that
+// misspell on purpose, and fixing those breaks them, while a typo in a name or
+// a comment is no bug. With --force-exclude the project's typos.toml still
+// takes files out.
 //
 // For each file, typos v1.53.0 reads the settings of the nearest folder above
 // it with a typos.toml, _typos.toml or .typos.toml, or a Cargo.toml or
@@ -948,14 +970,30 @@ func (c *checker) secrets(ctx context.Context) error {
 // replace the repository's for its files. With --isolated it reads none of
 // them, and the step names the file at the top.
 func (c *checker) spelling(ctx context.Context) error {
+	files := c.matched(prose)
+	if len(files) == 0 {
+		return inapplicable("the repository has no Markdown or text file")
+	}
+
 	args := []string{"--format", "brief", "--force-exclude", "--isolated", "--file-list", "-"}
 	if config := c.topFile("typos.toml", "_typos.toml", ".typos.toml", "Cargo.toml", "pyproject.toml"); config != "" {
 		args = append(args, "--config", config)
 	}
 
-	_, err := outputFrom(ctx, c.repo, strings.Join(c.files, "\n"), "typos", args...)
+	_, err := outputFrom(ctx, c.repo, strings.Join(files, "\n"), "typos", args...)
 
 	return err
+}
+
+// prose matches the files people read as text: Markdown, plain text and the
+// other documentation formats.
+func prose(file string) bool {
+	switch path.Ext(file) {
+	case ".md", ".mdx", ".markdown", ".txt", ".rst", ".adoc":
+		return true
+	}
+
+	return false
 }
 
 // shellExtensions make a file a shell script: shfmt's (mvdan.cc/sh/v3 v3.15.0,
@@ -1404,10 +1442,20 @@ func makefile(file string) bool {
 
 // makefiles runs checkmake with checkmake.ini at the top of the repository
 // alone: without one it reads $HOME/checkmake.ini (cmd/checkmake/main.go,
-// v0.3.2).
+// v0.3.2), so the step gives it checkmakeDefaults instead.
 func (c *checker) makefiles(ctx context.Context) error {
-	return c.over(ctx, "Makefile", makefile, "checkmake", "--config", cmp.Or(c.topFile("checkmake.ini"), noSettings))
+	if config := c.topFile("checkmake.ini"); config != "" {
+		return c.over(ctx, "Makefile", makefile, "checkmake", "--config", config)
+	}
+
+	return c.overFrom(ctx, "Makefile", makefile, checkmakeDefaults, "checkmake", "--config", noSettings)
 }
+
+// checkmakeDefaults turns off the two rules whose fix makes a Makefile worse:
+// minphony asks for all, clean and test targets a project may not have, and
+// maxbodylength cuts a recipe up at five lines. checkmake v0.3.2 skips a rule
+// whose settings say disabled = true (validator/validator.go:29).
+const checkmakeDefaults = "[minphony]\ndisabled = true\n\n[maxbodylength]\ndisabled = true\n"
 
 func markdownFile(file string) bool {
 	return path.Ext(file) == ".md"

@@ -16,8 +16,9 @@
 formatters: [gofumpt, goimports]
 settings:
   errcheck:
-    # An error dropped on purpose is written `_ = f()` with a //nolint:errcheck and its reason.
-    check-blank: true
+    # An error dropped on purpose is written `_ = f()`: the blank says it was on purpose, and a
+    # suppression on each one would teach agents to copy suppressions.
+    check-blank: false
     # Calls whose error nobody can act on, added to errcheck's own list. Without them the only
     # answer to a finding is a suppression, and suppressions get copied.
     exclude-functions:
@@ -46,16 +47,18 @@ settings:
       - fmt.Fprintln(fmt.State)
       # A directory handle holds no data to lose.
       - (*os.Root).Close
-    # forcetypeassert owns unchecked type assertions: its message says what is wrong.
+    # An unchecked type assertion is off for the reason forcetypeassert is off in decisions.yaml.
     check-type-assertions: false
   exhaustive:
     # golangci-lint's reference file still writes `map`; v2.16.0 itself wants `mapliteral` and warns about `map`.
     check: [switch, mapliteral]
     # A default branch does not excuse a missing case.
     default-signifies-exhaustive: false
-    # Except for these enums of the standard library. A Go release may add a jsontext.Kind, so
-    # the default branch is how a caller stays right; and a switch that names a few weekdays or
-    # months and a default is how such code is written.
+    # A project cannot add a member to another package's enum, so `kit sync` checks the enums of
+    # the module alone: it writes only-types from the module path in go.mod. A profile does not
+    # know the module, so it skips these enums of the standard library instead. A Go release may
+    # add a jsontext.Kind, so the default branch is how a caller stays right; and a switch that
+    # names a few weekdays or months and a default is how such code is written.
     # The reference file names this option ignore-enum-types. v2.16.0 reads that name with a
     # warning that ignore-types replaced it, and `config verify` refuses it.
     ignore-types: ['^encoding/json/jsontext\.Kind$', '^time\.(Weekday|Month)$']
@@ -63,18 +66,22 @@ settings:
     # A default branch does not excuse a missing variant, as for exhaustive. The linter's own default is true.
     default-signifies-exhaustive: false
   gocognit:
-    # The default is 30; golangci-lint's reference recommends 10 to 20.
-    min-complexity: 20
-  godox:
-    # Without BUG, godox's third default: `// BUG(who):` is how godoc records a known bug, and
-    # godox matches without regard to case, so it reports a line that begins "Bug reports go to".
-    keywords: [TODO, FIXME]
+    # gocognit's default. golangci-lint's reference recommends 10 to 20, and at 20 the functions
+    # it adds are flat parsers and encoders that read top to bottom: splitting them scatters one
+    # linear read.
+    min-complexity: 30
   gosec:
     config:
       global:
         # gosec's own comment, #nosec, names no linter and needs no reason. With this it is
         # ignored: the one suppression is //nolint:gosec, which nolintlint checks.
         nosec: true
+      # The widest modes allowed, in place of 0750 for a folder and 0600 for a file: a project's
+      # own files are read by the group and by containers, and 0600 hides them.
+      # gosec v2.30.0, rules/fileperms.go:34-49 reads a string with strconv.ParseInt base 0.
+      G301: "0755"
+      G302: "0644"
+      G306: "0644"
   musttag:
     # musttag knows encoding/json v1 and gopkg.in/yaml.v3. These are the functions of the kit's
     # picks, encoding/json/v2 and go.yaml.in/yaml/v4.
@@ -93,16 +100,10 @@ settings:
       - { name: (*go.yaml.in/yaml/v4.Decoder).Decode, tag: yaml, arg-pos: 0 }
       - { name: (*go.yaml.in/yaml/v4.Dumper).Dump, tag: yaml, arg-pos: 0 }
       - { name: (*go.yaml.in/yaml/v4.Loader).Load, tag: yaml, arg-pos: 0 }
-  nestif:
-    min-complexity: 5
   nolintlint:
     allow-unused: false
     require-explanation: true
     require-specific: true
-  recvcheck:
-    # Added to the linter's own list (UnmarshalJSON, UnmarshalText and others): the method
-    # encoding/json/v2 calls to read a value, which needs a pointer receiver for the same reason.
-    exclusions: ["*.UnmarshalJSONFrom"]
   reassign:
     # Every variable of another package, not only errors (the default is EOF and Err*).
     patterns: [".*"]
@@ -127,17 +128,21 @@ settings:
     static-msg: true
     key-naming-case: snake
   usetesting:
-    context-background: true
-    context-todo: true
+    # t.Context is canceled before the functions given to t.Cleanup run (testing/testing.go:1739-1740
+    # in Go 1.27.5), so its fix breaks a test that closes a resource in Cleanup. modernize
+    # testingcontext rewrites the case where the swap is safe.
+    context-background: false
+    context-todo: false
     os-chdir: true
     os-create-temp: true
     os-mkdir-temp: true
     os-setenv: true
     os-temp-dir: true
 exclusions:
-  # Tests branch on many cases and build insecure fixtures on purpose.
+  # Tests branch on many cases and build insecure fixtures on purpose. A request without a
+  # context and a body left open end with the test, and go test -timeout bounds them.
   - path: _test\.go$
-    linters: [gocognit, gosec]
+    linters: [bodyclose, gocognit, gosec, noctx]
   # Setting flag.Usage is how the flag package documents changing a command's help text.
   - linters: [reassign]
     text: reassigning variable Usage in other package flag

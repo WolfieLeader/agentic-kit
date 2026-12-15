@@ -4,7 +4,9 @@
 # rows were moved to their newest releases on 2026-12-14: each sha256 is of the downloaded file, and matches
 # GitHub's digest for the asset and the publisher's checksum file (ast-grep publishes none). squawk's rows
 # use its static musl builds: the glibc ones need glibc 2.34 or newer. They match GitHub's digests; squawk
-# publishes no checksum file.
+# publishes no checksum file. The helm and kubeconform rows match the publishers' checksum files
+# (get.helm.sh/*.sha256sum, kubeconform's CHECKSUMS); kube-linter publishes none, and its rows match
+# GitHub's digests for the assets. All three were checked on 2026-12-15.
 go	go1.27.5	amd64	https://go.dev/dl/go1.27.5.linux-amd64.tar.gz	174b28eaedab04ef98bf14ee72d24122d14f66fcde618c76028b61d9f88fff91	go
 go	go1.27.5	arm64	https://go.dev/dl/go1.27.5.linux-arm64.tar.gz	6646f0fca41f88090aef3ebbfc2b93a80b33c329f16f8a140302809eea0ebbdb	go
 ripgrep	16.0.0	amd64	https://github.com/BurntSushi/ripgrep/releases/download/16.0.0/ripgrep-16.0.0-x86_64-unknown-linux-musl.tar.gz	54268ab4643c00a290a29b0086066d64b3f56236dd805ec64629a86f9bd29fd0	ripgrep-16.0.0-x86_64-unknown-linux-musl/rg
@@ -53,3 +55,9 @@ osv-scanner	v2.7.1	amd64	https://github.com/google/osv-scanner/releases/download
 osv-scanner	v2.7.1	arm64	https://github.com/google/osv-scanner/releases/download/v2.7.1/osv-scanner_linux_arm64	983d22fbad9724514e3fcc6acc83b5fa64c5ffa6b0d9f510028f22c1b223ff81	
 scc	v4.1.0	amd64	https://github.com/boyter/scc/releases/download/v4.1.0/scc_Linux_x86_64.tar.gz	c7328436d3027f4357d3d7853f7dc3ac2bbcb4ca08f1adad91a27c593884079b	scc
 scc	v4.1.0	arm64	https://github.com/boyter/scc/releases/download/v4.1.0/scc_Linux_arm64.tar.gz	6e0d2a1f8d3540ba7df185477dec40bb7340f1b214bfd303147de5cad2bd7b8b	scc
+helm	v4.3.3	amd64	https://get.helm.sh/helm-v4.3.3-linux-amd64.tar.gz	6cdf79e68da335e67f615c89c9ff090ff4733dbfef5ee8fd5f93ffbdd7460656	linux-amd64/helm
+helm	v4.3.3	arm64	https://get.helm.sh/helm-v4.3.3-linux-arm64.tar.gz	4df87b2eb63600185b960efb3eb16524e4cc50a0165555943639fae4ca462637	linux-arm64/helm
+kubeconform	v0.8.0	amd64	https://github.com/yannh/kubeconform/releases/download/v0.8.0/kubeconform-linux-amd64.tar.gz	9bc2bffbf71f261128533edaf912153948b7ff238f9a531ae6d34466ec287883	kubeconform
+kubeconform	v0.8.0	arm64	https://github.com/yannh/kubeconform/releases/download/v0.8.0/kubeconform-linux-arm64.tar.gz	1f53fc8e81258197a35e8603054162a5af1de8c5af13746c71ab680d9534ed87	kubeconform
+kube-linter	v0.8.3	amd64	https://github.com/stackrox/kube-linter/releases/download/v0.8.3/kube-linter-linux	618d299a3e2839c8ca9d86fce0db617be0fba41f0fecbbbfb7fbf1c04299fae1	
+kube-linter	v0.8.3	arm64	https://github.com/stackrox/kube-linter/releases/download/v0.8.3/kube-linter-linux_arm64	9c39d35252e0dcafb16b26197b9e93ba578e44eb402c3c6660fc94e08f94094f	

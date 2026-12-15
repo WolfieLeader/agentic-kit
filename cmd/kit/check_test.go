@@ -42,6 +42,7 @@ func passing() map[string]string {
 		"proto/buf.yaml":           "version: v2\nlint:\n  use:\n    - STANDARD\n",
 		"proto/acme/v1/item.proto": "syntax = \"proto3\";\n\npackage acme.v1;\n\nmessage Item {\n  string id = 1;\n}\n",
 		"testdata/sample/go.mod":   "module example.com/sample\n\ngo 1.27.0\n",
+		"deploy/config.yaml":       "apiVersion: v1\nkind: ConfigMap\nmetadata:\n  name: app\ndata:\n  mode: fast\n",
 	}
 }
 
@@ -232,6 +233,8 @@ func TestCheckFindsOneDefectPerTool(t *testing.T) {
 		{"sqlc", "sql/query.sql", "-- name: GetUser :one\nSELECT missing_col FROM users WHERE id = $1;\n"},
 		{"buf", "proto/acme/v1/item.proto", "syntax = \"proto3\";\n\npackage acme.v1;\n\nmessage item {\n  string id = 1;\n}\n"},
 		{"buf", "proto/acme/v1/item.proto", "syntax = \"proto3\";\n\npackage acme.v1;\n\nmessage Item {\nstring id=1;\n}\n"},
+		{"kubernetes", "deploy/config.yaml", "apiVersion: v1\nkind: ConfigMap\nmetadata:\n  name: app\ndata:\n  mode: [fast]\n"},
+		{"kubernetes", "deploy/pod.yaml", "apiVersion: v1\nkind: Pod\nmetadata:\n  name: app\nspec:\n  containers:\n    - name: app\n      image: nginx:latest\n"},
 		// A comment in the file never turns a finding off: the exception goes
 		// to the tool's configuration, where a review sees it.
 		{"gitleaks", "deploy.env", "GITHUB_TOKEN=" + secret() + " # gitleaks:allow\n"},
@@ -243,6 +246,7 @@ func TestCheckFindsOneDefectPerTool(t *testing.T) {
 		{"rumdl", "README.md", "# app\n\n<!-- markdownlint-disable-next-line MD001 -->\n### Skipped heading level\n"},
 		{"squawk", "migrations/002_idx.sql", "-- +goose Up\n-- squawk-ignore-file\nCREATE INDEX idx_users_email ON users (email);\n"},
 		{"buf", "proto/acme/v1/item.proto", "syntax = \"proto3\";\n\npackage acme.v1;\n\n// buf:lint:ignore MESSAGE_PASCAL_CASE\nmessage item {\n  string id = 1;\n}\n"},
+		{"kubernetes", "deploy/config.yaml", "apiVersion: v1\nkind: ConfigMap\nmetadata:\n  name: app\n  annotations:\n    kube-linter.io/ignore-all: \"true\"\ndata:\n  mode: fast\n"},
 	}
 
 	for _, tt := range tests {

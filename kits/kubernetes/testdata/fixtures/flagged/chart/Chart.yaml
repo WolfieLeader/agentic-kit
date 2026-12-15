@@ -1,0 +1,6 @@
+apiVersion: v2
+name: shop
+version: 1.0.0
+dependencies:
+  - name: sub
+    version: ^1.0.0

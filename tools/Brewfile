@@ -23,4 +23,7 @@ brew "buf"
 brew "sqlc"
 brew "osv-scanner"
 brew "scc"
+brew "helm"
+brew "kubeconform"
+brew "kube-linter"
 # direct: squawk

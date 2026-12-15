@@ -60,6 +60,7 @@ func steps() []step {
 		{"migration history", true, (*checker).migrationHistory},
 		{"sqlc", true, (*checker).sqlQueries},
 		{"buf", true, (*checker).protos},
+		{"kubernetes", true, (*checker).manifests},
 		{"go mod tidy", false, goOnly((*checker).tidy)},
 		{"go generate", false, goOnly((*checker).generated)},
 		{"go test", false, goOnly((*checker).tests)},

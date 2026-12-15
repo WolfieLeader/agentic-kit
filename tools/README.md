@@ -11,6 +11,7 @@ The command-line tools the kits call and agents work with, the same set on macOS
 | `shellcheck`, `shfmt` | Lint and format shell scripts. |
 | `actionlint`, `zizmor` | Lint and audit GitHub Actions workflows and composite actions. |
 | `hadolint`, `checkmake` | Lint Dockerfiles and Makefiles. |
+| `helm`, `kubeconform`, `kube-linter` | The [Kubernetes kit](../kits/kubernetes/README.md): render charts, validate objects against the pinned release's schemas, and lint them. |
 | `buf` | Lint and format Protocol Buffers (`.proto`). |
 | `sqlc`, `squawk` | Vet SQL queries (`sqlc vet`) and lint PostgreSQL migrations (`squawk`). |
 | `gitleaks`, `osv-scanner` | Find secrets and scan multi-ecosystem dependency vulnerabilities. |

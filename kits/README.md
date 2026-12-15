@@ -5,6 +5,7 @@ A kit is what an agent needs to write one language well, and what a person needs
 | Kit | State |
 | --- | --- |
 | [Go](go/README.md) | linters, stack, profiles, fixtures, sync, check, fix and hooks |
+| [Kubernetes](kubernetes/README.md) | kubeconform, kube-linter, Pod Security Standards, own checks, fixtures and check |
 
 ## What every kit holds
 

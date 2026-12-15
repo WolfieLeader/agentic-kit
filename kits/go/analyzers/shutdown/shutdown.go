@@ -4,7 +4,8 @@
 //     without SIGTERM (containers and orchestrators send SIGTERM), when no
 //     other call in the package's non-test files handles SIGTERM. A program
 //     often catches SIGINT in a cross-platform file and SIGTERM in a
-//     build-tagged one, so one call alone says nothing.
+//     build-tagged one, so one call alone says nothing. Skipped when the
+//     project's role is cli (typeutil.RoleEnv).
 //  2. (*http.Server).Shutdown called with context.Background() or context.TODO()
 //     instead of a bounded context.WithTimeout.
 //  3. (*http.Server).Close called outside tests in a function that does not
@@ -90,9 +91,11 @@ func (s *signalCalls) add(pass *analysis.Pass, call *ast.CallExpr) {
 	}
 }
 
-// report flags the SIGINT-only calls when no call in the package catches SIGTERM.
+// report flags the SIGINT-only calls when no call in the package catches
+// SIGTERM. A cli is skipped: a person stops it with Ctrl-C, and a SIGINT
+// handler there restores a terminal or cancels a prompt.
 func (s *signalCalls) report(pass *analysis.Pass) {
-	if s.handlesTerm {
+	if s.handlesTerm || typeutil.Role() == "cli" {
 		return
 	}
 

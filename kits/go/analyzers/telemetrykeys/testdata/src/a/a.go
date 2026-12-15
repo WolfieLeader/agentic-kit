@@ -1,0 +1,50 @@
+package a
+
+import (
+	"github.com/prometheus/client_golang/prometheus"
+	"github.com/prometheus/client_golang/prometheus/promauto"
+	"go.opentelemetry.io/otel/attribute"
+	"go.opentelemetry.io/otel/metric"
+	"go.opentelemetry.io/otel/trace"
+)
+
+const emailKey = "user.email"
+
+func badSpan(span trace.Span, email, phone, id string) []trace.SpanStartEventOption {
+	span.SetAttributes(
+		attribute.String(emailKey, email),                   // want `span attribute "user.email" names personal data`
+		attribute.Key("customer.phoneNumber").String(phone), // want `span attribute "customer.phoneNumber" names personal data`
+		attribute.Int("payment.card_cvv", 123),              // want `span attribute "payment.card_cvv" names personal data`
+		attribute.String("user.id", id),
+	)
+
+	return []trace.SpanStartEventOption{
+		trace.WithAttributes(attribute.String("payment.card_number", id)), // want `span attribute "payment.card_number" names personal data`
+	}
+}
+
+func goodSpan(span trace.Span, id string, port int) {
+	span.SetAttributes(
+		attribute.String("enduser.id", id),
+		attribute.String("server.address", "localhost"),
+		attribute.Int("server.port", port),
+		attribute.String("http.request.method", "GET"),
+	)
+}
+
+func badMetrics(userID string) metric.MeasurementOption {
+	_ = promauto.NewCounterVec(prometheus.CounterOpts{Name: "logins_total"}, []string{"method", "user_id"}) // want `metric label "user_id" takes a new value per user or request`
+	_ = prometheus.NewCounterVec(prometheus.CounterOpts{Name: "orders_total"}, []string{"orderId"})         // want `metric label "orderId" takes a new value`
+
+	return metric.WithAttributes(
+		attribute.String("http.route", "/orders/{id}"),
+		attribute.String("client.ip", userID),  // want `metric label "client.ip" takes a new value`
+		attribute.String("user.email", userID), // want `metric label "user.email" takes a new value`
+	)
+}
+
+func goodMetrics() metric.MeasurementOption {
+	_ = promauto.NewCounterVec(prometheus.CounterOpts{Name: "requests_total"}, []string{"handler", "code", "method", "tenant_id"})
+
+	return metric.WithAttributes(attribute.String("http.response.status_code", "200"))
+}

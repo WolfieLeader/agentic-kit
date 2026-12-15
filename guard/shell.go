@@ -55,9 +55,6 @@ type word struct {
 	known bool
 	// pats are the glob patterns of the word the field came from.
 	pats []string
-	// lead is the literal text an unknown word starts with, before its
-	// first expansion: build/ in build/"$X".
-	lead string
 }
 
 // call is one simple command, as the rules see it.
@@ -192,25 +189,9 @@ func (c *checker) walk(node syntax.Node) {
 }
 
 // echoed returns the text s prints when it is echo or printf of words the
-// guard knows, or cat of a here-document, so that echo 'DROP TABLE t;' |
-// psql reads as SQL.
+// guard knows, so that echo 'DROP TABLE t;' | psql reads as SQL.
 func (c *checker) echoed(s *syntax.Stmt) string {
 	ce, ok := s.Cmd.(*syntax.CallExpr)
-	if ok && len(ce.Args) == 1 && ce.Args[0].Lit() == "cat" {
-		// cat with no file writes its here-document or here-string.
-		for _, r := range s.Redirs {
-			if r.Hdoc != nil {
-				return hdoc(r.Hdoc)
-			}
-
-			if r.Op == syntax.WordHdoc {
-				t, _ := c.literal(r.Word)
-
-				return t
-			}
-		}
-	}
-
 	if !ok || len(ce.Args) < 2 || ce.Args[0].Lit() != "echo" && ce.Args[0].Lit() != "printf" {
 		return ""
 	}
@@ -495,7 +476,7 @@ func (c *checker) fields(w *syntax.Word) []word {
 	}
 
 	if !ok {
-		return []word{{s: source(w), lead: lead(w)}}
+		return []word{{s: source(w)}}
 	}
 
 	out := make([]word, len(pats))
@@ -520,43 +501,6 @@ func (c *checker) literal(w *syntax.Word) (string, bool) {
 	}
 
 	return s, true
-}
-
-// lead returns the literal text w starts with, up to its first expansion
-// or $'…' string, or "" when an expansion is not in double quotes: the
-// shell splits that into more words, and globs them, so build/$X can be
-// build/ and src (bash(1) Word Splitting).
-func lead(w *syntax.Word) string {
-	var b strings.Builder
-
-	done := false // past the first expansion
-
-	for _, p := range w.Parts {
-		switch p := p.(type) {
-		case *syntax.Lit:
-			if !done {
-				b.WriteString(p.Value)
-			}
-		case *syntax.SglQuoted:
-			done = done || p.Dollar
-			if !done {
-				b.WriteString(p.Value)
-			}
-		case *syntax.DblQuoted:
-			for _, q := range p.Parts {
-				l, ok := q.(*syntax.Lit)
-				done = done || !ok
-
-				if !done {
-					b.WriteString(l.Value)
-				}
-			}
-		default:
-			return ""
-		}
-	}
-
-	return b.String()
 }
 
 // hasGlob reports whether w holds an unquoted glob character.
@@ -640,30 +584,20 @@ func (c *checker) redirects(s *syntax.Stmt, k *call) error {
 		case r.Op == syntax.WordHdoc:
 			k.input, _ = c.literal(r.Word)
 		case r.Op == syntax.RdrIn || r.Op == syntax.RdrInOut:
-			if p, ok := c.literal(r.Word); ok && c.unshared(k, "", p) {
+			if p, ok := c.literal(r.Word); ok && c.isSecret(k.dir, p) {
 				return deny(famSecrets, "reading %s, a secret file, puts its values in the output%s", p, readInstead)
 			}
 		}
 
 		if slices.Contains(writeOps, r.Op) {
-			if err := c.redirectWrite(k.dir, r.Word); err != nil {
+			p, ok := c.literal(r.Word)
+			if err := c.wrote("a redirect", k.dir, []word{{s: p, known: ok}}); err != nil {
 				return err
 			}
 		}
 	}
 
 	return nil
-}
-
-// redirectWrite checks the file a redirect writes; one the guard cannot
-// name may be any file.
-func (c *checker) redirectWrite(dir string, w *syntax.Word) error {
-	p, ok := c.literal(w)
-	if !ok || abs(dir, p) == "" {
-		c.changers = append(c.changers, nil)
-	}
-
-	return c.wrote("a redirect", dir, []word{{s: p, known: ok}})
 }
 
 // writeOps are the redirects that write a file, and inputOps those that
@@ -703,14 +637,8 @@ func hdoc(w *syntax.Word) string {
 // command unwraps the programs that run another, such as sudo and xargs,
 // and checks the command they run.
 func (c *checker) command(k *call) error {
-	for i := range maxWraps {
+	for range maxWraps {
 		if len(k.argv) == 0 || !k.argv[0].known {
-			// A program the guard cannot read, or one a wrapper runs from
-			// words it cannot read, may change any file.
-			if len(k.argv) > 0 || i > 0 {
-				c.changers = append(c.changers, nil)
-			}
-
 			return nil
 		}
 
@@ -1103,10 +1031,6 @@ func (c *checker) cd(k *call) {
 
 // dispatch checks a command by its program.
 func (c *checker) dispatch(k *call) error {
-	if !readsOnly(k) {
-		c.changers = append(c.changers, k)
-	}
-
 	if rule := rules(k.name()); rule != nil {
 		if err := rule(c, k); err != nil {
 			return err

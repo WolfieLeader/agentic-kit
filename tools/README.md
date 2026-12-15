@@ -5,6 +5,7 @@ The command-line tools the kits call and agents work with, the same set on macOS
 | Tool | For |
 | --- | --- |
 | `go`, `golangci-lint`, `delve` (`dlv`) | The [Go kit](../kits/go/README.md): compiler, linter, and debugger, at the versions it pins. |
+| `node`, `pnpm` | The [TypeScript kit](../kits/typescript/README.md): the runtime its tools and tests run on, and the package manager that installs them. The npm tools themselves (oxlint, oxfmt, tsrs, Vitest) are pinned in each project's `package.json`. |
 | `rg`, `fd`, `ast-grep` | Search: text, files, syntax. |
 | `jq`, `yq` | Read and change JSON and YAML. |
 | `gh` | GitHub. |
@@ -34,7 +35,7 @@ PREFIX="$HOME/.local" sh tools/ubuntu.sh
 
 `ubuntu.sh` needs `curl`, `tar`, `unzip` and `sha256sum`, and installs nothing else. It downloads each tool's release from its publisher, at the version in `tools.tsv`, and installs a file only after its sha256 matches the pinned one.
 
-Homebrew installs its current version of each formula, so macOS can be ahead of `tools.tsv`. The Go kit's tests fail when Go or golangci-lint is not the pinned release.
+Homebrew installs its current version of each formula, so macOS can be ahead of `tools.tsv`. The Go kit's tests fail when Go or golangci-lint is not the pinned release, and `kit check` fails a TypeScript project when `node` is not the pinned release.
 
 ## Change the list
 

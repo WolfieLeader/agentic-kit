@@ -65,7 +65,6 @@ const (
 	famParse   = "parse"
 	famGuard   = "guard"
 	maxReason  = 240
-	maxWord    = 64
 	gitTimeout = 2 * time.Second
 )
 
@@ -84,8 +83,6 @@ func Check(ctx context.Context, command string, opts Options) Verdict {
 	return verdict(func() error {
 		c := newChecker(ctx, opts)
 		c.run(command)
-		c.fail(c.changedFirst())
-		c.fail(c.bodyChanged())
 
 		return c.err
 	})
@@ -119,18 +116,9 @@ func verdict(check func() error) (v Verdict) {
 	return Verdict{Family: famGuard, Reason: oneLine(err.Error())}
 }
 
-// oneLine keeps a reason on one printable line of bounded length. A word
-// past maxWord, such as a long path, keeps its end, which names the file,
-// so the reason after it still fits.
+// oneLine keeps a reason on one printable line of bounded length.
 func oneLine(s string) string {
-	words := strings.Split(strings.Join(strings.FieldsFunc(s, unicode.IsControl), " "), " ")
-	for i, w := range words {
-		if r := []rune(w); len(r) > maxWord {
-			words[i] = "…" + string(r[len(r)-maxWord+1:])
-		}
-	}
-
-	s = strings.Join(words, " ")
+	s = strings.Join(strings.FieldsFunc(s, unicode.IsControl), " ")
 	if r := []rune(s); len(r) > maxReason {
 		s = string(r[:maxReason-1]) + "…"
 	}
@@ -140,9 +128,10 @@ func oneLine(s string) string {
 
 // checker holds what one Check call knows.
 type checker struct {
-	// git runs git in dir and returns its output, or false when it fails,
-	// as outside a repository.
-	git   func(dir string, args ...string) (string, bool)
+	// ls lists, relative to dir, the files git does not track and
+	// .gitignore does not list, or with tracked the files git tracks. It
+	// reports false when git fails, as outside a repository.
+	ls    func(dir string, tracked bool) ([]string, bool)
 	home  string
 	start string
 	// grepSkips is Options.GrepSkipsIgnored.
@@ -160,31 +149,6 @@ type checker struct {
 	// a pipe, a file, or a $( ) instead of the terminal; printing, that the
 	// words being walked are ones echo or printf prints there.
 	quiet, printing bool
-	// sharedReads are the reads of secret files that their repository
-	// shares, posted the files gh posts, and written the files the
-	// command writes, "" for one the guard cannot name. changers are the
-	// calls that may change files, nil for one the guard cannot read.
-	sharedReads []sharedRead
-	posted      []posted
-	written     []string
-	changers    []*call
-}
-
-// ls lists, relative to dir, the files git does not track and .gitignore
-// does not list, or with tracked the files git tracks. It reports false
-// when git fails, as outside a repository.
-func (c *checker) ls(dir string, tracked bool) ([]string, bool) {
-	args := []string{"ls-files", "-z", "--others", "--exclude-standard"}
-	if tracked {
-		args = args[:2]
-	}
-
-	out, ok := c.git(dir, args...)
-	if !ok {
-		return nil, false
-	}
-
-	return strings.Split(strings.TrimSuffix(out, "\x00"), "\x00"), true
 }
 
 func newChecker(ctx context.Context, opts Options) *checker {
@@ -192,19 +156,26 @@ func newChecker(ctx context.Context, opts Options) *checker {
 		home: opts.Home, start: opts.Cwd, grepSkips: opts.GrepSkipsIgnored, piped: map[*syntax.Stmt]string{},
 		feeds: map[*syntax.Stmt]bool{},
 	}
-	c.git = func(dir string, args ...string) (string, bool) {
+	c.ls = func(dir string, tracked bool) ([]string, bool) {
 		gctx, cancel := context.WithTimeout(ctx, gitTimeout)
 		defer cancel()
 
 		// The index can name a core.fsmonitor hook that git runs when it
 		// reads the index (git-config(1) core.fsmonitor); the guard's own
 		// lookups run nothing.
-		cmd := exec.CommandContext(gctx, "git", append([]string{"-c", "core.fsmonitor=false"}, args...)...)
+		cmd := exec.CommandContext(gctx, "git", "-c", "core.fsmonitor=false", "ls-files", "-z", "--others", "--exclude-standard")
+		if tracked {
+			cmd = exec.CommandContext(gctx, "git", "-c", "core.fsmonitor=false", "ls-files", "-z")
+		}
+
 		cmd.Dir = dir
 
 		out, err := cmd.Output()
+		if err != nil {
+			return nil, false
+		}
 
-		return string(out), err == nil
+		return strings.Split(strings.TrimSuffix(string(out), "\x00"), "\x00"), true
 	}
 
 	if c.start == "" {

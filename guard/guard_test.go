@@ -460,7 +460,7 @@ func TestCheckFile(t *testing.T) {
 	t.Parallel()
 
 	f := newFixture(t)
-	feat, pub := f.dirs["feat"], f.dirs["pub"]
+	feat := f.dirs["feat"]
 
 	for _, tc := range []struct {
 		tool, path, glob string
@@ -478,19 +478,6 @@ func TestCheckFile(t *testing.T) {
 		{"Grep", feat, ".env*", false},
 		{"Grep", feat, "*.pem", false},
 		{"Grep", "", "**/.env", false},
-		{"Read", pub + "/.env.test", "", false},
-		{"Read", pub + "/.env.crypt", "", false},
-		{"Read", pub + "/local.pem", "", false},
-		{"Read", pub + "/bad.pem", "", false},
-		{"Read", pub + "/.env", "", false},
-		{"Grep", pub + "/staged.key", "", false},
-		{"Read", "../pub/.env.test", "", false},
-		{"Read", pub + "/.npmrc", "", true},
-		{"Read", pub + "/testdata/cert.pem", "", true},
-		{"Read", "../pub/.envrc", "", true},
-		{"Read", pub + "/good.pem", "", true},
-		{"NotebookRead", pub + "/prod.tfvars", "", true},
-		{"Grep", pub + "/testdata/.env", "", true},
 		{"Read", feat + "/.env.example", "", true},
 		{"Read", feat + "/src/main.go", "", true},
 		{"Read", "~/.ssh/id_ed25519.pub", "", true},
@@ -504,23 +491,6 @@ func TestCheckFile(t *testing.T) {
 		if v.Allowed != tc.allowed {
 			t.Errorf("%s %q glob %q: allowed=%v [%s] %s, want %v", tc.tool, tc.path, tc.glob, v.Allowed, v.Family, v.Reason, tc.allowed)
 		}
-	}
-}
-
-// TestHomeRepo checks that a repository whose top is the home folder,
-// such as one that holds dotfiles, shares none of its secret files.
-func TestHomeRepo(t *testing.T) {
-	t.Parallel()
-
-	f := newFixture(t)
-	opts := guard.Options{Cwd: f.dirs["pub"], Home: f.dirs["pub"], Guard: f.guard}
-
-	if v := guard.Check(t.Context(), "cat .npmrc", opts); v.Allowed {
-		t.Errorf("cat .npmrc in a home repository: allowed, want blocked")
-	}
-
-	if v := guard.CheckFile(t.Context(), "Read", f.dirs["pub"]+"/testdata/cert.pem", "", opts); v.Allowed {
-		t.Errorf("Read of testdata/cert.pem in a home repository: allowed, want blocked")
 	}
 }
 

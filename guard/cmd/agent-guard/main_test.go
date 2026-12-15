@@ -161,7 +161,7 @@ func cliCases(t *testing.T) []cliCase {
 		{name: "argument list blocks", stdin: codex(feat, []string{"git", "push", "--force"}), code: 2, stderr: "git push --force"},
 		{name: "argument list is quoted", stdin: codex(feat, []string{"echo", "rm -rf /"}), code: 0},
 		{name: "other tool allowed", stdin: `{"hook_event_name":"PreToolUse","tool_name":"WebFetch","tool_input":{"url":"https://example.com"}}`, code: 0},
-		{name: "Read of .env blocks", stdin: fileCall("Read", feat, map[string]any{"file_path": env}), code: 2, stderr: "/.env, a secret file, puts its values in the conversation"},
+		{name: "Read of .env blocks", stdin: fileCall("Read", feat, map[string]any{"file_path": env}), code: 2, stderr: "agent-guard [secrets]: Read of " + env},
 		{name: "Read of a relative path uses cwd", stdin: fileCall("Read", feat, map[string]any{"file_path": "sub/../.env.local"}), code: 2, stderr: "a secret file"},
 		{name: "Read of a template allows", stdin: fileCall("Read", feat, map[string]any{"file_path": feat + "/.env.example"}), code: 0},
 		{name: "Read of a source file allows", stdin: fileCall("Read", feat, map[string]any{"file_path": feat + "/main.go"}), code: 0},

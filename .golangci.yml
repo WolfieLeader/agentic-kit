@@ -927,7 +927,7 @@ linters:
       text: ^G204
     - linters:
       - gosec
-      path: ^guard/guard\.go$
+      path: ^evals/run\.go$
       text: ^G204
 
 formatters:

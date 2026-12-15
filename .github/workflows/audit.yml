@@ -12,8 +12,10 @@ on:
       - "**/go.mod"
       - "**/go.sum"
       - "**/pnpm-lock.yaml"
-      - .github/workflows/audit.yml
+      - .github/workflows/**
+      - .github/actions/**
       - cmd/kit/**
+      - kits/github-actions/**
 
 permissions:
   contents: read
@@ -39,3 +41,6 @@ jobs:
         run: go build -o "$RUNNER_TEMP/tools/bin/kit" ./cmd/kit
       - name: Audit
         run: kit audit
+        env:
+          # zizmor's online audits ask the GitHub API.
+          GH_TOKEN: ${{ github.token }}

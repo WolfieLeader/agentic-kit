@@ -12,7 +12,7 @@ How public projects lint, check and test SQL migrations and queries: the tools a
   - Atlas v1.4.0, pgTAP v1.3.4 and sqlc v1.31.1 (the kit's pin);
   - drizzle-kit 1.0.0-rc.6;
   - strong_migrations v3.0.0, django-migration-linter v7.0.0 and skeema v1.14.2;
-  - PostgreSQL 19 manual.
+  - PostgreSQL 19 manual; PostgreSQL 18.7 and 19.0 in [postgres-18-19.md](postgres-18-19.md).
 
 ## Numbers
 
@@ -39,6 +39,7 @@ How public projects lint, check and test SQL migrations and queries: the tools a
 | [recurring-checks.md](recurring-checks.md) | 12 checks: lock-safe DDL, timeouts, expand and contract, order and immutability, down migrations, drift, timestamptz and UTC, RLS and roles, query plans, N+1, transaction scope, query style. With the reasons repos give for turning squawk rules off. |
 | [practitioners.md](practitioners.md) | The PostgreSQL docs and wiki, GitLab, Sentry, GoCardless, PayPal, Xata, postgres.ai, Atlas, squawk, strong_migrations, Supabase, Rails, Prisma, PlanetScale, MySQL and SQLite docs. |
 | [incidents.md](incidents.md) | GitHub (2012, 2021, 2026), Basecamp, GoCardless, Linear, Resend, Cloudflare: what broke, impact, the fix the owner named. |
+| [postgres-18-19.md](postgres-18-19.md) | What PostgreSQL 18 and 19 change for schema, migrations and queries; squawk, Drizzle and sqlc support; managed-service availability; a minimum-version recommendation requested by the owner. |
 | [open-questions.md](open-questions.md) | The migration runner first, then timeouts, down migrations, ORM types, a second linter, UTC and role tests, database-backed checks, query linting, MySQL and SQLite, concurrent runs. |
 
 ## What the kit runs today

@@ -17,7 +17,7 @@ import (
 // project's own finding classes. A key that no kit reads is refused, so a
 // misspelt section cannot leave a kit's settings unread.
 func sections() []string {
-	return []string{"findings", "go", "terraform"}
+	return []string{"findings", "github-actions", "go", "terraform", "typescript"}
 }
 
 // errNoGoModule says that the project folder has no go.mod: the Go kit has

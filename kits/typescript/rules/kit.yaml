@@ -1,0 +1,14 @@
+# The kit's own oxlint rules (oxlint-plugin.mjs), for what no built-in rule and no type can see. `kit sync`
+# writes the plugin as oxlint-plugin.kit.mjs, and .oxlintrc.json loads it through `jsPlugins`.
+plugin: kit
+tool: kit
+rules:
+  no-local-date-string:
+    on: [base]
+    why: 'A date and time with no offset, such as "2026-01-01T10:00", is read in the machine''s time zone, so the same code gives another instant on a UTC runner; the local-time types cannot see a string.'
+  no-second-way:
+    on: [base]
+    why: 'An agent keeps the old path "for safety" and adds a V2, and then both get used: `@deprecated` and exports named Legacy, Old or V2 are refused, type exports too, so the old path goes in the change that replaces it.'
+  no-unfailable-test:
+    on: [base]
+    why: 'An assertion on a constant, or one that restates an imported constant, passes by construction and inflates the suite; `vitest/expect-expect` already refuses a test with no assertion.'

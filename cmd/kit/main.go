@@ -2,12 +2,14 @@
 //
 // A project describes its use of the kits in agentic-kit.yaml, one section per
 // kit: for the Go kit, next to its go.mod, its role, the choices it takes, and
-// its exceptions. The checks that are not about one language (secrets,
+// its exceptions; for the TypeScript kit, next to the root package.json, its
+// layers and exceptions. The checks that are not about one language (secrets,
 // spelling, links, Markdown, skills, workflows, shell, Dockerfiles, Makefiles,
 // migrations, Protocol Buffers) read the whole repository, with or without a
 // go.mod. Run from the project's folder:
 //
-//	kit sync           writes .golangci.yml
+//	kit sync           writes .golangci.yml, and for TypeScript
+//	                   .oxlintrc.json, .oxfmtrc.json and tsconfig.kit.json
 //	kit sync -check    fails when .golangci.yml is not what sync would write,
 //	                   when a directive goes around agentic-kit.yaml,
 //	                   or when golangci-lint skips code that agentic-kit.yaml
@@ -25,6 +27,10 @@
 //	                   before a push
 //	kit findings       counts the Finding: trailers in the history, most
 //	                   repeated first; -classes lists the classes
+//	kit eval run       runs the two-arm evals of instruction lines and
+//	                   skills: it calls the model, so it is a manual lane
+//	kit eval verify    refuses an eval result that is malformed, expired,
+//	                   stale, or missing an arm
 //	kit verify-binary  verifies a built Go binary's Go version, CGO, trimpath,
 //	                   race flag, and VCS cleanliness
 package main
@@ -46,7 +52,7 @@ import (
 	kit "github.com/WolfieLeader/agentic-kit/kits/go"
 )
 
-const usage = "usage: kit sync [-check] | kit check [-fast] [-quiet] | kit audit [-quiet] | kit fix | kit hooks | kit findings [-classes] | kit verify-binary [-allow-cgo] [-allow-dirty] <binary>"
+const usage = "usage: kit sync [-check] | kit check [-fast] [-quiet] | kit audit [-quiet] | kit fix | kit hooks | kit findings [-classes] | kit eval run|verify | kit verify-binary [-allow-cgo] [-allow-dirty] <binary>"
 
 func main() {
 	if err := run(context.Background(), os.Args[1:], ".", os.Stdout); err != nil {
@@ -96,6 +102,8 @@ func run(ctx context.Context, args []string, dir string, out io.Writer) error {
 		return hookCommitMsg(ctx, dir, args[1])
 	case "hook-pre-push":
 		return hookPrePush(ctx, dir, os.Stdin, out)
+	case "eval":
+		return evalCommand(ctx, args[1:], dir, out)
 	default:
 		return errors.New(usage)
 	}
@@ -125,15 +133,34 @@ func run(ctx context.Context, args []string, dir string, out io.Writer) error {
 	return errors.Join(sync(root, *checkFlag, out), syncTerraform(root, *checkFlag, out), root.Close())
 }
 
-// sync renders the project's configuration and writes it, or with check
-// compares it with the one in the folder and reads the code for directives
-// that go around the project file.
+// sync renders the configuration of each kit the project uses and writes
+// it, or with check compares it with the one in the folder.
 func sync(root *os.Root, check bool, out io.Writer) error {
-	project, want, modulePath, err := render(root)
-	if errors.Is(err, errNoGoModule) {
-		return say(out, "no go.mod here: the Go kit has nothing to write\n")
+	_, keys, err := projectFile(root)
+	if err != nil {
+		return err
 	}
 
+	err = syncGo(root, check, out)
+	if errors.Is(err, errNoGoModule) {
+		err = nil
+		if !slices.Contains(keys, "typescript") {
+			err = say(out, "no go.mod here: the Go kit has nothing to write\n")
+		}
+	}
+
+	if slices.Contains(keys, "typescript") {
+		err = errors.Join(err, syncTypeScript(root, check, out))
+	}
+
+	return err
+}
+
+// syncGo renders the Go kit's configuration and writes it, or with check
+// compares it with the one in the folder and reads the code for directives
+// that go around the project file. Without a go.mod it returns errNoGoModule.
+func syncGo(root *os.Root, check bool, out io.Writer) error {
+	project, want, modulePath, err := render(root)
 	if err != nil {
 		return err
 	}

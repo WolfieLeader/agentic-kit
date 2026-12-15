@@ -13,7 +13,7 @@ func (c *checker) rm(k *call) error {
 	}
 
 	for _, w := range operands(k.args(), "") {
-		if err := c.rmTree(k.dir, w, false, k.name() == "rm"); err != nil {
+		if err := c.rmTree(k.dir, w, false); err != nil {
 			return err
 		}
 	}
@@ -53,7 +53,7 @@ func (c *checker) find(k *call) error {
 	}
 
 	for _, r := range roots {
-		if err := c.rmTree(k.dir, r, narrowed, false); err != nil {
+		if err := c.rmTree(k.dir, r, narrowed); err != nil {
 			return err
 		}
 	}
@@ -112,18 +112,9 @@ func (c *checker) findExec(k *call, run, roots []word, narrowed bool) error {
 }
 
 // rmTree blocks a recursive delete of w. narrowed lets it delete some
-// files of the working directory or its parents. tail lets an unknown end
-// follow a named folder, for rm only: rm refuses a path that ends in ..
-// (rm(1): "It is an error to attempt to remove the files /, . or ..";
-// POSIX rm), but find -delete and rimraf delete build/.. whole.
-func (c *checker) rmTree(dir string, w word, narrowed, tail bool) error {
+// files of the working directory or its parents.
+func (c *checker) rmTree(dir string, w word, narrowed bool) error {
 	if !w.known {
-		// An unknown end, as in build/"$X", stays in a named folder inside
-		// a known working directory, which it deletes when it is empty.
-		if d, ok := under(w.lead); ok && tail && dir != "" {
-			return c.rmPath(dir, w.s, d, false)
-		}
-
 		return deny(famRM, "cannot read the path %s a recursive delete removes; an empty variable can make it /, so name the path", w.s)
 	}
 
@@ -137,21 +128,6 @@ func (c *checker) rmTree(dir string, w word, narrowed, tail bool) error {
 	}
 
 	return c.rmPath(dir, w.s, w.s, narrowed)
-}
-
-// under returns the folder that a path starting with lead stays in: its
-// part before the last /, when that is a plain relative path inside the
-// working directory, not it, and not in a .git folder. A glob, ~, a brace,
-// or a backslash in it fails, since the shell changes those.
-func under(lead string) (string, bool) {
-	i := strings.LastIndex(lead, "/")
-	if i < 0 || strings.ContainsAny(lead[:i], "*?[{~\\") {
-		return "", false
-	}
-
-	d := filepath.Clean(lead[:i])
-
-	return d, d != "." && filepath.IsLocal(d) && !slices.Contains(strings.Split(d, "/"), ".git")
 }
 
 func (c *checker) rmPath(dir, shown, p string, narrowed bool) error {
@@ -184,13 +160,8 @@ func (c *checker) tree(dir, p string) (why string, local bool) {
 
 	full := abs(dir, p)
 	if full == "" {
-		switch cp := filepath.Clean(p); {
-		case strings.Trim(cp, "./") == "":
+		if strings.Trim(filepath.Clean(p), "./") == "" {
 			return "the working directory or a parent of it", true
-		case !strings.Contains(cp, "/") || !filepath.IsLocal(cp):
-			// An empty variable makes cd go to the home folder, and Documents
-			// a folder directly in it.
-			return "what may be a folder in the home folder after a cd the guard cannot read", false
 		}
 
 		return "", false
@@ -270,14 +241,9 @@ func (c *checker) writes(k *call) error {
 // and the repository's git hooks.
 func (c *checker) wrote(by, dir string, targets []word) error {
 	for _, t := range targets {
-		// written notes each file, "" for one the guard cannot name.
 		if !t.known || t.s == "" {
-			c.written = append(c.written, "")
-
 			continue
 		}
-
-		c.written = append(c.written, abs(dir, t.s))
 
 		p := abs(dir, t.s)
 		if p == "" {

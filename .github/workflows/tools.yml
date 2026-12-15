@@ -5,12 +5,14 @@ on:
     paths:
       - tools/**
       - kits/go/decisions.yaml
+      - kits/typescript/toolchain.yaml
       - .github/workflows/tools.yml
   push:
     branches: [main]
     paths:
       - tools/**
       - kits/go/decisions.yaml
+      - kits/typescript/toolchain.yaml
       - .github/workflows/tools.yml
 
 permissions:

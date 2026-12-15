@@ -1170,76 +1170,6 @@ func TestHookCommitMsg(t *testing.T) {
 	wantError(t, hookCommitMsg(t.Context(), dir, ".git/COMMIT_EDITMSG"), "AI attribution trailers")
 }
 
-func TestFindingsCountsTrailers(t *testing.T) {
-	alone(t)
-
-	dir := repository(t, ".", passing())
-	git(t, dir, "checkout", "-q", "-b", "feat/work")
-
-	for _, message := range []string{
-		"fix: a\n\nFinding: test-gap\n",
-		"fix: b\n\nFinding: test-gap\nFinding: weak-test\n",
-		"feat: c\n",
-	} {
-		git(t, dir, "commit", "-q", "--allow-empty", "-m", message)
-	}
-
-	var out bytes.Buffer
-	if err := run(t.Context(), []string{"findings"}, dir, &out); err != nil {
-		t.Fatalf("kit findings: %v", err)
-	}
-
-	got := out.String()
-	for _, want := range []string{"test-gap", "2", "repeated", "weak-test", "1"} {
-		if !strings.Contains(got, want) {
-			t.Errorf("kit findings printed\n%s\nwant %q in it", got, want)
-		}
-	}
-
-	if strings.Index(got, "test-gap") > strings.Index(got, "weak-test") {
-		t.Errorf("kit findings printed\n%s\nwant the most repeated class first", got)
-	}
-}
-
-func TestProjectFindingClasses(t *testing.T) {
-	t.Parallel()
-
-	for _, tt := range []struct {
-		name, project, want string
-	}{
-		{"a new class", "go:\n  role: library\nfindings:\n  layout-shift: The page moves while it loads.\n", ""},
-		{"a shared class again", "go:\n  role: library\nfindings:\n  test-gap: Again.\n", "must be a new class"},
-		{"a class in the wrong case", "go:\n  role: library\nfindings:\n  LayoutShift: The page moves.\n", "must be a new class"},
-	} {
-		t.Run(tt.name, func(t *testing.T) {
-			t.Parallel()
-
-			dir := folder(t, map[string]string{"agentic-kit.yaml": tt.project})
-
-			classes, err := projectFindingClasses(dir)
-			if tt.want != "" {
-				wantError(t, err, tt.want)
-
-				return
-			}
-
-			if err != nil || !slices.Contains(classNames(classes), "layout-shift") || !slices.Contains(classNames(classes), "test-gap") {
-				t.Errorf("projectFindingClasses = %v, %v; want the shared classes and layout-shift", classNames(classes), err)
-			}
-		})
-	}
-}
-
-func TestFindingClassesAreKebabCaseAndDescribed(t *testing.T) {
-	t.Parallel()
-
-	for _, c := range findingClasses {
-		if !kebabCase.MatchString(c.name) || c.meaning == "" || !strings.HasSuffix(c.meaning, ".") {
-			t.Errorf("finding class %q: want a kebab-case name and a one-sentence meaning, got %q", c.name, c.meaning)
-		}
-	}
-}
-
 func TestHookPrePushGuards(t *testing.T) {
 	alone(t)
 
@@ -1298,17 +1228,11 @@ func TestValidateCommitMessage(t *testing.T) {
 		{"diff below scissors", "feat: add x\n" + scissors + "diff --git a/x b/x\n+Co-Authored-By: Claude <noreply@anthropic.com>\n", ""},
 		{"trailer above scissors", "feat: add x\n\nCo-Authored-By: Claude <noreply@anthropic.com>\n" + scissors, "AI attribution trailers"},
 		{"only a diff", scissors + "diff --git a/x b/x\n", "commit message is empty"},
-		{"a finding", "fix: handle empty input\n\nThe parser read past the end.\n\nFinding: test-gap\n", ""},
-		{"two findings and a trailer", "fix: x\n\nBody.\n\nFinding: test-gap\nFinding: local-class\nRefs: #12\n", ""},
-		{"an unknown class", "fix: x\n\nBody.\n\nFinding: oops\n", `"oops" is not a finding class`},
-		{"a finding in the body", "fix: x\n\nFinding: test-gap\n\nMore text.\n", "last paragraph"},
-		{"a finding beside prose", "fix: x\n\nBody.\nFinding: test-gap\n", "each of its lines must be a trailer"},
-		{"an empty finding", "fix: x\n\nBody.\n\nFinding:\n", `"" is not a finding class`},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
 
-			err := validateCommitMessage(tc.message, []string{"test-gap", "weak-test", "local-class"})
+			err := validateCommitMessage(tc.message)
 			if tc.want == "" {
 				if err != nil {
 					t.Fatalf("validateCommitMessage: %v", err)

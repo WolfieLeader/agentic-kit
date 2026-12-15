@@ -87,25 +87,9 @@ The roles differ in a few rules: a command may print and may use the local time 
    ```
 
 3. Run `go tool kit sync`. It writes `.golangci.yml`, which golangci-lint finds on its own. Commit both files.
-4. Run `go tool kit hooks` once in each clone. It writes three git hooks: `pre-commit` (`kit check -fast`), `commit-msg` (refuses commits on `main`/`master`, enforces Conventional Commits and accepts `fixup!`, `squash!` and `amend!` subjects on top of one, ignores the diff `git commit -v` adds, blocks AI attribution trailers, and checks each `Finding:` trailer against the list of finding classes), and `pre-push` (refuses pushes to `main`/`master` and pushes of commits `HEAD` does not hold, requires a clean tracked tree, refuses [private names](../../harness/README.md#private-names-before-a-push), runs `kit check`).
+4. Run `go tool kit hooks` once in each clone. It writes three git hooks: `pre-commit` (`kit check -fast`), `commit-msg` (refuses commits on `main`/`master`, enforces Conventional Commits and accepts `fixup!`, `squash!` and `amend!` subjects on top of one, ignores the diff `git commit -v` adds, and blocks AI attribution trailers), and `pre-push` (refuses pushes to `main`/`master` and pushes of commits `HEAD` does not hold, requires a clean tracked tree, refuses [private names](../../harness/README.md#private-names-before-a-push), runs `kit check`).
 5. Run `go tool kit verify-binary <path>` in release workflows to verify Go `1.27.x`, `CGO_ENABLED=0`, `-trimpath`, no `-race`, and clean VCS state via `debug/buildinfo`.
 6. Run `go tool kit check` in CI, in the folder of `go.mod`, with the [tools](../../tools/README.md) installed and the whole history fetched (`fetch-depth: 0` in `actions/checkout`), which the secret scan reads.
-
-### Learning from findings
-
-A commit that fixes a review finding names the kind of mistake in a trailer, in the last paragraph of its message:
-
-```text
-fix(api): bound the export query
-
-The export read every row of the table.
-
-Finding: unbounded-scan
-```
-
-The class comes from a closed list, so a count means something: `go tool kit findings -classes` prints the 43 shared classes with their meanings, and a project adds its own under `findings:` in `agentic-kit.yaml` (`layout-shift: The page moves while it loads.`). The `commit-msg` hook refuses a class that is not on the list, and a trailer outside the last paragraph, where git would not read it.
-
-`go tool kit findings` counts the classes in the history, most repeated first. A class named twice is a mistake the checks let through twice: add a check that stops it, or extend the one that missed it, on the strongest layer that holds it (a type, a lint rule, a test).
 
 ### One command for every check
 

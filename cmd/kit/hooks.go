@@ -81,8 +81,7 @@ func hooks(ctx context.Context, dir string, out io.Writer) error {
 }
 
 // hookCommitMsg enforces commit hygiene: no direct commits on main/master,
-// Conventional Commits header format, no AI attribution trailers, and
-// Finding: trailers that name a class from the list.
+// Conventional Commits header format, and no AI attribution trailers.
 func hookCommitMsg(ctx context.Context, dir, msgFile string) error {
 	if msgFile == "" {
 		return errors.New("usage: kit hook-commit-msg <commit-msg-file>")
@@ -100,12 +99,7 @@ func hookCommitMsg(ctx context.Context, dir, msgFile string) error {
 		return err
 	}
 
-	classes, err := projectFindingClasses(dir)
-	if err != nil {
-		return err
-	}
-
-	return validateCommitMessage(string(raw), classNames(classes))
+	return validateCommitMessage(string(raw))
 }
 
 func readCommitMessage(ctx context.Context, dir, msgFile string) ([]byte, error) {
@@ -133,7 +127,7 @@ func readCommitMessage(ctx context.Context, dir, msgFile string) ([]byte, error)
 	return nil, fmt.Errorf("read commit message file %s: not found", msgFile)
 }
 
-func validateCommitMessage(raw string, classes []string) error {
+func validateCommitMessage(raw string) error {
 	var bodyLines []string
 	for line := range strings.Lines(raw) {
 		trimmed := strings.TrimRight(line, "\r\n")
@@ -166,8 +160,6 @@ func validateCommitMessage(raw string, classes []string) error {
 	if commitAITrailer.MatchString(text) {
 		problems = append(problems, errors.New("AI attribution trailers are not allowed in commit messages"))
 	}
-
-	problems = append(problems, validateFindings(text, classes)...)
 
 	return errors.Join(problems...)
 }

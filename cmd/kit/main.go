@@ -34,8 +34,6 @@
 //	                   agent hooks run after a checkout, merge or rebase;
 //	                   it installs that kit too
 //	kit guard          the agent guard, as the agent hooks run it
-//	kit findings       counts the Finding: trailers in the history, most
-//	                   repeated first; -classes lists the classes
 //	kit eval run       runs the two-arm evals of instruction lines and
 //	                   skills: it calls the model, so it is a manual lane
 //	kit eval verify    refuses an eval result that is malformed, expired,
@@ -66,7 +64,7 @@ import (
 	hc "github.com/WolfieLeader/agentic-kit/kits/html-css"
 )
 
-const usage = "usage: kit sync [-check] | kit check [-fast] [-quiet] | kit audit [-quiet] | kit fix | kit hooks | kit findings [-classes] | kit eval run|verify | kit verify-binary [-allow-cgo] [-allow-dirty] <binary>"
+const usage = "usage: kit sync [-check] | kit check [-fast] [-quiet] | kit audit [-quiet] | kit fix | kit hooks | kit eval run|verify | kit verify-binary [-allow-cgo] [-allow-dirty] <binary>"
 
 func main() {
 	// The guard answers with its exit code: 2 blocks the agent's call.
@@ -89,10 +87,9 @@ func run(ctx context.Context, args []string, dir string, out io.Writer) error {
 	flags.SetOutput(io.Discard)
 
 	var (
-		checkFlag   *bool
-		fastFlag    *bool
-		quietFlag   *bool
-		classesFlag *bool
+		checkFlag *bool
+		fastFlag  *bool
+		quietFlag *bool
 	)
 
 	switch args[0] {
@@ -103,8 +100,6 @@ func run(ctx context.Context, args []string, dir string, out io.Writer) error {
 		quietFlag = flags.Bool("quiet", false, "print only the steps that fail")
 	case "audit":
 		quietFlag = flags.Bool("quiet", false, "print only the steps that fail")
-	case "findings":
-		classesFlag = flags.Bool("classes", false, "list the finding classes")
 	case "fix", "hooks":
 	case "verify-binary":
 		binPath, opts, err := parseVerifyBinaryArgs(args[1:])
@@ -150,8 +145,6 @@ func run(ctx context.Context, args []string, dir string, out io.Writer) error {
 		return fix(ctx, dir, out)
 	case "hooks":
 		return hooks(ctx, dir, out)
-	case "findings":
-		return findingCounts(ctx, dir, *classesFlag, out)
 	}
 
 	return sync(ctx, dir, *checkFlag, out)

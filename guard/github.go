@@ -123,6 +123,8 @@ func ghCommand(ops []word) (group, sub string, err error) {
 		return "", "", deny(famGitHub, "cannot read the gh command %s; name it", ops[0].s)
 	case len(ops) > 1 && !ops[1].known && group != "api" && group != "browse" && group != "help":
 		return "", "", deny(famGitHub, "cannot read the gh command %s %s; name it", group, ops[1].s)
+	case group == "stack" && len(ops) > 1 && slices.Contains(ghStackReads, ops[1].s):
+		return group, ops[1].s, nil
 	case !slices.Contains(ghNames, group):
 		return "", "", deny(famGitHub, "gh %s is not a gh command the guard knows; an alias or an extension runs what it cannot see, so run the gh command itself", group)
 	case len(ops) > 1:
@@ -166,6 +168,12 @@ func approves(a []word) bool {
 // (pkg/cmd/ruleset at gh v2.107.0: list, alias ls, view, check). Any other
 // is a later gh's, and may write.
 var ghRulesetReads = []string{"list", "view", "check"}
+
+// ghStackReads are the subcommands of the gh stack extension
+// (github/gh-stack v0.3.0) that merge and push nothing: link records open
+// pull requests as a stack, and view shows it. Its merge, push, submit and
+// sync stay blocked with every other extension.
+var ghStackReads = []string{"link", "view"}
 
 // ghCritical ends the denial of a change to the critical label, which
 // marks that the owner has read the diff.

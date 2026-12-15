@@ -927,7 +927,7 @@ linters:
       text: use testing/synctest \(synctest\.Sleep inside its bubble\), or a wait on a channel with a deadline\. A test that sleeps is slow when it passes and flaky when the machine is busy\.
     - linters:
       - gosec
-      path: ^cmd/kit/check\.go$
+      path: ^kits/internal/step/step\.go$
       text: ^G204
     - linters:
       - gosec
@@ -939,7 +939,7 @@ linters:
       text: ^G204
     - linters:
       - gosec
-      path: ^cmd/kit/leaks\.go$
+      path: ^kits/cmd/kit/leaks\.go$
       text: ^G704
 
 formatters:

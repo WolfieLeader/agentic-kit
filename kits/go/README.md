@@ -14,7 +14,7 @@ Targets Go 1.27 (`go1.27.5`) and golangci-lint v2.16.0, and nothing older.
 | `testdata/fixtures/` | A Go module the profiles are tested on: code that must be flagged, and code that must pass. |
 | `analyzers/` | `kit-vet`: custom `go/analysis` passes and upstream `x/tools` checks omitted from `golangci-lint`. |
 | `templates/` | Code a project copies, proved by its own tests. `routes`: a service's test that fails when the routes it serves differ from a list a person reviewed. |
-| [`cmd/kit`](../../cmd/kit) | At the top of the repository, shared by every kit. `kit sync` renders a project's `.golangci.yml` from its `agentic-kit.yaml`. `kit check` runs every offline check of the project, `kit audit` the checks that ask the network, `kit fix` applies safe mechanical fixes, `kit hooks` writes hardened git hooks, and `kit verify-binary` checks compiled Go binaries. |
+| [`kits/cmd/kit`](../cmd/kit) | At the top of the repository, shared by every kit. `kit sync` renders a project's `.golangci.yml` from its `agentic-kit.yaml`. `kit check` runs every offline check of the project, `kit audit` the checks that ask the network, `kit fix` applies safe mechanical fixes, `kit hooks` writes hardened git hooks, and `kit verify-binary` checks compiled Go binaries. |
 
 The repository is one Go module, and its own `agentic-kit.yaml` and `.golangci.yml` sit at its top: the kit's code is a project of the kit.
 
@@ -36,7 +36,7 @@ The roles differ in a few rules: a command may print and may use the local time 
 1. Add the command to the project's module as a tool. `go.mod` pins the version of the kit.
 
    ```sh
-   go get -tool github.com/WolfieLeader/agentic-kit/cmd/kit@latest
+   go get -tool github.com/WolfieLeader/agentic-kit/kits/cmd/kit@latest
    ```
 
 2. Write `agentic-kit.yaml` next to `go.mod`. Only `role` is required.

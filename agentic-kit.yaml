@@ -25,8 +25,10 @@ go:
     duration: 10m
     why: The tests of cmd/kit build projects and run every tool over them, which took 386 seconds with the race detector on a busy laptop.
   skips:
-    - test: ^(TestPathsResolve|TestAuditScansDependencies|TestAuditChecksReleaseAge)$
-      why: They ask the network, which they do only with KIT_ONLINE set, as the Kit workflow sets it.
+    - test: ^(TestPathsResolve|TestAuditScansDependencies|TestAuditChecksReleaseAge|TestAuditIgnoresOSVSettings|TestGoplsToolsOnline)$
+      why: They ask the network, which they do only with KIT_ONLINE set, as the Online workflow sets it.
+    - test: ^TestTemplates$
+      why: The SQL templates run PostgreSQL 18 and 19 in docker, which they do only with KIT_POSTGRES set, as the Online workflow's SQL templates job sets it.
   new-releases:
     - module: golang.org/x/tools
       version: v0.54.0

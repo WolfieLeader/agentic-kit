@@ -1,8 +1,9 @@
 name: Online
 
 # The kit's own tests that ask the network: the third-party paths of the
-# picks against proxy.golang.org, and kit audit. Not required: the network
-# can fail a run that the code did not.
+# picks against proxy.golang.org, kit audit, and the SQL kit's templates on
+# PostgreSQL in docker. Not required: the network can fail a run that the
+# code did not.
 on:
   pull_request:
   push:
@@ -30,9 +31,37 @@ jobs:
         run: |
           PREFIX="$RUNNER_TEMP/tools" sh tools/ubuntu.sh
           echo "$RUNNER_TEMP/tools/bin" >> "$GITHUB_PATH"
+      # The TypeScript and HTML and CSS kits' tests run the npm tools each
+      # pins in these folders.
+      - name: Install the TypeScript tools
+        run: pnpm install --frozen-lockfile
+        working-directory: kits/typescript/testdata/tools
+      - name: Install the HTML and CSS tools
+        run: pnpm install --frozen-lockfile
+        working-directory: kits/html-css/testdata/tools
       - name: Test
         run: go test ./...
         env:
           KIT_ONLINE: "1"
           # zizmor's online audits, which the GitHub Actions kit's tests run, ask the GitHub API.
           GH_TOKEN: ${{ github.token }}
+
+  # The SQL kit's database test templates, on PostgreSQL 18 and 19 in docker.
+  templates:
+    name: SQL templates
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Install the tools
+        run: |
+          PREFIX="$RUNNER_TEMP/tools" sh tools/ubuntu.sh
+          echo "$RUNNER_TEMP/tools/bin" >> "$GITHUB_PATH"
+      - name: Run the templates
+        run: go test -count=1 -run TestTemplates ./kits/sql/
+        env:
+          KIT_POSTGRES: "1"

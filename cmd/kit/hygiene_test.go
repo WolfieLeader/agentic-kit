@@ -9,6 +9,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"slices"
 	"strings"
@@ -146,6 +147,8 @@ func TestCheckRunsDeadcode(t *testing.T) {
 		{"library", "go:\n  role: library\n", "skip  deadcode: a library's exported functions are for other modules to call", false},
 	}
 
+	deadcodeOnPath(t)
+
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			alone(t)
@@ -158,6 +161,23 @@ func TestCheckRunsDeadcode(t *testing.T) {
 			}
 		})
 	}
+}
+
+// deadcodeOnPath builds the deadcode the kit's go.mod pins and puts it on
+// PATH, where the step finds it in a project that does not list it as a tool.
+func deadcodeOnPath(t *testing.T) {
+	t.Helper()
+
+	bin := t.TempDir()
+
+	build := exec.CommandContext(t.Context(), "go", "build", "-o", filepath.Join(bin, "deadcode"), "golang.org/x/tools/cmd/deadcode")
+	build.Dir = filepath.Join("..", "..")
+
+	if said, err := build.CombinedOutput(); err != nil {
+		t.Fatalf("build deadcode: %v\n%s", err, said)
+	}
+
+	t.Setenv("PATH", bin+string(os.PathListSeparator)+os.Getenv("PATH"))
 }
 
 // TestGoTestFailsWhatTestedLess runs the go test step over packages whose

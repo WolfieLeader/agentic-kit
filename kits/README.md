@@ -9,6 +9,7 @@ A kit is what an agent needs to write one language well, and what a person needs
 | [GitHub Actions](github-actions/README.md) | every zizmor audit and actionlint check decided, picks, fixtures, check and audit |
 | [Terraform](terraform/README.md) | every TFLint rule decided (4 rulesets), the kit's own checks, fixtures, sync, check (fmt, TFLint, validate) and audit (init) |
 | [TypeScript](typescript/README.md) | first slice: base, Node, Workers, Effect, plain, service, library and CLI; rules, picks, sync, check and fix. UI layers in progress |
+| [HTML and CSS](html-css/README.md) | stylelint, use-baseline and html-validate decided; base, Tailwind 4 and logical layers; Baseline target; fixtures, sync, check and fix |
 
 ## What every kit holds
 

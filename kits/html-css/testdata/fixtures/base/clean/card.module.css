@@ -1,0 +1,17 @@
+/* A CSS module: the bundler compiles :global, :local and composes away. */
+.base {
+  padding: 1rem;
+}
+
+.card {
+  composes: base;
+  border: 1px solid currentcolor;
+}
+
+:global(.theme-dark) .card {
+  border-color: white;
+}
+
+:local(.title) {
+  font-weight: 700;
+}

@@ -47,7 +47,7 @@ func Kind(v any) string {
 
 // Same asserts to the type the value has. staticcheck owns it, not gocritic sloppyTypeAssert.
 func Same(rc io.ReadCloser) io.Closer {
-	return rc.(io.ReadCloser) // want staticcheck,forcetypeassert
+	return rc.(io.ReadCloser) // want staticcheck
 }
 
 // Sorted converts and sorts nothing. staticcheck owns it, not gocritic badSorting.
@@ -63,9 +63,10 @@ func Touch(mu *sync.Mutex) {
 	mu.Unlock() // want gocritic
 }
 
-// Narrower compares after a conversion that drops bits. gosec owns it, not gocritic truncateCmp.
+// Narrower compares after a conversion that drops bits. gocritic truncateCmp owns it: gosec G115,
+// which reports every conversion that drops bits, is off.
 func Narrower(n int64, m int8) bool {
-	return int8(n) < m // want gosec
+	return int8(n) < m // want gocritic
 }
 
 // Wrap formats with a string that is not constant. govet printf and staticcheck SA1006 report it, each with cases the other misses; gocritic dynamicFmtString adds none.

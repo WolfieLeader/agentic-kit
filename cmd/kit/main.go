@@ -128,7 +128,7 @@ func run(ctx context.Context, args []string, dir string, out io.Writer) error {
 		return fmt.Errorf("open the project folder: %w", err)
 	}
 
-	return errors.Join(sync(root, *checkFlag, out), root.Close())
+	return errors.Join(sync(root, *checkFlag, out), syncTerraform(root, *checkFlag, out), root.Close())
 }
 
 // sync writes what every kit in use renders, and the agent harness, or with
@@ -240,9 +240,10 @@ func render(root *os.Root) (*kit.Project, []byte, string, error) {
 		return nil, nil, "", fmt.Errorf("load the kit: %w", err)
 	}
 
-	config, err := k.Config(project)
+	module := parseModulePath(modData)
+	config, err := k.Config(project, module)
 
-	return project, config, parseModulePath(modData), err
+	return project, config, module, err
 }
 
 // parseModulePath returns the module path from a go.mod file, or "".

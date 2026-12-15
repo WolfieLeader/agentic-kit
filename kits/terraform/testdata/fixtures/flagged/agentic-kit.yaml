@@ -1,0 +1,3 @@
+terraform:
+  engine: opentofu
+  rulesets: [aws]

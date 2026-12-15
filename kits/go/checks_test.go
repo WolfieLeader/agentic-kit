@@ -25,7 +25,7 @@ var debugLists = map[string]struct{ has, runs []string }{
 
 // The settings whose values golangci-lint checks against a list of names.
 // `config verify` prints that list when a value is none of them.
-var verifiedLists = map[string]string{"gosec": "includes", "modernize": "disable", "testifylint": "enable"}
+var verifiedLists = map[string]string{"godoclint": "enable", "gosec": "includes", "modernize": "disable", "testifylint": "enable"}
 
 // debugged runs a profile over an empty module and returns what
 // golangci-lint says about the checks of the linters above.
@@ -150,15 +150,22 @@ func TestEveryCheckIsDecided(t *testing.T) {
 		}
 	}
 
-	enabled := k.Enabled("service")
-
 	for linter := range checkLists() {
 		_, debug := debugLists[linter]
 		_, verify := verifiedLists[linter]
 
-		// golangci-lint prints a linter's checks when it builds the linter, on or not.
-		if !slices.ContainsFunc(enabled, func(d Decision) bool { return d.Name == linter }) {
-			t.Errorf("%s has checks of its own, and the profile does not run it", linter)
+		runs := func(role string) bool {
+			return slices.ContainsFunc(k.Enabled(role), func(d Decision) bool { return d.Name == linter })
+		}
+
+		// golangci-lint prints a linter's checks when it builds the linter, so
+		// the debug lines come from the service profile.
+		if debug && !runs("service") {
+			t.Errorf("%s has checks of its own, and the service profile does not run it", linter)
+		}
+
+		if !slices.ContainsFunc(Roles(), runs) {
+			t.Errorf("%s has checks of its own, and no profile runs it", linter)
 		}
 
 		if !debug && !verify {

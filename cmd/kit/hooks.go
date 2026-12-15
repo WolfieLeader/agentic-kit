@@ -19,7 +19,8 @@ import (
 const hookMarker = "# Written by kit hooks: run it again to change this file."
 
 var (
-	conventionalHeader = regexp.MustCompile(`^(feat|fix|docs|style|refactor|perf|test|build|ci|chore|revert)(\([a-z0-9][a-z0-9._/-]*\))?!?: .+$`)
+	// A scope may be a ticket key, such as ABC-123.
+	conventionalHeader = regexp.MustCompile(`^(feat|fix|docs|style|refactor|perf|test|build|ci|chore|revert)(\([A-Za-z0-9][A-Za-z0-9._/-]*\))?!?: .+$`)
 	autosquashPrefix   = regexp.MustCompile(`^((fixup|squash|amend)! )+`)
 	commitAITrailer    = regexp.MustCompile(`(?i)(co-authored-by\s*:[^\n]*(claude|anthropic|codex|openai|copilot|gemini|cursor)|generated\s+with\s+\[?claude)`)
 )

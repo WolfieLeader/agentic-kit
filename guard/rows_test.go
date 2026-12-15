@@ -247,6 +247,46 @@ func blockedGitHub(rs *rowSet) {
 	const credit = "AI attribution"
 	const unread = "cannot read the text"
 
+	// The critical label marks that the owner has read the diff.
+	const critical = "changes the critical label, which marks that the owner has read the diff"
+	const labels = "cannot read the labels"
+	rs.block("", "github",
+		"gh pr edit 12 --add-label critical", "gh pr edit "+critical,
+		"gh pr edit 12 --remove-label critical", critical,
+		`gh pr edit 12 --add-label "bug,critical"`, critical,
+		"gh pr edit 12 --add-label=Critical", critical,
+		"gh issue edit 12 --remove-label critical", "gh issue edit "+critical,
+		"gh pr create -t Parser -b text -l critical", "gh pr create "+critical,
+		"gh pr create -t Parser -b text --label critical", critical,
+		`gh pr edit 12 --add-label "$L"`, labels,
+		"gh label create critical", "gh label create "+critical,
+		"gh label create Critical -c FF0000", critical,
+		"gh label edit critical -d text", "gh label edit "+critical,
+		"gh label edit bug --name critical", critical,
+		"gh label edit bug -n critical", critical,
+		"gh label delete critical --yes", "gh label delete "+critical,
+		`gh label create "$L"`, labels,
+		"gh label clone o/other", "gh label clone copies labels the guard cannot see",
+		"gh api repos/o/r/issues/12/labels -f 'labels[]=critical'", "gh api POST repos/o/r/issues/12/labels "+critical,
+		"gh api -X DELETE repos/o/r/issues/12/labels/critical", "DELETE",
+		"gh api -X PUT repos/o/r/issues/12/labels -f 'labels[]=bug'", "replaces every label",
+		"gh api -X PATCH repos/o/r/issues/12 -f 'labels[]=bug'", "replaces every label",
+		"gh api repos/o/r/labels -f name=critical", critical,
+		"gh api -X PATCH repos/o/r/labels/bug -f new_name=critical", critical,
+		"gh api -X PATCH repos/o/r/labels/critical -f color=ff0000", critical,
+		`gh api graphql -f query='mutation { addLabelsToLabelable(input: {labelableId: "x", labelIds: ["y"]}) { clientMutationId } }'`, "names labels by ID",
+		`gh api graphql -f query='mutation { removeLabelsFromLabelable(input: {labelableId: "x", labelIds: ["y"]}) { clientMutationId } }'`, "names labels by ID",
+		`gh api graphql -f query='mutation { updatePullRequest(input: {pullRequestId: "x", labelIds: ["y"]}) { clientMutationId } }'`, "names labels by ID",
+	)
+
+	// gh ruleset only reads at gh v2.107.0; any other subcommand writes.
+	rs.block("", "github",
+		"gh ruleset create", "gh ruleset create changes the repository's rules",
+		"gh ruleset delete 1", "gh ruleset delete",
+		"gh api -X PUT orgs/o/rulesets/1 --input rules.json", "rulesets",
+		"gh api -X PATCH repos/o/r/branches/main/protection/required_status_checks -f strict=true", "protection",
+	)
+
 	// An approval counts as the user's review.
 	rs.block("", "github",
 		"gh pr review 12 --approve", "gh pr review --approve "+approves,
@@ -1268,6 +1308,21 @@ func allowedGitHub(rs *rowSet) {
 		"gh api graphql -f query='{ viewer { login } }'",
 		"gh api --paginate repos/o/r/pulls --jq '.[].number'",
 		"gh api user",
+		"gh pr view 12 --json labels",
+		"gh pr edit 12 --add-label critical-path",
+		"gh pr edit 12 --remove-label wip",
+		"gh pr comment 12 -b 'critical path covered'",
+		"gh label list",
+		"gh label create bug -c FF0000",
+		"gh label edit bug -d text",
+		"gh label delete wip --yes",
+		"gh api repos/o/r/issues/12/labels",
+		"gh api repos/o/r/labels -f name=bug",
+		"gh api repos/o/r/issues -f title='critical bug in the parser'",
+		"gh api repos/o/r/issues/1/comments -f body='critical fix'",
+		"gh api graphql -f query='{ repository(owner: \"o\", name: \"r\") { labels(first: 10) { nodes { name } } } }'",
+		"gh ruleset ls",
+		"gh ruleset --help",
 	)
 }
 

@@ -9,7 +9,7 @@ import (
 
 // ghBlocked are the gh subcommands that change a shared repository, its
 // settings, releases, or secrets (cli.github.com/manual/gh). Every gh repo
-// edit flag changes a setting; gh ruleset only reads.
+// edit flag changes a setting.
 var ghBlocked = map[string][]string{
 	"repo":     {"delete", "archive", "rename", "edit"},
 	"workflow": {"run", "enable", "disable"},
@@ -52,9 +52,15 @@ func (c *checker) gh(k *call) error {
 		sub = ops[1].s
 	}
 
+	if err := ghLabels(group, sub, a, ops); err != nil {
+		return err
+	}
+
 	switch {
 	case group == "api":
 		return c.ghAPI(k)
+	case group == "ruleset" && sub != "" && !slices.Contains(ghRulesetReads, sub):
+		return deny(famGitHub, "gh ruleset %s changes the repository's rules; ask the user to do it", sub)
 	case group == "pr" && sub == "review" && flag(a, "a", "bFcrR", "--approve"):
 		// pkg/cmd/pr/review/review.go:182 at gh v2.107.0.
 		return deny(famGitHub, "gh pr review --approve %s; review with --comment, and let the user approve", approvesAs)
@@ -64,6 +70,78 @@ func (c *checker) gh(k *call) error {
 		return deny(famGitHub, "gh pr merge merges into a shared branch; ask the user to review and merge it")
 	case slices.Contains(ghBlocked[group], sub):
 		return deny(famGitHub, "gh %s %s changes the repository for everyone; ask the user to do it", group, sub)
+	}
+
+	return nil
+}
+
+// ghRulesetReads are the gh ruleset subcommands, which only read
+// (pkg/cmd/ruleset at gh v2.107.0: list, alias ls, view, check). Any other
+// is a later gh's, and may write.
+var ghRulesetReads = []string{"list", "ls", "view", "check"}
+
+// ghCritical ends the denial of a change to the critical label, which
+// marks that the owner has read the diff.
+const ghCritical = "changes the critical label, which marks that the owner has read the diff; ask the user to do it"
+
+// criticalWord finds the critical label in a gh api call; GitHub matches
+// label names without case.
+var criticalWord = regexp.MustCompile(`(?i)\bcritical\b`)
+
+// ghLabelMutations name labels by ID in GraphQL, so the guard cannot tell
+// the critical label from them (docs.github.com/en/graphql/reference/mutations).
+var ghLabelMutations = regexp.MustCompile(`Labelable|labelIds|(create|update|delete)Label\b`)
+
+// ghLabels blocks a gh command that adds, removes, creates, renames, or
+// deletes the critical label: --add-label and --remove-label of pr and
+// issue edit (pkg/cmd/pr/edit/edit.go:254-255 at gh v2.107.0), -l of
+// create (pkg/cmd/pr/create/create.go:405), and gh label create, edit
+// (-n, pkg/cmd/label/edit.go:70), delete, and clone.
+func ghLabels(group, sub string, a, ops []word) error {
+	var names []word
+
+	switch {
+	case (group == "pr" || group == "issue") && sub == "edit":
+		names = append(optValues(a, "--add-label", "--add-label"), optValues(a, "--remove-label", "--remove-label")...)
+	case (group == "pr" || group == "issue") && sub == "create":
+		names = optValues(a, "-l", "--label")
+	case group == "label" && sub == "clone":
+		return deny(famGitHub, "gh label clone copies labels the guard cannot see, which may include critical; ask the user to do it")
+	case group == "label" && slices.Contains([]string{"create", "edit", "delete"}, sub):
+		names = optValues(a, "-n", "--name")
+		names = append(names, ops[2:]...)
+	}
+
+	for _, n := range names {
+		if !n.known {
+			return deny(famGitHub, "cannot read the labels gh %s %s changes, which may include critical; name them", group, sub)
+		}
+
+		if slices.ContainsFunc(strings.Split(n.s, ","), func(l string) bool { return strings.EqualFold(strings.TrimSpace(l), "critical") }) {
+			return deny(famGitHub, "gh %s %s %s", group, sub, ghCritical)
+		}
+	}
+
+	return nil
+}
+
+// apiLabels blocks a gh api write that changes the critical label, that
+// replaces an issue's labels, which can drop it, or a GraphQL mutation
+// that names labels by ID (docs.github.com/en/rest/issues/labels). A pull
+// request's labels are its issue's.
+func apiLabels(method, p, fields string) error {
+	segs := strings.Split(p, "/")
+	labels := strings.Contains(p, "/labels")
+	issue := len(segs) >= 4 && len(segs) <= 5 && segs[0] == "repos" && segs[3] == "issues" && strings.Contains(fields, "labels")
+	named := criticalWord.MatchString(fields) || slices.ContainsFunc(segs, func(s string) bool { return strings.EqualFold(s, "critical") })
+
+	switch {
+	case p == "graphql" && strings.Contains(fields, "mutation") && ghLabelMutations.MatchString(fields):
+		return deny(famGitHub, "gh api graphql names labels by ID, so the guard cannot tell whether it changes the critical label; use gh pr edit --add-label")
+	case (labels || issue) && named:
+		return deny(famGitHub, "gh api %s %s %s", method, p, ghCritical)
+	case method == "PUT" && labels || method == "PATCH" && issue:
+		return deny(famGitHub, "gh api %s %s replaces every label, which can remove critical; add or remove one label instead", method, p)
 	}
 
 	return nil
@@ -232,6 +310,10 @@ func (c *checker) ghAPI(k *call) error {
 		}
 
 		fields += text + "\n"
+	}
+
+	if err := apiLabels(method, p, fields); err != nil {
+		return err
 	}
 
 	// A review with event APPROVE, an approved workflow run of a fork's

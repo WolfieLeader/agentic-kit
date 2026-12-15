@@ -1,10 +1,13 @@
 package typescript
 
 import (
+	"bytes"
 	"encoding/json/v2"
+	"fmt"
 	"io/fs"
 	"os"
 	"path"
+	"path/filepath"
 	"slices"
 	"strings"
 	"testing"
@@ -439,6 +442,63 @@ func TestParseProject(t *testing.T) {
 
 	if _, err := ParseProject([]byte("go:\n  role: cli\n")); err == nil {
 		t.Error("a file without a typescript section was accepted")
+	}
+}
+
+// TestRulesRendered holds each rules file to the decisions it is rendered
+// from: an edit to one and not the other fails.
+func TestRulesRendered(t *testing.T) {
+	t.Parallel()
+
+	files, err := filepath.Glob(Decisions + "/*.txt")
+	if err != nil || len(files) == 0 {
+		t.Fatalf("no decisions: %v", err)
+	}
+
+	for _, file := range files {
+		src, readErr := os.ReadFile(file)
+		if readErr != nil {
+			t.Fatal(readErr)
+		}
+
+		set := strings.TrimSuffix(filepath.Base(file), ".txt")
+
+		got, renderErr := RenderDecisions(set, src)
+		if renderErr != nil {
+			t.Fatal(renderErr)
+		}
+
+		if want, _ := embedded.ReadFile("rules/" + set + ".yaml"); !bytes.Equal(got, want) {
+			t.Errorf("rules/%s.yaml is not what %s renders: run go run ./cmd/refresh", set, file)
+		}
+	}
+
+	k, err := Built()
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	for set, rules := range k.Rules {
+		if rules.Tool != ToolKit && !slices.Contains(files, filepath.Join(Decisions, set+".txt")) {
+			t.Errorf("rules/%s.yaml has no %s/%s.txt to render it from", set, Decisions, set)
+		}
+	}
+}
+
+func TestRenderDecisionsRejects(t *testing.T) {
+	t.Parallel()
+
+	for src, said := range map[string]string{
+		"a = base: On.\na - Off.\n":        "a is decided twice",
+		"a is on\n":                        "not a decision: a is on",
+		"a - $TASTE\n":                     "no shared reason for $T",
+		"    options: {}\na - Off.\n":      "not a decision:     options",
+		"$OFF := Off.\na - $OFF\nb - Off.": "",
+	} {
+		_, err := RenderDecisions("eslint", []byte(src))
+		if got := fmt.Sprint(err); said == "" && err != nil || said != "" && !strings.Contains(got, said) {
+			t.Errorf("RenderDecisions(%q) = %v, want %q", src, err, said)
+		}
 	}
 }
 

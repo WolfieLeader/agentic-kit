@@ -1,0 +1,13 @@
+# Every rule of oxlint's node plugin (oxlint 1.98.0), on or off with its reason. Counts are from testdata/survey.md.
+$CJS := '`import/no-commonjs` refuses CommonJS, the only code this rule reads.'
+callback-return - Node APIs have promise forms (`node:fs/promises`); its findings in the survey are callbacks that return on purpose.
+exports-style - $CJS
+global-require - $CJS
+handle-callback-err - Node APIs have promise forms, whose rejections `typescript/no-floating-promises` tracks.
+no-exports-assign - $CJS
+no-mixed-requires - $CJS
+no-new-require - $CJS
+no-path-concat = node: '`dirname + "/file"` breaks on Windows and on a trailing slash; `path.join(import.meta.dirname, "file")` does not.'
+no-process-env = service: A service reads and validates its configuration in one module, so a missing variable fails at start and not on the first request that reads it; that module takes an exception in agentic-kit.yaml.
+no-sync - A command-line tool and a service's start-up read files synchronously on purpose; the rule cannot tell them from a request path.
+no-top-level-await - Every file is an ES module, where top-level `await` is part of the language.

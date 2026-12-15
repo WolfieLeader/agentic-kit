@@ -939,6 +939,10 @@ linters:
       text: ^G204
     - linters:
       - gosec
+      path: ^kits/typescript/lists\.go$
+      text: ^G204
+    - linters:
+      - gosec
       path: ^kits/cmd/kit/leaks\.go$
       text: ^G704
 

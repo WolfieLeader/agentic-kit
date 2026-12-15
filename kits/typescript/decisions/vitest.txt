@@ -1,0 +1,89 @@
+# Every rule of oxlint's vitest plugin (oxlint 1.98.0), on or off with its reason. It reads test files only.
+# The rules that are on hold one line: a test must be able to fail, and a suite must not pass by running less.
+# Counts are from testdata/survey.md.
+$TASTE := Taste: both forms test the same thing, so a finding is a rewrite with no bug behind it.
+$PADDING := Blank lines belong to oxfmt; a padding rule made an agent commit a change that only moved spacing.
+$BLOCKS := ["it.effect", "it.live", "it.flakyTest", "it.prop", "it.effect.prop"]
+consistent-each-for - $TASTE
+consistent-test-filename - Vitest's `include` decides which files are tests; a second naming rule only disagrees with it.
+consistent-test-it - $TASTE
+consistent-vitest-vi - $TASTE
+expect-expect = base: A test with no assertion passes whatever the code does.
+    options:
+      additionalTestBlockFunctions: {value: $BLOCKS, why: '`@effect/vitest` 4.2.1 registers tests through these (packages/vitest/src/index.ts), and an assertion inside one counts.'}
+hoisted-apis-on-top = base: '`vi.mock` is hoisted above the imports whatever line it is on, so one written below them reads as running later and does not.'
+max-expects - A size cap on tests; the kit keeps one size limit, on production code.
+max-nested-describe - A size cap on tests; the kit keeps one size limit, on production code.
+no-alias-methods - $TASTE
+no-commented-out-tests = base: A commented-out test is a disabled test nobody sees in the report; restore it or delete it.
+no-conditional-expect = base: An `expect` inside `if` or `catch` may never run, so the test passes when the code under it changes; `expect(...).rejects` and `toThrow` assert a failure unconditionally.
+no-conditional-in-test - A loop or branch over a table of cases is a normal test; the rule reports 2,800 of them in the survey.
+no-conditional-tests = base: A test registered inside an `if` silently stops running when the condition changes, and the suite still passes.
+no-disabled-tests = base: A skipped test reports green while testing nothing; fix it or delete it.
+no-duplicate-hooks = base: Two `beforeEach` hooks in one block are a merge leftover, and their order decides the setup.
+no-focused-tests = base: '`.only` runs one test and skips the rest of the file, so a suite passes on a fraction of itself.'
+no-hooks - Hooks are how a suite shares setup; a ban moves setup into every test.
+no-identical-title = base: Two tests with one title report as one, so a failure points at the wrong test.
+no-import-node-test = base: A test written against `node:test` in a Vitest file registers nothing Vitest runs, so it never fails.
+no-importing-vitest-globals - The kit imports `test` and `expect` from `vitest`, because `types` is `[]` and no global is declared.
+no-interpolation-in-snapshots = base: A value interpolated into an inline snapshot is rebuilt by the test itself, so the snapshot compares the value to itself.
+no-large-snapshots - A size cap on tests; the kit keeps one size limit, on production code.
+no-mocks-import = base: Importing from `__mocks__` loads the mock as a real module, so the test exercises the fake.
+no-restricted-matchers - The kit names no matcher to refuse; a project adds its own.
+no-restricted-vi-methods - The kit names no `vi` method to refuse; a project adds its own.
+no-standalone-expect = base: An `expect` outside a test runs at import time or never, and its failure is not tied to a test.
+    options:
+      additionalTestBlockFunctions: {value: $BLOCKS, why: '`@effect/vitest` 4.2.1 registers tests through these (packages/vitest/src/index.ts), and an `expect` inside one is inside a test.'}
+no-test-prefixes - '`vitest/no-disabled-tests` reports `xit` and `xtest`, and `fit` is a spelling of `.only`, which `vitest/no-focused-tests` reports.'
+no-test-return-statement - A test that returns its promise is awaited by Vitest; this is taste.
+no-unneeded-async-expect-function - $TASTE
+padding-around-after-all-blocks - $PADDING
+padding-around-after-each-blocks - $PADDING
+padding-around-all - $PADDING
+padding-around-before-all-blocks - $PADDING
+padding-around-before-each-blocks - $PADDING
+padding-around-describe-blocks - $PADDING
+padding-around-expect-groups - $PADDING
+padding-around-test-blocks - $PADDING
+prefer-called-exactly-once-with - $TASTE
+prefer-called-once - $TASTE
+prefer-called-times - $TASTE
+prefer-called-with - $TASTE
+prefer-comparison-matcher - $TASTE
+prefer-describe-function-title - $TASTE
+prefer-each - $TASTE
+prefer-equality-matcher - $TASTE
+prefer-expect-assertions - It wants `expect.assertions(n)` in every test, 17,000 findings in the survey; `no-conditional-expect` covers the tests whose assertions may not run.
+prefer-expect-resolves - $TASTE
+prefer-expect-type-of - Its fix replaces a run-time `typeof` check with a compile-time one, so the test stops checking the value.
+prefer-hooks-in-order - Hooks run in their own order whatever order they are written in; this is taste.
+prefer-hooks-on-top - $TASTE
+prefer-import-in-mock = base: '`vi.mock("./db")` with a string keeps passing after `./db` moves, mocking nothing; `vi.mock(import("./db"))` fails the type check instead. Its fix is safe.'
+prefer-importing-vitest-globals - TypeScript already reports an undeclared `test` or `expect`, because `types` is `[]`.
+prefer-lowercase-title - Test titles are prose; their case is taste.
+prefer-mock-promise-shorthand - $TASTE
+prefer-mock-return-shorthand - $TASTE
+prefer-snapshot-hint = base: Two unnamed snapshots in one test are told apart only by order, so reordering the assertions swaps them silently.
+prefer-spy-on - $TASTE
+prefer-strict-boolean-matchers - Its fix turns `toBeTruthy()` into `toBe(true)`, which fails for a truthy object the test meant to accept.
+prefer-strict-equal = base: '`toEqual` ignores keys whose value is `undefined` and the class of an object, both of which matter under `exactOptionalPropertyTypes`; `toStrictEqual` compares them.'
+prefer-to-be - $TASTE
+prefer-to-be-falsy - $TASTE
+prefer-to-be-object - $TASTE
+prefer-to-be-truthy - $TASTE
+prefer-to-contain - $TASTE
+prefer-to-have-been-called-times - $TASTE
+prefer-to-have-length - $TASTE
+prefer-todo - $TASTE
+require-awaited-expect-poll = base: An `expect.poll` nobody awaits never checks, so the test ends before the assertion runs.
+require-hook - Setup at the top of a test file is often a constant, and the rule reports every one, 2,100 findings in the survey.
+require-local-test-context-for-concurrent-snapshots = base: In a concurrent test, the global `expect` writes snapshots to whichever test is running, so they land in the wrong place.
+require-mock-type-parameters = base: '`vi.fn()` without a type accepts any call and returns `any`, so a mock of the wrong shape passes the type check.'
+require-test-timeout - Vitest's `testTimeout` sets one deadline for every test; a timeout on each test repeats it.
+require-to-throw-message = base: '`toThrow()` with no expected message passes for any error, including a TypeError from a typo.'
+require-top-level-describe - A test file is already a group; a mandatory `describe` only adds a level.
+valid-describe-callback = base: An async or returning `describe` callback registers its tests after Vitest has collected them, so they never run.
+valid-expect = base: An `expect` with no matcher, or a `.resolves` nobody awaits, asserts nothing.
+valid-expect-in-promise = base: An `expect` inside a `.then` the test does not return or await runs after the test has passed.
+valid-title = base: An empty or non-string title makes a failure impossible to find in the report.
+warn-todo = base: A `test.todo` reports as planned work in a green suite; the kit wants the test or nothing.

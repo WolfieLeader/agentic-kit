@@ -7,7 +7,7 @@
 # @babel/core 7.29.19 put each of the four in a cache slot keyed by what it reads, so each keeps
 # its identity until its inputs change.
 plugin: react_perf
-tool: oxlint
+tool: "oxlint"
 rules:
   jsx-no-jsx-as-prop:
     off: React Compiler 1.0 memoizes a JSX element passed as a prop, so the child gets the same element until its inputs change.

@@ -1,0 +1,18 @@
+# Every rule of oxlint's promise plugin (oxlint 1.98.0), on or off with its reason. Counts are from testdata/survey.md.
+$AWAIT := '`promise/prefer-await-to-then` reports every `.then` chain, so this rule only reports its findings twice.'
+always-return - $AWAIT
+avoid-new - Wrapping a callback API needs `new Promise`.
+catch-or-return - '`typescript/no-floating-promises` reports an unhandled promise using types, including those this rule cannot see.'
+no-callback-in-promise = base: A callback called inside `.then` runs again from `.catch` when the callback itself throws.
+no-multiple-resolved = base: A promise resolved twice keeps only the first value, so the second path's result is silently lost.
+no-nesting - $AWAIT
+no-new-statics - $TS:7009
+no-promise-in-callback - Mixing callbacks and promises is taste here; the promise's rejection is still tracked by `typescript/no-floating-promises`.
+no-return-in-finally = base: A value returned from `.finally` is ignored, so the code reads as changing the result and does not. Nursery in oxlint 1.98.0; each upgrade rechecks its findings.
+no-return-wrap - $AWAIT
+param-names - Naming the executor's parameters `resolve` and `reject` is taste.
+prefer-await-to-callbacks - Event emitters and stream callbacks are callbacks by contract, 760 findings in the survey.
+prefer-await-to-then = base: With `await` an error lands in `try` and steps run in reading order; a `.then` callback that forgets to `return` breaks the chain silently.
+prefer-catch - $AWAIT
+spec-only - TypeScript reports a non-standard promise static such as `Promise.done` (TS2339).
+valid-params = base: '`Promise.resolve(a, b)` drops `b`, and `Promise.all()` with no array throws.'

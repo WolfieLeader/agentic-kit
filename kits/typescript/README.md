@@ -8,11 +8,13 @@ Targets Node 26.15.0, pnpm 12.29.0, oxlint 1.98.0, oxfmt 0.83.0, tsrs 7.1.0-rc.4
 | --- | --- |
 | `toolchain.yaml` | Every npm tool the kit runs, pinned exactly; every tool it refuses; pnpm's settings. |
 | `picks.yaml` | One pick per job (schema, SQL, HTTP server, HTTP client, test runner), and what each refuses. |
-| `rules/` | Every rule of every oxlint plugin outside the UI (697 rules, 215 on), every rule of the UI plugins react, react-perf and jsx-a11y (125 rules, 62 on), every Effect language service diagnostic (158, 46 on), and the kit's own 3. Each is on with its layers or off with its reason. |
+| `rules/` | Every rule of every oxlint plugin outside the UI (697 rules, 215 on), every rule of the UI plugins react, react-perf and jsx-a11y (125 rules, 62 on), every Effect language service diagnostic (158, 46 on), and the kit's own 3. Each is on with its layers or off with its reason. Rendered from `decisions/`, except `kit.yaml`. |
+| `decisions/` | One line per rule, on with its layers or off with its reason, and the reasons several rules share. `cmd/refresh` renders each into `rules/`. |
 | `layers/` | Compiler options, formatter settings, lint options and bans, one file per layer. |
 | `local-time.d.ts` | The types that refuse local time (below). |
 | `oxlint-plugin.mjs` | The kit's own oxlint rules (`rules/kit.yaml`), for what no built-in rule and no type can see. |
-| `testdata/` | oxlint's rule list for the completeness test, the survey behind the counts in the reasons, `samples/`: code each custom check must flag and must pass, linted with the rendered configuration, and `tools/`: the pinned tools, installed for the tests. |
+| `cmd/refresh` | Rewrites the rule lists from the pinned tools and `rules/` from `decisions/` (below). |
+| `testdata/` | oxlint's rule list and `@effect/tsgo`'s diagnostic list for the completeness tests, the survey behind the counts in the reasons, `samples/`: code each custom check must flag and must pass, linted with the rendered configuration, and `tools/`: the pinned tools, installed for the tests. |
 
 ## Layers
 
@@ -67,6 +69,14 @@ The Next.js and Vue plugins are `pending` in `toolchain.yaml` until their layers
 2. Pin the kit's packages in `devDependencies` (`kit check` names each missing one), set `"packageManager": "pnpm@12.29.0"`, and put the kit's settings in `pnpm-workspace.yaml` (`kit check` prints them).
 3. Run `kit sync`, and make `tsconfig.json` extend `./tsconfig.kit.json`.
 4. Run `kit check`.
+
+## Bump a tool
+
+1. Change the pin in `toolchain.yaml` and `testdata/tools/package.json`, then run `pnpm install --dir testdata/tools`.
+2. Run `go run ./cmd/refresh` from `kits/typescript`: it rewrites both rule lists in `testdata/` from the installed tools, and refuses tools that are not at their pins.
+3. Run `go test .`: the completeness tests name each rule the new version added or dropped. Decide each in `decisions/<plugin>.txt`, then run refresh again.
+
+`TestListsCurrent` fails when the installed oxlint or `@effect/tsgo` lists a rule `testdata/` does not, and `TestRulesRendered` fails when a file in `rules/` is edited without its decisions.
 
 ## tsrs and TypeScript 7
 

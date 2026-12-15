@@ -1,0 +1,32 @@
+# Every rule of oxlint's jsdoc plugin (oxlint 1.98.0), on or off with its reason. TypeScript types the code, so
+# a JSDoc comment is prose for readers; the kit has no rules about comments.
+$TYPED := TypeScript types the code; a JSDoc type repeats it and drifts from it.
+$REQUIRE := Requiring a tag fills files with comments that repeat the signature, the comment rule the kit refuses.
+$PROSE := A rule about doc-comment content moves an explanation somewhere worse or deletes it; the kit has no comment rules.
+check-access - $PROSE
+check-property-names - $PROSE
+check-tag-names - Effect and TypeDoc define their own tags (`@since`, `@category`), 29,740 findings in effect alone.
+empty-tags - $PROSE
+implements-on-classes - $PROSE
+no-bad-blocks - $PROSE
+no-blank-blocks - $PROSE
+no-defaults - $TYPED
+require-asterisk-prefix - Comment layout belongs to the author and oxfmt.
+require-hyphen-before-param-description - $PROSE
+require-param - $REQUIRE
+require-param-description - $REQUIRE
+require-param-name - $REQUIRE
+require-param-type - $TYPED
+require-property - $REQUIRE
+require-property-description - $REQUIRE
+require-property-name - $REQUIRE
+require-property-type - $TYPED
+require-returns - $REQUIRE
+require-returns-description - $REQUIRE
+require-returns-type - $TYPED
+require-template-description - $REQUIRE
+require-throws-description - $REQUIRE
+require-throws-type - $TYPED
+require-yields - $REQUIRE
+require-yields-description - $REQUIRE
+require-yields-type - $TYPED

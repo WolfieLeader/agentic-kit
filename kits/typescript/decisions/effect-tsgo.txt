@@ -1,0 +1,164 @@
+# Every diagnostic of Effect's language service (@effect/tsgo 0.78.0, schema.json), on or off with its reason.
+# `kit sync` writes these into tsconfig.kit.json's plugin entry for the effect layer, each as error or off, and
+# the effect layer's type check (`effect-tsgo tsrs`) fails on any of them. Most suggestions are refactors to another
+# spelling: taste, so off.
+$TASTE := Taste: another spelling of the same program, with no bug behind it.
+abortControllerInEffect = effect: A hand-made AbortController is not tied to fiber interruption, so an interrupted Effect leaves the request running; `Effect.abortSignal` is.
+acquireReleaseDisposable - $TASTE
+allOfMapToForEach - $TASTE
+anyUnknownInErrorContext = effect: `any` in the requirements channel turns off `missingEffectContext`, and an `unknown` error cannot be handled by tag.
+apiStabilityLeak = library: A library export whose type exposes an unstable or experimental Effect type breaks its importers when that type changes in a patch release.
+asyncFunction - An async function at the program's edge, such as a framework handler, is how Effect meets non-Effect code.
+catchAllTagDispatchToCatchTag - $TASTE
+catchAllToMapError - $TASTE
+catchChainToFirstSuccessOf - $TASTE
+catchConditionalRefailToCatchIf - $TASTE
+catchDieToOrDie - $TASTE
+catchIfTagToCatchTag - $TASTE
+catchRefailToTapError - $TASTE
+catchTagToCatchReason - $TASTE
+catchToIgnore - $TASTE
+catchToOrElseSucceed - $TASTE
+catchUnfailableEffect = effect: Error handling on an Effect that cannot fail is dead code, or the error type was widened away.
+classSelfMismatch = effect: A `Self` type parameter that names another class makes the service or schema resolve to the wrong type.
+cryptoRandomUUID - Code outside Effect, such as the entry point or a framework handler, runs before or without the Effect runtime; the `InEffect` variant covers Effect code.
+cryptoRandomUUIDInEffect - The base layer names `crypto.randomUUID` as the way to make an id, and a test rarely needs a fixed one.
+deterministicKeys - $TASTE
+duplicatePackage = effect: Two versions of an Effect package give two copies of each service tag and type, which do not match each other.
+effectDoNotation - $TASTE
+effectFnIife - $TASTE
+effectFnImplicitAny = effect: An unannotated `Effect.fn` parameter is `any`, which `noImplicitAny` does not see through the call.
+effectFnOpportunity - $TASTE
+effectGenUsesAdapter = effect: The adapter parameter of `Effect.gen` is deprecated and goes away.
+effectInFailure = effect: An Effect in the failure channel is a description of work that never runs when the failure is handled.
+effectInVoidSuccess = effect: An Effect returned where the success is void is dropped without running.
+effectMapFlatten - $TASTE
+effectMapVoid - $TASTE
+effectSleepZeroToYieldNow - $TASTE
+effectSucceedWithUndefined - $TASTE
+effectSucceedWithVoid - $TASTE
+effectTryWithoutCatch = effect: `Effect.try` without `catch` fails with a generic error, so callers cannot tell its failures apart.
+emptySchemaStructInTool = effect: `Schema.Struct({})` as AI tool parameters breaks structured-output schema generation for some providers.
+errorPayloadShadowsName = effect: A payload field called `name` replaces the error's own name, so logs and tag checks see the wrong one.
+experimentalApiUsage - `effect` is pinned exactly, so an experimental API changes only on a reviewed bump.
+extendsNativeError - $TASTE
+failCauseToConstructor - $TASTE
+flatMapConditionalToFilterOrFail - $TASTE
+flatMapIdentityToFlatten - $TASTE
+flatMapIgnoredParamToAndThen - $TASTE
+flatMapMapToZipWith - $TASTE
+flatMapProvideServiceToProvideServiceEffect - $TASTE
+flatMapToMap - $TASTE
+flatMapToTap - $TASTE
+floatingEffect = effect: An Effect that is neither yielded nor assigned never runs, so the work it describes silently does not happen.
+floatingEffectInVitest = effect: An Effect returned from a plain Vitest callback is never run, so the test passes without testing anything.
+forLoopPushToForEach - $TASTE
+genericEffectServices = effect: A service with type parameters cannot be told apart at run time, so two instances share one tag.
+globalConsole - Code outside Effect, such as the entry point or a framework handler, runs before or without the Effect runtime; the `InEffect` variant covers Effect code.
+globalConsoleInEffect - `no-console` is on in the effect layer and reports the same calls.
+globalDate - Code outside Effect, such as the entry point or a framework handler, runs before or without the Effect runtime; the `InEffect` variant covers Effect code.
+globalDateInEffect = effect: `Date.now()` inside Effect code reads the real clock, so `TestClock` cannot control the test; `Clock` and `DateTime` can.
+globalErrorInEffectCatch = effect: A catch handler that returns the global `Error` erases the typed error, so callers can no longer handle it by tag.
+globalErrorInEffectFailure = effect: The global `Error` in a failure channel cannot be handled by tag, which typed errors exist for.
+globalFetch - Code outside Effect, such as the entry point or a framework handler, runs before or without the Effect runtime; the `InEffect` variant covers Effect code.
+globalFetchInEffect - The HTTP client pick is open, and `fetch` is one of its candidates.
+globalJson - Code outside Effect, such as the entry point or a framework handler, runs before or without the Effect runtime; the `InEffect` variant covers Effect code.
+globalJsonInEffect - `JSON.parse` returns `any`, which the type-aware `no-unsafe-*` rules already refuse to let through unchecked.
+globalRandom - Code outside Effect, such as the entry point or a framework handler, runs before or without the Effect runtime; the `InEffect` variant covers Effect code.
+globalRandomInEffect - The base layer bans `Math.random` everywhere.
+globalTimers - Code outside Effect, such as the entry point or a framework handler, runs before or without the Effect runtime; the `InEffect` variant covers Effect code.
+globalTimersInEffect = effect: `setTimeout` inside Effect code escapes interruption and `TestClock`; `Effect.sleep` and `Schedule` do not.
+instanceOfSchema - $TASTE
+layerMergeAllWithDependencies = effect: `Layer.mergeAll` builds its layers side by side, so one that needs another's service fails to build.
+lazyEffect - $TASTE
+lazyPromiseInEffectSync = effect: `Effect.sync` returning a promise ends before the promise settles, and its rejection is lost.
+leakingRequirements - Which services a method exposes is a design choice, not a defect.
+manualMetricTapToTrack - $TASTE
+mapConstToAs - $TASTE
+mapMapErrorToMapBoth - $TASTE
+mapSomeCatchNoSuchElement - $TASTE
+mapSomeToAsSome - $TASTE
+matchBooleanToIsSuccess - $TASTE
+matchEffectToMapBoth - $TASTE
+matchEffectToMatch - $TASTE
+matchToResultOrOption - $TASTE
+missedPipeableOpportunity - $TASTE
+missingConcurrencyOption - Sequential is often what the code needs, and adding a `concurrency` option to satisfy the rule changes behaviour.
+missingEffectContext = effect: An Effect whose requirements are not provided fails at run time with a missing service.
+missingEffectError = effect: An Effect whose error type is not handled where the code says it is lets a failure escape.
+missingEffectServiceDependency = effect: An `Effect.Service` whose dependencies do not cover its layer's inputs fails when the layer is built.
+missingLayerContext = effect: A Layer whose requirements are not provided fails when the program builds it.
+missingPipeableSignature - $TASTE
+missingReturnYieldStar = effect: An Effect that never succeeds, yielded without `return`, leaves the code after it typed as reachable.
+missingStarInYieldEffectGen = effect: A bare `yield` hands the Effect to the generator instead of running it.
+multipleCatchTag - $TASTE
+multipleEffectProvide = effect: Chained `Effect.provide` calls build each layer separately, so a shared resource such as a pool is built twice.
+nestedEffectGenYield - $TASTE
+newPromise - Wrapping a callback API needs `new Promise`, and `Effect.async` code still meets promises at the edges.
+newSchemaClass - $TASTE
+noStaticLayerOnService - $TASTE
+nodeBuiltinImport - Node's modules are the runtime's API; the Node layer uses them directly.
+nonObjectEffectServiceType = effect: A service whose type is a primitive cannot be merged or tagged as a service.
+obsoleteMatchImport = effect: `@effect/match` is Effect 3; Effect 4 includes `Match`.
+obsoleteSchemaImport - The effect layer bans `@effect/schema`, with the same advice.
+onExitFailureToOnError - $TASTE
+optionMatchToFromOption - $TASTE
+outdatedApi = effect: The API was removed or renamed in Effect 4.
+overriddenSchemaConstructor = effect: A constructor on a Schema class is skipped by decoding, so decoded values miss whatever it sets.
+preferBarrelImport - It needs a list of packages the kit does not set.
+preferEffectArray - $TASTE
+preferEffectNumber - $TASTE
+preferEffectRecord - $TASTE
+preferEffectString - $TASTE
+preferNamespaceImport - It needs a list of packages the kit does not set.
+preferSchemaOverJson - Deprecated upstream in favour of `globalJson` and `globalJsonInEffect`, which the kit decides.
+    deprecated: true
+preferSchemaTaggedError - $TASTE
+preferSchemaTypeProperty - $TASTE
+preferSucceedSomeOrNone - $TASTE
+preferTypedSchemaDecoder - $TASTE
+preferUnsafeConstructor - $TASTE
+processEnv - Code outside Effect, such as the entry point or a framework handler, runs before or without the Effect runtime; the `InEffect` variant covers Effect code.
+processEnvInEffect = effect: `process.env` inside Effect code skips validation and test overrides; `Config` reads it once, typed.
+promiseAllInEffect = effect: `Promise.all` inside Effect code leaves the other promises running when one fails, with no interruption.
+promiseInEffectSuccess = effect: A promise in the success channel is never awaited, so its result and rejection are lost.
+promiseRaceInEffect = effect: `Promise.race` inside Effect code leaves the losing promises running.
+provideLayerSucceedToProvideService - $TASTE
+provideMergeAllToArray - $TASTE
+raceFirstWithSleepToTimeout - $TASTE
+redundantMapError - $TASTE
+redundantOrDie - $TASTE
+redundantSchemaTagIdentifier - $TASTE
+resultMatchToFromResult - $TASTE
+returnEffectInGen = effect: Returning an Effect from a generator nests it (`Effect<Effect<A>>`), so the inner one never runs.
+runEffectInsideEffect = effect: `Effect.run*` inside Effect code starts a new runtime, losing the caller's services, interruption and tracing.
+runOfExitToRunExit - $TASTE
+schemaClassMissingBrand - $TASTE
+schemaClassObjectLiteral = effect: An object literal checked as a Schema class instance lacks the class prototype, so its methods are missing at run time.
+schemaLiteralNonFinite = effect: A non-finite number as a schema literal can never be encoded to JSON.
+schemaNumber - $TASTE
+schemaOpaqueInstanceMember = effect: An instance member on a `Schema.Opaque` class does not exist on decoded values.
+schemaStructWithTag - $TASTE
+schemaSync - Code outside Effect, such as a framework handler, decodes synchronously on purpose.
+schemaSyncInEffect = effect: A synchronous Schema decode inside Effect code throws, which becomes a defect instead of a typed failure.
+schemaUnionOfLiterals - $TASTE
+scopeInLayerEffect = effect: A layer that needs a Scope under `Layer.effect` ties resources to the wrong lifetime; `Layer.scoped` closes them with the layer.
+serviceNotAsClass - $TASTE
+sqlTaggedRowTypeToSqlSchema - The kit's SQL pick is Drizzle, not Effect's `sql` template.
+strictBooleanExpressions - Its easiest fix is `=== true` on every condition, and the code reads worse.
+strictEffectProvide - Tests and per-request scopes provide layers away from the entry point on purpose.
+suspendFailToFailSync - $TASTE
+syncToSucceed - $TASTE
+timeoutCatchTagToTimeoutOrElse - $TASTE
+tryCatchInEffectGen = effect: `try`/`catch` in an Effect generator does not catch Effect failures, only thrown exceptions, so it reads as handling errors it does not.
+typeUnionToSchemaUnion - $TASTE
+unknownInEffectCatch = effect: A catch handler that returns `unknown` erases the typed error.
+unnecessaryArrowBlock - $TASTE
+unnecessaryEffectGen - $TASTE
+unnecessaryFailYieldableError - $TASTE
+unnecessaryPipe - $TASTE
+unnecessaryPipeChain - $TASTE
+unnecessaryTypeofType - $TASTE
+unsafeEffectTypeAssertion - `typescript/no-unsafe-type-assertion` reports every narrowing assertion, these included.
+unstableApiUsage - Effect 4 marks its HTTP, RPC and SQL modules unstable, and the Effect style uses them; `effect` is pinned exactly, so an unstable API changes only on a reviewed bump.
+yieldInCallArgument - $TASTE

@@ -1,0 +1,69 @@
+# Every rule of oxlint's jest plugin (oxlint 1.98.0), on or off with its reason. The kit runs Vitest, whose plugin
+# carries the rules that apply to it under the same names (rules/vitest.yaml).
+$SAME := The kit runs Vitest; `rules/vitest.yaml` decides the same rule for it.
+consistent-test-it - $SAME
+expect-expect - $SAME
+max-expects - $SAME
+max-nested-describe - $SAME
+no-alias-methods - $SAME
+no-commented-out-tests - $SAME
+no-conditional-expect - $SAME
+no-conditional-in-test - $SAME
+no-confusing-set-timeout - It reads `jest.setTimeout`, which Vitest does not have.
+no-deprecated-functions - It reports Jest APIs Jest removed; Vitest has its own.
+no-disabled-tests - $SAME
+no-done-callback - Vitest has no `done` callback; a test that takes one fails with a message saying to return a promise.
+no-duplicate-hooks - $SAME
+no-export - A test file that exports is imported elsewhere and runs its tests twice, but Vitest collects only files its `include` names, so the rule adds little; no vitest rule exists to own it.
+no-focused-tests - $SAME
+no-hooks - $SAME
+no-identical-title - $SAME
+no-interpolation-in-snapshots - $SAME
+no-jasmine-globals - It reads Jasmine globals, which Vitest does not have.
+no-large-snapshots - $SAME
+no-mocks-import - $SAME
+no-restricted-jest-methods - It reads `jest.*`; `vitest/no-restricted-vi-methods` is the Vitest rule.
+no-restricted-matchers - $SAME
+no-standalone-expect - $SAME
+no-test-prefixes - $SAME
+no-test-return-statement - $SAME
+no-unneeded-async-expect-function - $SAME
+no-untyped-mock-factory - It reads `jest.mock`; Vitest types `vi.mock` factories.
+padding-around-after-all-blocks - $SAME
+padding-around-after-each-blocks - $SAME
+padding-around-all - $SAME
+padding-around-before-all-blocks - $SAME
+padding-around-before-each-blocks - $SAME
+padding-around-describe-blocks - $SAME
+padding-around-expect-groups - $SAME
+padding-around-test-blocks - $SAME
+prefer-called-with - $SAME
+prefer-comparison-matcher - $SAME
+prefer-each - $SAME
+prefer-ending-with-an-expect - A test whose last line acts and whose check is earlier is fine, and the rule also wants every helper call to end in `expect`, 9,800 findings in the survey.
+prefer-equality-matcher - $SAME
+prefer-expect-assertions - $SAME
+prefer-expect-resolves - $SAME
+prefer-hooks-in-order - $SAME
+prefer-hooks-on-top - $SAME
+prefer-importing-jest-globals - It wants imports from `@jest/globals`; the kit imports from `vitest`, and TypeScript reports an undeclared `test` since `types` is `[]`.
+prefer-jest-mocked - It wants `jest.mocked`; Vitest has `vi.mocked`, and the type-aware rules already refuse an untyped mock.
+prefer-lowercase-title - $SAME
+prefer-mock-promise-shorthand - $SAME
+prefer-mock-return-shorthand - $SAME
+prefer-snapshot-hint - $SAME
+prefer-spy-on - $SAME
+prefer-strict-equal - $SAME
+prefer-to-be - $SAME
+prefer-to-contain - $SAME
+prefer-to-have-been-called - It wants `toHaveBeenCalled()` over `toHaveBeenCalledTimes(...)` checks; the vitest plugin decides matcher style.
+prefer-to-have-been-called-times - $SAME
+prefer-to-have-length - $SAME
+prefer-todo - $SAME
+require-hook - $SAME
+require-to-throw-message - $SAME
+require-top-level-describe - $SAME
+valid-describe-callback - $SAME
+valid-expect - $SAME
+valid-expect-in-promise - $SAME
+valid-title - $SAME

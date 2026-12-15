@@ -52,18 +52,7 @@ var want = regexp.MustCompile(`// want: (\S+)`)
 func TestSamples(t *testing.T) {
 	t.Parallel()
 
-	modules, err := filepath.Abs("testdata/tools/node_modules")
-	if err == nil {
-		_, err = os.Stat(modules)
-	}
-
-	if err != nil {
-		if os.Getenv("CI") != "" {
-			t.Fatalf("the TypeScript tools are not installed: %v", err)
-		}
-
-		t.Skip("the TypeScript tools are not installed: run pnpm install --frozen-lockfile in testdata/tools")
-	}
+	modules := toolModules(t)
 
 	k, err := Built()
 	if err != nil {
@@ -127,6 +116,81 @@ func TestSamples(t *testing.T) {
 			t.Errorf("reported, and not marked want: %s", line)
 		}
 	}
+}
+
+// toolModules returns the node_modules of testdata/tools, and skips the
+// test when the tools are not installed, except in CI.
+func toolModules(t *testing.T) string {
+	t.Helper()
+
+	modules, err := filepath.Abs(ToolsModules)
+	if err == nil {
+		_, err = os.Stat(modules)
+	}
+
+	if err != nil {
+		if os.Getenv("CI") != "" {
+			t.Fatalf("the TypeScript tools are not installed: %v", err)
+		}
+
+		t.Skip("the TypeScript tools are not installed: run pnpm install --frozen-lockfile in testdata/tools")
+	}
+
+	return modules
+}
+
+// TestListsCurrent fails when the pinned oxlint or @effect/tsgo gains or
+// drops a rule the lists in testdata do not: a bump the completeness tests
+// would not see.
+func TestListsCurrent(t *testing.T) {
+	t.Parallel()
+
+	modules := toolModules(t)
+
+	k, err := Built()
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	for file, list := range map[string]func() ([]byte, error){
+		OxlintRulesFile:       func() ([]byte, error) { return k.ListOxlintRules(t.Context(), modules) },
+		EffectDiagnosticsFile: func() ([]byte, error) { return k.ListEffectDiagnostics(modules) },
+	} {
+		got, listErr := list()
+		if listErr != nil {
+			t.Fatal(listErr)
+		}
+
+		have, readErr := os.ReadFile(file)
+		if readErr != nil {
+			t.Fatal(readErr)
+		}
+
+		if added, dropped := lineChanges(have, got); len(added)+len(dropped) > 0 {
+			t.Errorf("the pinned tools changed %s: run go run ./cmd/refresh, then decide each new rule\nadded:\n%s\ndropped:\n%s",
+				file, strings.Join(added, "\n"), strings.Join(dropped, "\n"))
+		}
+	}
+}
+
+// lineChanges returns the lines only in after, and the lines only in before.
+func lineChanges(before, after []byte) (added, dropped []string) {
+	was := strings.Split(strings.TrimSuffix(string(before), "\n"), "\n")
+	is := strings.Split(strings.TrimSuffix(string(after), "\n"), "\n")
+
+	for _, line := range is {
+		if !slices.Contains(was, line) {
+			added = append(added, line)
+		}
+	}
+
+	for _, line := range was {
+		if !slices.Contains(is, line) {
+			dropped = append(dropped, line)
+		}
+	}
+
+	return added, dropped
 }
 
 func writeFile(t *testing.T, name string, data []byte) {

@@ -1,0 +1,28 @@
+# Every rule of oxlint's own oxc plugin (oxlint 1.98.0), on or off with its reason. Counts are from testdata/survey.md.
+approx-constant = base: A hand-typed `3.14` or `2.718` is a less precise `Math.PI` or `Math.E`.
+bad-array-method-on-arguments = base: '`arguments` is not an array, so `arguments.map` throws.'
+bad-bitwise-operator = base: '`a | b` in a condition is a mistyped `||` that coerces both sides to integers.'
+bad-char-at-comparison = base: '`s.charAt(0) === "ab"` compares one character to two and is always false.'
+bad-comparison-sequence = base: '`a < b < c` compares a boolean to `c`.'
+bad-match-all-arg = base: '`matchAll` with a regular expression lacking the `g` flag throws.'
+bad-min-max-func = base: '`Math.min(Math.max(x, lo), hi)` with the bounds swapped always returns one bound.'
+bad-object-literal-comparison = base: '`x === {}` compares identities and is always false.'
+bad-replace-all-arg = base: '`replaceAll` with a regular expression lacking the `g` flag throws.'
+branches-sharing-code - Code repeated at the start of both branches runs the same either way; hoisting it is taste.
+const-comparisons = base: A pair of comparisons that can never both hold (`x > 5 && x < 3`) is a dead branch.
+double-comparisons = base: '`a === b || a > b` is `a >= b` written as a puzzle, often with a wrong operator.'
+erasing-op = base: '`x * 0` is always 0, so `x` is computed for nothing or a different operand was meant.'
+misrefactored-assign-op = base: '`a += a + b` adds `a` twice, a leftover from rewriting `a = a + b`.'
+missing-throw = base: '`new Error(...)` as a statement builds an error and drops it; `throw` was meant.'
+no-accumulating-spread = base: Spreading the accumulator in every `reduce` step copies it each time, quadratic in the input.
+no-async-await - The kit writes async code with `async` and `await`.
+no-async-endpoint-handlers - It targets Express, which the kit refuses; Hono's handlers are async by contract.
+no-barrel-file - A package's entry point is a barrel by contract, and the rule cannot tell it from an internal one; `import/no-cycle` reports the cycles barrels cause.
+no-const-enum - $TS:1294
+no-map-spread - Its fix mutates each element in place instead of copying it, trading a small cost for shared mutable state.
+no-optional-chaining - The kit writes optional chaining where a value may be missing.
+no-rest-spread-properties - The kit writes object spread and rest.
+no-this-in-exported-function = base: An exported function that reads `this` gets `undefined` when imported and called on its own.
+number-arg-out-of-range = base: '`toString(37)` or `toFixed(101)` throws a RangeError.'
+only-used-in-recursion = base: A parameter passed only to the recursive call does nothing.
+uninvoked-array-callback = base: '`new Array(3).map(fn)` never calls `fn`, because the array has no elements, only holes.'

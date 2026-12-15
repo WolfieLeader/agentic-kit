@@ -8,7 +8,7 @@
 # Each source is the rule's file at https://github.com/oxc-project/oxc/blob/oxlint_v1.98.0/crates/oxc_linter/src/rules/jsx_a11y/
 # (commit 0c45df6e8cde88bdeaef432ace6b00620420135a), whose docs give the failure.
 plugin: jsx_a11y
-tool: oxlint
+tool: "oxlint"
 rules:
   alt-text:
     on: [react]

@@ -2,6 +2,7 @@ package main
 
 import (
 	"bytes"
+	"encoding/json/v2"
 	"maps"
 	"os"
 	"path/filepath"
@@ -74,6 +75,7 @@ func tsProjects() map[string]map[string]string {
 	plainNode := tsManifest(nil, map[string]string{"@types/node": "26.6.12"})
 
 	return map[string]map[string]string{
+		"plain node monorepo": tsMonorepo(),
 		"effect node service": project("typescript:\n  runtime: node\n  style: effect\n  role: service\n", effect, map[string]string{
 			"src/add.ts": "import { Effect } from \"effect\";\n\n" +
 				"export const add = (a: number, b: number): Effect.Effect<number> => Effect.succeed(a + b);\n",
@@ -105,6 +107,35 @@ func tsProjects() map[string]map[string]string {
 	}
 }
 
+// tsMonorepo is a pnpm workspace with Turborepo: two packages, one importing
+// the other, each with its own tsconfig.json and tests, checked from the
+// root.
+func tsMonorepo() map[string]string {
+	pkg := func(name, deps string) string {
+		return "{\n  \"name\": \"" + name + "\",\n  \"private\": true,\n  \"type\": \"module\",\n" +
+			"  \"exports\": {\n    \".\": \"./src/index.ts\"\n  }" + deps + "\n}\n"
+	}
+	tsconfig := "{\n  \"extends\": \"../../tsconfig.kit.json\",\n  \"include\": [\"src\"]\n}\n"
+
+	return map[string]string{
+		"agentic-kit.yaml":            "typescript:\n  runtime: node\n  style: plain\n  role: service\n",
+		"package.json":                tsManifest(nil, map[string]string{"@types/node": "26.6.12", "turbo": "2.11.14"}),
+		"pnpm-workspace.yaml":         "packages:\n  - packages/*\n\n" + tsWorkspace,
+		"turbo.json":                  "{\n  \"tasks\": {\n    \"test\": {}\n  }\n}\n",
+		".gitignore":                  "node_modules\n",
+		"packages/core/package.json":  pkg("@fixture/core", ""),
+		"packages/core/tsconfig.json": tsconfig,
+		"packages/core/src/index.ts":  "export const add = (a: number, b: number): number => a + b;\n",
+		"packages/core/src/index.test.ts": "import { expect, test } from \"vitest\";\n\nimport { add } from \"./index.ts\";\n\n" +
+			"test(\"add sums\", () => {\n  expect(add(1, 2)).toBe(3);\n});\n",
+		"packages/app/package.json":  pkg("@fixture/app", ",\n  \"dependencies\": {\n    \"@fixture/core\": \"workspace:*\"\n  }"),
+		"packages/app/tsconfig.json": tsconfig,
+		"packages/app/src/index.ts":  "import { add } from \"@fixture/core\";\n\nexport const double = (n: number): number => add(n, n);\n",
+		"packages/app/src/index.test.ts": "import { expect, test } from \"vitest\";\n\nimport { double } from \"./index.ts\";\n\n" +
+			"test(\"double doubles\", () => {\n  expect(double(2)).toBe(4);\n});\n",
+	}
+}
+
 // tsRepository is repository for a TypeScript project, with the tools the
 // kit pins installed: CI installs them in kits/typescript/testdata/tools
 // before the tests.
@@ -129,7 +160,53 @@ func tsRepository(t *testing.T, files map[string]string) string {
 		t.Fatalf("link the tools: %v", err)
 	}
 
+	linkWorkspace(t, dir, files)
+
 	return dir
+}
+
+// linkWorkspace links each workspace: dependency into the node_modules of
+// the package that names it, as pnpm install does.
+func linkWorkspace(t *testing.T, dir string, files map[string]string) {
+	t.Helper()
+
+	type pkg struct {
+		Name string            `json:"name"`
+		Deps map[string]string `json:"dependencies"`
+	}
+
+	folders := map[string]string{}
+	manifests := map[string]pkg{}
+
+	for name, content := range files {
+		if filepath.Base(name) != "package.json" {
+			continue
+		}
+
+		var m pkg
+		if err := json.Unmarshal([]byte(content), &m, json.RejectUnknownMembers(false)); err != nil {
+			t.Fatalf("read %s: %v", name, err)
+		}
+
+		folders[m.Name], manifests[name] = filepath.Dir(name), m
+	}
+
+	for name, m := range manifests {
+		for dep, version := range m.Deps {
+			if !strings.HasPrefix(version, "workspace:") {
+				continue
+			}
+
+			link := filepath.Join(dir, filepath.Dir(name), "node_modules", dep)
+			if err := os.MkdirAll(filepath.Dir(link), 0o750); err != nil {
+				t.Fatal(err)
+			}
+
+			if err := os.Symlink(filepath.Join(dir, folders[dep]), link); err != nil {
+				t.Fatalf("link %s: %v", dep, err)
+			}
+		}
+	}
 }
 
 // runTS runs the TypeScript steps over the project and returns what they
@@ -235,23 +312,7 @@ func TestTypeScriptCheckFindsEachDefect(t *testing.T) {
 		t.Run(tt.name, func(t *testing.T) {
 			t.Parallel()
 
-			dir := tsRepository(t, base)
-
-			if tt.content == "" {
-				if err := os.Remove(filepath.Join(dir, tt.file)); err != nil {
-					t.Fatalf("remove %s: %v", tt.file, err)
-				}
-			} else {
-				write(t, dir, tt.file, tt.content)
-			}
-
-			for name, content := range also[tt.name] {
-				write(t, dir, name, content)
-			}
-
-			git(t, dir, "add", "-A")
-
-			out, got := runTS(t, dir)
+			out, got := plant(t, base, tt.file, tt.content, also[tt.name])
 			if !slices.Equal(got, tt.steps) {
 				t.Errorf("failed steps: %v, want %v\n%s", got, tt.steps, out)
 			}
@@ -261,6 +322,73 @@ func TestTypeScriptCheckFindsEachDefect(t *testing.T) {
 			}
 		})
 	}
+}
+
+// TestTypeScriptWorkspaceFindsEachDefect plants one defect at a time in a
+// package of the monorepo: each step reaches into the packages.
+func TestTypeScriptWorkspaceFindsEachDefect(t *testing.T) {
+	t.Parallel()
+
+	base := tsMonorepo()
+
+	tests := []struct {
+		name, file, content string
+		steps               []string
+	}{
+		{"range for a pin", "packages/core/package.json", strings.Replace(base["packages/core/package.json"], "\n  }\n}", "\n  },\n  \"devDependencies\": {\n    \"vitest\": \"^5.1.2\"\n  }\n}", 1), []string{"typescript toolchain"}},
+		// Without the kit's options, the relative imports of .ts files fail too.
+		{"tsconfig of its own", "packages/core/tsconfig.json", "{\n  \"include\": [\"src\"]\n}\n", []string{"typescript toolchain", "type check"}},
+		{"unformatted code", "packages/app/src/one.ts", "export const one=1\n", []string{"oxfmt"}},
+		{"floating promise", "packages/app/src/later.ts", "export function later(): void {\n  Promise.reject(new Error(\"lost\"));\n}\n", []string{"oxlint"}},
+		{"type error", "packages/app/src/count.ts", "export const count: number = \"one\";\n", []string{"type check"}},
+		{"test file outside the run", "vitest.config.ts", "import { defineConfig } from \"vitest/config\";\n\nexport default defineConfig({ test: { include: [\"packages/core/**/*.test.ts\"] } });\n", []string{"vitest"}},
+	}
+
+	said := map[string]string{
+		"range for a pin":           "packages/core/package.json: vitest is \"^5.1.2\"",
+		"type error":                "packages/app/tsconfig.json",
+		"test file outside the run": "packages/app/src/index.test.ts",
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+
+			out, got := plant(t, base, tt.file, tt.content, nil)
+			if !slices.Equal(got, tt.steps) {
+				t.Errorf("failed steps: %v, want %v\n%s", got, tt.steps, out)
+			}
+
+			if !strings.Contains(out, said[tt.name]) {
+				t.Errorf("the run does not say %q:\n%s", said[tt.name], out)
+			}
+		})
+	}
+}
+
+// plant writes one defect into a repository of the project, with the files
+// it adds beside it, removing the file when content is empty, and runs the
+// TypeScript steps.
+func plant(t *testing.T, base map[string]string, file, content string, also map[string]string) (string, []string) {
+	t.Helper()
+
+	dir := tsRepository(t, base)
+
+	if content == "" {
+		if err := os.Remove(filepath.Join(dir, file)); err != nil {
+			t.Fatalf("remove %s: %v", file, err)
+		}
+	} else {
+		write(t, dir, file, content)
+	}
+
+	for name, extra := range also {
+		write(t, dir, name, extra)
+	}
+
+	git(t, dir, "add", "-A")
+
+	return runTS(t, dir)
 }
 
 // TestTypeScriptFix formats the code and fixes what oxlint can, after which

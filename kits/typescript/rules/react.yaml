@@ -13,7 +13,7 @@
 # (commit 0c45df6e8cde88bdeaef432ace6b00620420135a); REACTDEV is
 # https://github.com/reactjs/react.dev/blob/3d9862bce9612a3aefb110d6e1f623e907e8bce2/src/content/
 plugin: react
-tool: oxlint
+tool: "oxlint"
 rules:
   button-has-type:
     on: [react]
@@ -78,7 +78,7 @@ rules:
   invariant:
     off: It reports bugs inside the React Compiler port, not in the project's code, so the project cannot fix what it reports.
   jsx-boolean-value:
-    off: "`flag` and `flag={true}` are the same prop; the form is taste."
+    off: '`flag` and `flag={true}` are the same prop; the form is taste.'
   jsx-curly-brace-presence:
     off: '`a="x"` and `a={"x"}` are the same prop; the form is taste.'
   jsx-filename-extension:
@@ -105,7 +105,7 @@ rules:
     off: It asks for a translation call around every string, which only an app with i18n wants.
   jsx-no-script-url:
     on: [react]
-    why: 'A "javascript:" URL is an XSS sink, and React 19 blocks it at runtime, so the link never works.'
+    why: A "javascript:" URL is an XSS sink, and React 19 blocks it at runtime, so the link never works.
     source: https://github.com/oxc-project/oxc/blob/oxlint_v1.98.0/crates/oxc_linter/src/rules/react/jsx_no_script_url.rs
   jsx-no-target-blank:
     off: The HTML standard makes target="_blank" imply noopener unless rel says opener, and the default referrer policy sends only the origin, so the missing rel it reports leaks nothing today (html.spec.whatwg.org/multipage/links.html, "get an element's noopener").

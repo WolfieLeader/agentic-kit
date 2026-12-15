@@ -1,7 +1,8 @@
 package guard
 
 import (
-	"encoding/json"
+	"encoding/json/jsontext"
+	"encoding/json/v2"
 	"os"
 	"regexp"
 	"slices"
@@ -478,7 +479,8 @@ func apiPath(s string) string {
 // the checks see them decoded, or "" when the body is not JSON.
 func jsonText(body string) string {
 	var v any
-	if json.Unmarshal([]byte(body), &v) != nil {
+	// A duplicate name or invalid UTF-8 must not hide the body's strings.
+	if json.Unmarshal([]byte(body), &v, jsontext.AllowDuplicateNames(true), jsontext.AllowInvalidUTF8(true)) != nil {
 		return ""
 	}
 

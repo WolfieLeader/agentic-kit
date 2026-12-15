@@ -322,7 +322,7 @@ func (k *Kit) Tsconfig(p *Project) ([]byte, error) {
 	options := k.CompilerOptions(layers)
 
 	if set, ok := k.Rules["effect-tsgo"]; ok && slices.Contains(layers, "effect") {
-		options["plugins"] = []any{effectPluginOptions(set)}
+		options["plugins"] = []any{effectPluginOptions(set, layers)}
 	}
 
 	return marshal(map[string]any{"compilerOptions": options})
@@ -354,13 +354,17 @@ func (k *Kit) CompilerOptions(layers []string) map[string]any {
 }
 
 // effectPluginOptions sets every Effect language service diagnostic: error
-// when the kit turns it on, off otherwise.
-func effectPluginOptions(set *RuleSet) map[string]any {
+// when the kit turns it on for the project's layers, off otherwise.
+func effectPluginOptions(set *RuleSet, layers []string) map[string]any {
 	severity := map[string]string{}
 
 	for name, r := range set.Rules {
+		if r.Deprecated {
+			continue
+		}
+
 		severity[name] = "off"
-		if len(r.On) > 0 {
+		if len(r.On) > 0 && applies(r.On, layers) {
 			severity[name] = "error"
 		}
 	}

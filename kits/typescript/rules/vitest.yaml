@@ -2,7 +2,7 @@
 # The rules that are on hold one line: a test must be able to fail, and a suite must not pass by running less.
 # Counts are from testdata/survey.md.
 plugin: vitest
-tool: oxlint
+tool: "oxlint"
 rules:
   consistent-each-for:
     off: 'Taste: both forms test the same thing, so a finding is a rewrite with no bug behind it.'

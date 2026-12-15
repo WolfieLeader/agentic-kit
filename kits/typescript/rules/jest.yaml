@@ -1,7 +1,7 @@
 # Every rule of oxlint's jest plugin (oxlint 1.98.0), on or off with its reason. The kit runs Vitest, whose plugin
 # carries the rules that apply to it under the same names (rules/vitest.yaml).
 plugin: jest
-tool: oxlint
+tool: "oxlint"
 rules:
   consistent-test-it:
     off: The kit runs Vitest; `rules/vitest.yaml` decides the same rule for it.

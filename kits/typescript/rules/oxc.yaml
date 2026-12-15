@@ -1,6 +1,6 @@
 # Every rule of oxlint's own oxc plugin (oxlint 1.98.0), on or off with its reason. Counts are from testdata/survey.md.
 plugin: oxc
-tool: oxlint
+tool: "oxlint"
 rules:
   approx-constant:
     on: [base]

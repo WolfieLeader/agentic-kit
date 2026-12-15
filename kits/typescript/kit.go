@@ -126,6 +126,10 @@ type Rule struct {
 	// ProdOnly keeps the rule off in test files (TestFiles): a size limit,
 	// or a rule whose risk ends with the test.
 	ProdOnly bool `yaml:"prod-only"`
+	// Deprecated marks a rule the tool deprecated and keeps off by default:
+	// the kit decides it and leaves it out of the rendered configuration,
+	// where naming it draws a deprecation warning.
+	Deprecated bool `yaml:"deprecated"`
 	// Args are positional options, before the object options.
 	Args []Option `yaml:"args"`
 	// Options form the rule's object option.
@@ -586,6 +590,8 @@ func (k *Kit) checkRule(r *Rule) []error {
 		problems = append(problems, errors.New("a rule is on or off, not both"))
 	case len(r.On) == 0 && r.Off == "":
 		problems = append(problems, errors.New("undecided: give on or off"))
+	case r.Deprecated && r.Off == "":
+		problems = append(problems, errors.New("a deprecated rule is off"))
 	case r.Off != "":
 		if !sentence(r.Off) {
 			problems = append(problems, errors.New("give the reason it is off as a sentence"))

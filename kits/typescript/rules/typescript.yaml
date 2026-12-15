@@ -2,7 +2,7 @@
 # run on tsrs-lint. Counts are from testdata/survey.md; type-aware rules were not surveyed (the four projects'
 # dependencies were not installed).
 plugin: typescript
-tool: oxlint
+tool: "oxlint"
 rules:
   adjacent-overload-signatures:
     off: Ordering is the author's; TypeScript resolves overloads in declaration order wherever they sit.

@@ -1,7 +1,7 @@
 # Every rule of oxlint's jsdoc plugin (oxlint 1.98.0), on or off with its reason. TypeScript types the code, so
 # a JSDoc comment is prose for readers; the kit has no rules about comments.
 plugin: jsdoc
-tool: oxlint
+tool: "oxlint"
 rules:
   check-access:
     off: A rule about doc-comment content moves an explanation somewhere worse or deletes it; the kit has no comment rules.

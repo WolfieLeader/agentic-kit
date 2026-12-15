@@ -1,6 +1,6 @@
 # Every rule of oxlint's node plugin (oxlint 1.98.0), on or off with its reason. Counts are from testdata/survey.md.
 plugin: node
-tool: oxlint
+tool: "oxlint"
 rules:
   callback-return:
     off: Node APIs have promise forms (`node:fs/promises`); its findings in the survey are callbacks that return on purpose.

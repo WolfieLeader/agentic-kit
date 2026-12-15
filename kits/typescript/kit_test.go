@@ -439,3 +439,37 @@ func TestParseProject(t *testing.T) {
 		t.Error("a file without a typescript section was accepted")
 	}
 }
+
+// TestEffectDiagnosticsComplete fails until every diagnostic of the pinned
+// @effect/tsgo is decided in rules/effect-tsgo.yaml.
+func TestEffectDiagnosticsComplete(t *testing.T) {
+	t.Parallel()
+
+	k, err := Built()
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	data, err := os.ReadFile("testdata/effect-tsgo-diagnostics.txt")
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	listed := map[string]bool{}
+	for line := range strings.Lines(string(data)) {
+		listed[strings.TrimSpace(line)] = true
+	}
+
+	set := k.Rules["effect-tsgo"]
+	for name := range listed {
+		if _, ok := set.Rules[name]; !ok {
+			t.Errorf("Effect diagnostic %s is undecided: add it to rules/effect-tsgo.yaml", name)
+		}
+	}
+
+	for name := range set.Rules {
+		if !listed[name] {
+			t.Errorf("rules/effect-tsgo.yaml decides %s, which @effect/tsgo does not have", name)
+		}
+	}
+}

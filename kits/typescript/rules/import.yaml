@@ -1,6 +1,6 @@
 # Every rule of oxlint's import plugin (oxlint 1.98.0), on or off with its reason. Counts are from testdata/survey.md.
 plugin: import
-tool: oxlint
+tool: "oxlint"
 rules:
   consistent-type-specifier-style:
     off: 'Taste: both forms run the same, so a finding is a rewrite with no bug behind it.'

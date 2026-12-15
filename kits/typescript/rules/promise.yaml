@@ -1,6 +1,6 @@
 # Every rule of oxlint's promise plugin (oxlint 1.98.0), on or off with its reason. Counts are from testdata/survey.md.
 plugin: promise
-tool: oxlint
+tool: "oxlint"
 rules:
   always-return:
     off: '`promise/prefer-await-to-then` reports every `.then` chain, so this rule only reports its findings twice.'

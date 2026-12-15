@@ -2,7 +2,7 @@
 # Finding counts in a reason are from oxlint 1.98.0 with every rule on, run over hono, zod, trpc and effect
 # on 2026-12-15 (testdata/survey.md). "TSnnnn" codes were reproduced with tsrs 7.1.0-rc.4 under tsconfig.kit.json.
 plugin: eslint
-tool: oxlint
+tool: "oxlint"
 rules:
   accessor-pairs:
     off: A setter without a getter is a deliberate write-only property, not a bug.
@@ -445,7 +445,7 @@ rules:
   require-unicode-regexp:
     off: 'Adding the `u` flag changes what an expression means: `\-` and other escapes become syntax errors.'
   require-yield:
-    off: '`Effect.gen(function* () { return x })` is valid and common; Effect''s own diagnostic reports a generator that needs no `Effect.gen`.'
+    off: '`Effect.gen(function* () { return x })` is valid Effect code, and the generator needs no `yield` to be correct.'
   sort-imports:
     off: Ordering belongs to oxfmt (`sortImports`) or to the author; a lint rule on it only makes commits that move lines.
   sort-keys:

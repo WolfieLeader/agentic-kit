@@ -25,7 +25,7 @@ Targets were the newest stable releases on 2026-12-10.
 | Markdown | Markdown, MDX | Docs, agent instruction files and skills. | not needed: rumdl, lychee and the skills checks hold it |
 | SQL | PostgreSQL first | Dialect: PostgreSQL, MySQL, SQLite. Kind: migrations, queries. | [sql](atlases/sql/README.md) |
 | Docker | Set by the atlas. | Dockerfiles, Compose files. | [docker](atlases/docker/README.md) |
-| Kubernetes | Set by the atlas. | Manifests, Helm charts. | [kubernetes](atlases/kubernetes/README.md) |
+| [Kubernetes](kits/kubernetes/README.md) | Kubernetes 1.37 (`v1.37.4`), Helm 4.3.3, kubeconform 0.8.0, kube-linter 0.8.3 | Manifests, Helm charts. One set of checks; exceptions in `agentic-kit.yaml`. | [kubernetes](atlases/kubernetes/README.md) |
 | [Terraform](kits/terraform/README.md) | OpenTofu 1.13.11 or Terraform 1.17.3 (the project names one), TFLint 0.66.0 | Engine: opentofu (recommended), terraform. Rulesets: aws, azurerm, google. Layer: module rules in directories without a backend. | [terraform](atlases/terraform/README.md) |
 | [GitHub Actions](kits/github-actions/README.md) | actionlint v1.7.12, zizmor v1.33.1 | Workflows, composite actions, Dependabot and Renovate configuration. | [github-actions](atlases/github-actions/README.md) |
 | Rust, Python, Swift, Kotlin | Set by each atlas. | Set by each atlas. | not started |
@@ -192,5 +192,6 @@ Nothing on this page is dropped. The order only says what is built first.
 | Shared core: `kit sync` writes the agent harness, a CI workflow and branch rules | in progress |
 | Atlases: TypeScript, Docker, Kubernetes, Terraform, GitHub Actions, HTML and CSS, picks | done |
 | [SQL atlas](atlases/sql/README.md), with the owner's open questions (the migration runner first) | done |
-| Kits: TypeScript, Docker, Kubernetes, Terraform | in progress |
+| [Kubernetes kit](kits/kubernetes/README.md) | done |
 | [GitHub Actions kit](kits/github-actions/README.md) | done |
+| Kits: TypeScript, Docker, Terraform | in progress |

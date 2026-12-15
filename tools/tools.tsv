@@ -6,7 +6,9 @@
 # use its static musl builds: the glibc ones need glibc 2.34 or newer. They match GitHub's digests; squawk
 # publishes no checksum file. The Terraform, OpenTofu, TFLint and TFLint ruleset rows were added on 2026-12-15
 # from the publishers' checksum files (terraform_1.17.3_SHA256SUMS, tofu_1.13.11_SHA256SUMS and each
-# release's checksums.txt).
+# release's checksums.txt). The helm and kubeconform rows match the publishers' checksum files
+# (get.helm.sh/*.sha256sum, kubeconform's CHECKSUMS); kube-linter publishes none, and its rows match
+# GitHub's digests for the assets. All three were checked on 2026-12-15.
 # The node rows (2026-12-15) are from nodejs.org's SHASUMS256.txt; the pnpm rows match GitHub's digest for each
 # asset, and the amd64 one was computed from the download too. pnpm's archive holds the pnpm binary and the dist
 # folder beside it, so ubuntu.sh installs it as a tree, as it does Go.
@@ -61,6 +63,12 @@ osv-scanner	v2.7.1	amd64	https://github.com/google/osv-scanner/releases/download
 osv-scanner	v2.7.1	arm64	https://github.com/google/osv-scanner/releases/download/v2.7.1/osv-scanner_linux_arm64	983d22fbad9724514e3fcc6acc83b5fa64c5ffa6b0d9f510028f22c1b223ff81	
 scc	v4.1.0	amd64	https://github.com/boyter/scc/releases/download/v4.1.0/scc_Linux_x86_64.tar.gz	c7328436d3027f4357d3d7853f7dc3ac2bbcb4ca08f1adad91a27c593884079b	scc
 scc	v4.1.0	arm64	https://github.com/boyter/scc/releases/download/v4.1.0/scc_Linux_arm64.tar.gz	6e0d2a1f8d3540ba7df185477dec40bb7340f1b214bfd303147de5cad2bd7b8b	scc
+helm	v4.3.3	amd64	https://get.helm.sh/helm-v4.3.3-linux-amd64.tar.gz	6cdf79e68da335e67f615c89c9ff090ff4733dbfef5ee8fd5f93ffbdd7460656	linux-amd64/helm
+helm	v4.3.3	arm64	https://get.helm.sh/helm-v4.3.3-linux-arm64.tar.gz	4df87b2eb63600185b960efb3eb16524e4cc50a0165555943639fae4ca462637	linux-arm64/helm
+kubeconform	v0.8.0	amd64	https://github.com/yannh/kubeconform/releases/download/v0.8.0/kubeconform-linux-amd64.tar.gz	9bc2bffbf71f261128533edaf912153948b7ff238f9a531ae6d34466ec287883	kubeconform
+kubeconform	v0.8.0	arm64	https://github.com/yannh/kubeconform/releases/download/v0.8.0/kubeconform-linux-arm64.tar.gz	1f53fc8e81258197a35e8603054162a5af1de8c5af13746c71ab680d9534ed87	kubeconform
+kube-linter	v0.8.3	amd64	https://github.com/stackrox/kube-linter/releases/download/v0.8.3/kube-linter-linux	618d299a3e2839c8ca9d86fce0db617be0fba41f0fecbbbfb7fbf1c04299fae1	
+kube-linter	v0.8.3	arm64	https://github.com/stackrox/kube-linter/releases/download/v0.8.3/kube-linter-linux_arm64	9c39d35252e0dcafb16b26197b9e93ba578e44eb402c3c6660fc94e08f94094f	
 terraform	1.17.3	amd64	https://releases.hashicorp.com/terraform/1.17.3/terraform_1.17.3_linux_amd64.zip	c020da3e2b9e6ab1484119034bfe4233aa2b1669fc10e2455edded020ccd0510	terraform
 terraform	1.17.3	arm64	https://releases.hashicorp.com/terraform/1.17.3/terraform_1.17.3_linux_arm64.zip	f776c79bfd8ab9c2ddef36a2a2c27b8b44f9cd0ab56f7e6ce1e39e5884a985db	terraform
 opentofu	1.13.11	amd64	https://github.com/opentofu/opentofu/releases/download/v1.13.11/tofu_1.13.11_linux_amd64.tar.gz	a1a6709a90d0e83a8ad8108df9a1aeec7e9d33127670e5a4ccbe244125a79e44	tofu

@@ -1,0 +1,313 @@
+# Every check the Kubernetes kit runs or leaves off, decided.
+#
+# A check is on when all three hold:
+#   1. What it reports is a bug, a security hole, a leak, unfinished work, or a break of something
+#      the kit's tools rely on.
+#   2. Acting on a finding is nearly always right. A check that is often wrong teaches people and
+#      agents to write an exception, and exceptions get copied.
+#   3. No other check that is on reports the same findings.
+# Layout, key order and naming belong to nobody.
+#
+#   state: on   the check runs.
+#   state: off  the check does not run. `why` says why not.
+#
+# The tests fail when a tool has a check that is missing here, or the other way round:
+# kube-linter's list is testdata/kube-linter-checks.json, written by `go run ./cmd/refresh`;
+# the Pod Security checks are those of k8s.io/pod-security-admission/policy at the version go.mod pins.
+#
+# Sources: "PSS" is the Pod Security Standards page, kubernetes/website at 9ae9a38,
+# content/en/docs/concepts/security/pod-security-standards.md. "kube-linter" is
+# stackrox/kube-linter@v0.8.3. Atlas figures are from atlases/kubernetes/.
+
+# The release every manifest and chart is checked against: kubeconform's schemas, Helm's
+# Capabilities.KubeVersion and the Pod Security Standards version.
+kubernetes: v1.37.4
+helm: v4.3.3
+kubeconform: v0.8.0
+kube-linter: v0.8.3
+
+# kubeconform's schemas, vendored so that `kit check` asks no network. The archive holds the
+# standalone strict schema of every kind of the release, lists left out, as published here.
+schemas:
+  repository: https://github.com/yannh/kubernetes-json-schema
+  commit: 8f3a9bddccbbf525cf0ec3580f752659011e1fa8
+  folder: v1.37.4-standalone-strict
+  archive: schemas/v1.37.4-standalone-strict.tar.gz
+
+kube-linter-checks:
+  - name: access-to-create-pods
+    state: off
+    why: "Its resources include deployments and jobs with the verb create, so it reports the RoleBinding of every deployer and operator, which needs exactly that (kube-linter pkg/builtinchecks/yamls/access-to-create-pods.yaml)."
+  - name: access-to-secrets
+    state: off
+    why: "It reports every binding whose role can get, list or watch Secrets, which a controller that reads its own Secret needs; whether the access is too wide depends on the role's resourceNames, which it does not read."
+  - name: cluster-admin-role-binding
+    state: on
+    why: "Binding the built-in cluster-admin role gives a subject full control of the cluster (CIS Benchmark 5.1.1); an application's manifests never need it."
+  - name: dangling-horizontalpodautoscaler
+    state: on
+    why: "A HorizontalPodAutoscaler whose scaleTargetRef names no workload scales nothing, and a misspelled target fails silently; it ships next to the workload it scales."
+  - name: dangling-ingress
+    state: off
+    why: "Ingresses are often kept apart from the Services they route to, in a routing chart or folder; kube-linter compares only the objects of one folder or one chart render, so it reports those."
+  - name: dangling-networkpolicy
+    state: off
+    why: "A NetworkPolicy may select pods that an operator or another chart creates; kube-linter compares only the objects of one folder or one chart render."
+  - name: dangling-networkpolicypeer-podselector
+    state: off
+    why: "A peer selects pods of other applications, often in other namespaces, which are never in the same folder or chart render."
+  - name: dangling-service
+    state: off
+    why: "It reports a Service with no selector, which is how a Service points at endpoints outside the cluster, and a Service for pods that an operator creates (kube-linter pkg/templates/danglingservice/template.go)."
+  - name: dangling-servicemonitor
+    state: off
+    why: "A ServiceMonitor's namespaceSelector reaches Services of other namespaces and charts, which kube-linter does not see."
+  - name: default-service-account
+    state: off
+    why: "The default service account has no permissions unless someone binds it; the risk it carries is its token, which the kit's service-account-token check owns."
+  - name: deprecated-service-account-field
+    state: on
+    why: "serviceAccount is the deprecated spelling of serviceAccountName; the schema still accepts it, so nothing else reports it."
+  - name: dnsconfig-options
+    state: off
+    why: "It asks every pod for the ndots:2 DNS option, which is tuning for a cluster's DNS load, not a mistake."
+  - name: docker-sock
+    state: off
+    why: "Pod Security restrictedVolumes owns it: the restricted profile allows no hostPath volume at all."
+  - name: drop-net-raw-capability
+    state: off
+    why: "Pod Security capabilities_restricted owns it: it requires drop ALL, which covers NET_RAW, and also reports a container with no security context, which this check skips (kube-linter pkg/templates/containercapabilities/template.go)."
+  - name: duplicate-env-var
+    state: on
+    why: "With two environment variables of one name the last wins without a word; the schema cannot see it."
+  - name: env-value-from
+    state: off
+    why: "It reports every Secret or ConfigMap that is not in the same files, which is every Secret an external secret store or another chart writes."
+  - name: env-var-secret
+    state: off
+    why: "It matches names only, (?i).*secret.*: it reports SECRET_NAME set to a ConfigMap's name and misses DB_PASSWORD set to a password; gitleaks owns secrets written in files."
+  - name: exposed-services
+    state: off
+    why: "A LoadBalancer or NodePort Service is how a service is meant to be reached from outside the cluster; which one a service needs is a design choice."
+  - name: host-ipc
+    state: off
+    why: "Pod Security hostNamespaces owns it."
+  - name: host-network
+    state: off
+    why: "Pod Security hostNamespaces owns it."
+  - name: host-pid
+    state: off
+    why: "Pod Security hostNamespaces owns it."
+  - name: hpa-minimum-three-replicas
+    state: off
+    why: "A replica count is a choice of capacity and cost; one stated reason in the atlas is \"This deployment uses 1 pod at times for cost saving purposes\" (recurring-checks.md, item 10)."
+  - name: invalid-target-ports
+    state: on
+    why: "A container port name or a Service targetPort name that is not an IANA service name is refused by the API server at apply; the schema has no pattern for it."
+  - name: job-ttl-seconds-after-finished
+    state: off
+    why: "A Job's lifetime belongs to whoever runs it: a Helm hook removes it with hook-delete-policy, and a GitOps controller re-creates, and so re-runs, a Job that ttlSecondsAfterFinished deleted."
+  - name: latest-tag
+    state: on
+    why: "An image with no tag or the latest tag changes under the same manifest; the Helm docs ask for \"a fixed tag or the SHA of the image\" (helm-www chart_best_practices/pods.md L20-22)."
+  - name: liveness-port
+    state: on
+    why: "A liveness probe on a port the container does not declare is usually a wrong number, and the container is restarted forever; declaring the port is harmless when it is right."
+  - name: minimum-three-replicas
+    state: off
+    why: "A replica count is a choice of capacity and cost; 60 of 303 repositories with a kube-linter configuration exclude it (atlases/kubernetes/repos.md)."
+  - name: mismatching-selector
+    state: on
+    why: "A selector that does not match the pod template's labels is refused by the API server at apply; the schema cannot see it."
+  - name: no-anti-affinity
+    state: off
+    why: "It asks for podAntiAffinity on every workload with two replicas and does not accept topologySpreadConstraints, the newer way to spread pods (kube-linter pkg/templates/antiaffinity/template.go)."
+  - name: no-extensions-v1beta
+    state: off
+    why: "kubeconform owns removed API versions: Kubernetes v1.37.4 has no schema for extensions/v1beta1, so every such object already fails."
+  - name: no-liveness-probe
+    state: off
+    why: "The Kubernetes docs warn that liveness probes \"should be used with caution\" and that a wrong one \"can lead to cascading failures\" (kubernetes/website@9ae9a38 concepts/workloads/pods/probes.md L55-66); an application that exits when it breaks needs none."
+  - name: no-node-affinity
+    state: off
+    why: "Node affinity is a scheduling choice of one cluster's node pools."
+  - name: no-read-only-root-fs
+    state: on
+    why: "A writable root file system lets an attacker overwrite the binaries a container runs (EKS Best Practices pods.adoc L766-768); the Pod Security Standards have no control for it, and a path the program writes gets an emptyDir volume."
+  - name: no-readiness-probe
+    state: off
+    why: "It reports every Job and every worker that takes no traffic; the kit's service-readiness-probe check reports the containers a Service sends traffic to."
+  - name: no-rolling-update-strategy
+    state: off
+    why: "Recreate is right for a workload that cannot run two versions at once, such as one with a ReadWriteOnce volume."
+  - name: non-existent-service-account
+    state: off
+    why: "It reports every service account that another chart, an operator or Terraform creates, since it looks only at the objects of one folder or one chart render."
+  - name: non-isolated-pod
+    state: off
+    why: "Whether a pod is isolated depends on the cluster's default policies and its network plugin, which live outside the project; pod-networkpolicy is the kube-score test ignored most often in the atlas (40 of 197 repositories)."
+  - name: pdb-max-unavailable
+    state: on
+    why: "A PodDisruptionBudget with maxUnavailable 0 blocks every node drain, so node upgrades hang."
+  - name: pdb-min-available
+    state: on
+    why: "A PodDisruptionBudget whose minAvailable is 100% or the workload's replica count blocks every node drain."
+  - name: pdb-unhealthy-pod-eviction-policy
+    state: on
+    why: "With the default policy a pod in CrashLoopBackOff blocks a node drain; the Kubernetes docs say AlwaysAllow lets cluster managers evict such pods (kubernetes/website@9ae9a38 tasks/run-application/configure-pdb.md L262-279)."
+  - name: priority-class-name
+    state: off
+    why: "Its accepted list holds only system-cluster-critical and system-node-critical, so it reports every application."
+  - name: privilege-escalation-container
+    state: off
+    why: "Pod Security allowPrivilegeEscalation owns it, and requires the field to be false, where this check reports only an explicit true (kube-linter pkg/templates/privilegeescalation/template.go)."
+  - name: privileged-container
+    state: off
+    why: "Pod Security privileged owns it."
+  - name: privileged-ports
+    state: off
+    why: "A container port below 1024 is not a hole by itself; the restricted profile already runs the container as a user other than root with every capability dropped."
+  - name: read-secret-from-env-var
+    state: off
+    why: "It reports every secretKeyRef; reading configuration from environment variables is how most applications are written, and CIS 5.4.1 marks the advice as manual."
+  - name: readiness-port
+    state: on
+    why: "A readiness probe on a port the container does not declare is usually a wrong number, and the pod never receives traffic; declaring the port is harmless when it is right."
+  - name: required-annotation-email
+    state: off
+    why: "An owner email annotation is one organization's convention."
+  - name: required-label-owner
+    state: off
+    why: "An owner label is one organization's convention."
+  - name: restart-policy
+    state: off
+    why: "It accepts only Always and OnFailure, so it reports a Job with restartPolicy Never and a pod that leaves the field to its default (kube-linter pkg/templates/restartpolicy/template.go:21)."
+  - name: run-as-non-root
+    state: off
+    why: "Pod Security runAsNonRoot and runAsUser own it."
+  - name: scc-deny-privileged-container
+    state: on
+    why: "An OpenShift SecurityContextConstraints that allows privileged containers lifts the control Pod Security privileged holds; it reports nothing in a project without one."
+  - name: schema-validation
+    state: off
+    why: "kubeconform owns schemas and runs on its own with the vendored schemas; this check skips missing schemas and fetches them from the network (kube-linter pkg/builtinchecks/yamls/schema-validation.yaml)."
+  - name: sensitive-host-mounts
+    state: off
+    why: "Pod Security restrictedVolumes owns it: the restricted profile allows no hostPath volume at all."
+  - name: sorted-keys
+    state: off
+    why: "Key order is layout."
+  - name: ssh-port
+    state: off
+    why: "A container that serves SSH, such as a Git server or a bastion, exposes port 22 by design."
+  - name: startup-port
+    state: on
+    why: "A startup probe on a port the container does not declare is usually a wrong number, and the container never starts; declaring the port is harmless when it is right."
+  - name: unsafe-proc-mount
+    state: off
+    why: "Pod Security procMount_restricted owns it."
+  - name: unsafe-sysctls
+    state: off
+    why: "Pod Security sysctls owns it, with the list of safe sysctls of the pinned release."
+  - name: unset-cpu-requirements
+    state: on
+    why: "The scheduler places pods by their requests, and a container without a CPU request can be starved on a busy node; the check asks for the request only, not a limit (kube-linter pkg/builtinchecks/yamls/unset-cpu-requirements.yaml)."
+  - name: unset-memory-requirements
+    state: on
+    why: "Without a memory limit \"the pod has no upper bound on memory consumption, and can consume all available memory on the node\" (kubernetes/website@9ae9a38 concepts/configuration/manage-resources-containers.md L389-391)."
+  - name: use-namespace
+    state: off
+    why: "Charts and manifests are applied with a namespace given at install time, so an object without metadata.namespace is the normal case."
+  - name: wildcard-in-rules
+    state: on
+    why: "A wildcard in a Role's verbs or resources grants every resource added later, CRDs included (CIS Benchmark 5.1.3)."
+  - name: writable-host-mount
+    state: off
+    why: "Pod Security restrictedVolumes owns it: the restricted profile allows no hostPath volume at all."
+
+# The checks of k8s.io/pod-security-admission/policy, the code the API server's Pod Security
+# admission runs, evaluated at the restricted level of the pinned Kubernetes minor release. Four
+# baseline checks are replaced by a restricted check at that level; the library runs the
+# restricted one in their place (OverrideCheckIDs), and so does the kit.
+pod-security:
+  - name: allowPrivilegeEscalation
+    state: on
+    why: "PSS restricted, L384-386: \"Privilege escalation (such as via set-user-ID or set-group-ID file mode) should not be allowed.\""
+  - name: appArmorProfile
+    state: on
+    why: "PSS baseline, L205-207: the policy \"should prevent overriding or disabling the default AppArmor profile\"."
+  - name: capabilities_baseline
+    state: off
+    why: "At the restricted level capabilities_restricted runs in its place (OverrideCheckIDs in check_capabilities_restricted.go)."
+  - name: capabilities_restricted
+    state: on
+    why: "PSS restricted, L463-467: \"Containers must drop ALL capabilities, and are only permitted to add back the NET_BIND_SERVICE capability.\""
+  - name: hostNamespaces
+    state: on
+    why: "PSS baseline, L76-78: \"Sharing the host namespaces must be disallowed.\""
+  - name: hostPathVolumes
+    state: off
+    why: "At the restricted level restrictedVolumes runs in its place, and allows no hostPath volume either (OverrideCheckIDs in check_restrictedVolumes.go)."
+  - name: hostPorts
+    state: on
+    why: "PSS baseline, L153-155: \"HostPorts should be disallowed entirely (recommended)\"."
+  - name: hostProbesAndHostLifecycle
+    state: on
+    why: "PSS baseline, L171-173: \"The Host field in probes and lifecycle hooks must be disallowed.\""
+  - name: privileged
+    state: on
+    why: "PSS baseline, L93-95: \"Privileged Pods disable most security mechanisms and must be disallowed.\""
+  - name: procMount
+    state: off
+    why: "At the restricted level procMount_restricted runs in its place (OverrideCheckIDs in check_procMount_restricted.go)."
+  - name: procMount_restricted
+    state: on
+    why: "PSS baseline, L271-273: \"The default /proc masks are set up to reduce attack surface, and should be required.\""
+  - name: restrictedVolumes
+    state: on
+    why: "PSS restricted, L362-364: \"The Restricted policy only permits the following volume types\"; hostPath is not one of them (L141: \"HostPath volumes must be forbidden.\")."
+  - name: runAsNonRoot
+    state: on
+    why: "PSS restricted, L400-402: \"Containers must be required to run as non-root users.\""
+  - name: runAsUser
+    state: on
+    why: "PSS restricted, L421-423: \"Containers must not set runAsUser to 0\"."
+  - name: seccompProfile_baseline
+    state: off
+    why: "At the restricted level seccompProfile_restricted runs in its place (OverrideCheckIDs in check_seccompProfile_restricted.go)."
+  - name: seccompProfile_restricted
+    state: on
+    why: "PSS restricted, L439-441: \"Both the Unconfined profile and the absence of a profile are prohibited.\""
+  - name: seLinuxOptions
+    state: on
+    why: "PSS baseline, L234-236: \"setting a custom SELinux user or role option is forbidden.\""
+  - name: sysctls
+    state: on
+    why: "PSS baseline, L307-309: sysctls \"should be disallowed except for an allowed safe subset\"."
+  - name: windowsHostProcess
+    state: on
+    why: "PSS baseline, L58-60: \"Privileged access to the host is disallowed in the Baseline policy.\""
+
+# The kit's own checks, written in Go, for what no tool above reports.
+kit:
+  - name: suppression
+    state: on
+    why: "An inline suppression (an ignore annotation of kube-linter, kube-score, Polaris, Checkov or Kubescape, a trivy:ignore or checkov:skip comment) hides a finding where no reviewer looks; an exception lives in agentic-kit.yaml with its reason."
+  - name: service-readiness-probe
+    state: on
+    why: "A container that receives a Service's traffic and has no readiness probe gets requests before it listens, on every rollout; the Kubernetes docs: \"To start sending traffic to a Pod only when a probe succeeds, specify a readiness probe\" (probes.md L127-128)."
+  - name: service-account-token
+    state: on
+    why: "Kubernetes mounts a service account token in every pod unless the pod or its service account says otherwise (kubernetes/website@9ae9a38 concepts/security/service-accounts.md L150-156), and a pod that never calls the API holds a credential it does not need (CIS Benchmark 5.1.6). The check asks for the choice to be written, true or false, so its fix is right for both kinds of pod."
+  - name: values-schema
+    state: on
+    why: "Helm validates values only when values.schema.json exists (helm/helm@v4.3.3 pkg/chart/v2/lint/rules/values.go:70-75), and without additionalProperties false a misspelled key is dropped without a word."
+  - name: chart-dependency-version
+    state: on
+    why: "A version range in Chart.yaml dependencies resolves to another release whenever the lock is rebuilt; an exact version is a decision someone reviewed."
+  - name: duplicate-object
+    state: on
+    why: "Two objects of one kind, namespace and name in one file or one chart render overwrite each other at apply, and the schema checks each alone."
+  - name: secret-in-manifest
+    state: off
+    why: "gitleaks, which kit check runs over every file and the history, reports a Secret with data or stringData in YAML by its kubernetes-secret-yaml rule (observed with gitleaks v8.30.1 on this kit's fixture)."

@@ -1,0 +1,48 @@
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: web
+spec:
+  selector:
+    matchLabels:
+      app: web
+  template:
+    metadata:
+      labels:
+        app: web
+    spec:
+      serviceAccount: web
+      hostNetwork: true
+      containers:
+        - name: web
+          image: nginx:latest
+          env:
+            - name: MODE
+              value: one
+            - name: MODE
+              value: two
+          ports:
+            - name: http
+              containerPort: 8080
+              hostPort: 8080
+          livenessProbe:
+            httpGet:
+              path: /
+              port: 9090
+          startupProbe:
+            httpGet:
+              path: /
+              port: 9091
+          securityContext:
+            privileged: true
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: web
+spec:
+  selector:
+    app: web
+  ports:
+    - port: 80
+      targetPort: http

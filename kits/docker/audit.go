@@ -31,6 +31,48 @@ func ImageScanArgs(ref string) []string {
 	return []string{"scan", "image", "--format=json", "--config=/dev/stdin", "--allow-no-lockfiles", ref}
 }
 
+// osvPackage is a package osv-scanner found in an image, as its JSON names it.
+type osvPackage struct {
+	Name      string `json:"name"`
+	Version   string `json:"version"`
+	Ecosystem string `json:"ecosystem"`
+}
+
+// osvVulnerability is an OSV record osv-scanner found for a package.
+type osvVulnerability struct {
+	ID       string `json:"id"`
+	Affected []struct {
+		Package osvPackage `json:"package"`
+		Ranges  []struct {
+			Events []struct {
+				Fixed string `json:"fixed"`
+			} `json:"events"`
+		} `json:"ranges"`
+	} `json:"affected"`
+}
+
+// fixes returns the versions that fix v for the package p: those of its own
+// name and ecosystem, such as Debian:13, never those of another release.
+func (v *osvVulnerability) fixes(p osvPackage) []string {
+	var fixed []string
+
+	for _, a := range v.Affected {
+		if a.Package.Name != p.Name || a.Package.Ecosystem != p.Ecosystem {
+			continue
+		}
+
+		for _, r := range a.Ranges {
+			for _, e := range r.Events {
+				if e.Fixed != "" && !slices.Contains(fixed, e.Fixed) {
+					fixed = append(fixed, e.Fixed)
+				}
+			}
+		}
+	}
+
+	return fixed
+}
+
 // Vulnerabilities reads what osv-scanner printed for an image and returns
 // a finding for each vulnerability its own distribution or registry has
 // fixed: moving the image to a release with the fix removes it. A
@@ -40,25 +82,8 @@ func Vulnerabilities(img Image, printed []byte) ([]Finding, error) {
 	var out struct {
 		Results []struct {
 			Packages []struct {
-				Package struct {
-					Name      string `json:"name"`
-					Version   string `json:"version"`
-					Ecosystem string `json:"ecosystem"`
-				} `json:"package"`
-				Vulnerabilities []struct {
-					ID       string `json:"id"`
-					Affected []struct {
-						Package struct {
-							Name      string `json:"name"`
-							Ecosystem string `json:"ecosystem"`
-						} `json:"package"`
-						Ranges []struct {
-							Events []struct {
-								Fixed string `json:"fixed"`
-							} `json:"events"`
-						} `json:"ranges"`
-					} `json:"affected"`
-				} `json:"vulnerabilities"`
+				Package         osvPackage         `json:"package"`
+				Vulnerabilities []osvVulnerability `json:"vulnerabilities"`
 			} `json:"packages"`
 		} `json:"results"`
 	}
@@ -72,21 +97,7 @@ func Vulnerabilities(img Image, printed []byte) ([]Finding, error) {
 	for _, result := range out.Results {
 		for _, p := range result.Packages {
 			for _, v := range p.Vulnerabilities {
-				var fixed []string
-
-				for _, a := range v.Affected {
-					if a.Package.Name != p.Package.Name || a.Package.Ecosystem != p.Package.Ecosystem {
-						continue
-					}
-
-					for _, r := range a.Ranges {
-						for _, e := range r.Events {
-							if e.Fixed != "" && !slices.Contains(fixed, e.Fixed) {
-								fixed = append(fixed, e.Fixed)
-							}
-						}
-					}
-				}
+				fixed := v.fixes(p.Package)
 
 				f := Finding{
 					File: img.File, Line: img.Line, Rule: v.ID,

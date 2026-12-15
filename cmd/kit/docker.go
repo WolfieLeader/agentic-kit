@@ -142,7 +142,7 @@ func (c *checker) docker(ctx context.Context) error {
 		return err
 	}
 
-	problems := append(r.problems, c.judgeLines(r.dockerfiles, dockerComment))
+	problems := slices.Concat(r.problems, []error{c.judgeLines(r.dockerfiles, dockerComment)})
 
 	for _, file := range c.matched(func(file string) bool { return slices.Contains(hadolintFiles(), path.Base(file)) }) {
 		problems = append(problems, fmt.Errorf("%s: the Docker kit gives hadolint its settings, and hadolint run by kit check never reads this file: "+

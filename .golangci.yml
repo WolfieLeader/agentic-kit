@@ -933,6 +933,14 @@ linters:
       - gosec
       path: ^evals/run\.go$
       text: ^G204
+    - linters:
+      - gosec
+      path: ^kits/kubernetes/run\.go$
+      text: ^G204
+    - linters:
+      - gosec
+      path: ^kits/kubernetes/cmd/refresh/main\.go$
+      text: ^G204
 
 formatters:
   enable:

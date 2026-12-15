@@ -74,6 +74,7 @@ func steps() []step {
 		{"migration history", true, (*checker).migrationHistory},
 		{"sqlc", true, (*checker).sqlQueries},
 		{"buf", true, (*checker).protos},
+		{"kubernetes", true, (*checker).manifests},
 		{"terraform checks", true, terraformOnly((*checker).terraformChecks)},
 		{"terraform fmt", true, terraformOnly((*checker).terraformFormat)},
 		{"tflint", true, terraformOnly((*checker).tflint)},

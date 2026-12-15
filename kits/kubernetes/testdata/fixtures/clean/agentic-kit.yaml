@@ -1,0 +1,6 @@
+kubernetes:
+  charts:
+    - path: chart
+      values: [chart/values.yaml, chart/values-prod.yaml]
+      release: shop
+      namespace: shop

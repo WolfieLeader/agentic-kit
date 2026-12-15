@@ -122,7 +122,7 @@ func run(ctx context.Context, args []string, dir string, out io.Writer) error {
 		return fmt.Errorf("open the project folder: %w", err)
 	}
 
-	return errors.Join(sync(root, *checkFlag, out), root.Close())
+	return errors.Join(sync(root, *checkFlag, out), syncTerraform(root, *checkFlag, out), root.Close())
 }
 
 // sync renders the project's configuration and writes it, or with check

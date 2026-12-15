@@ -6,6 +6,8 @@
 extend-exclude = ["atlases/", "guard/testdata/"]
 
 [default.extend-words]
+# Azure HDInsight, in the names of tflint-ruleset-azurerm's rules.
+hdinsight = "hdinsight"
 # Names of linters.
 decorder = "decorder"
 importas = "importas"

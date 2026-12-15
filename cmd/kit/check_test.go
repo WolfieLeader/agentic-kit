@@ -26,9 +26,11 @@ func passing() map[string]string {
 		"app.go":           "package app\n\n// Add returns the sum of a and b.\nfunc Add(a, b int) int { return a + b }\n",
 		"app_test.go": "package app_test\n\nimport (\n\t\"testing\"\n\n\t\"example.com/app\"\n)\n\n" +
 			"func TestAdd(t *testing.T) {\n\tt.Parallel()\n\n\tif got := app.Add(1, 2); got != 3 {\n\t\tt.Errorf(\"Add(1, 2) = %d, want 3\", got)\n\t}\n}\n",
-		"README.md":            "# app\n\nAdds numbers.\n",
-		".rumdl.toml":          "[global]\ndisable = [\"MD013\"]\n",
-		"skills/demo/SKILL.md": "---\nname: demo\ndescription: Example skill.\n---\n\n# Demo\n\nBody.\n",
+		"README.md":                      "# app\n\nAdds numbers.\n",
+		"evals/results/run.json":         sampleResult,
+		"evals/results/run.answers.json": sampleAnswers,
+		".rumdl.toml":                    "[global]\ndisable = [\"MD013\"]\n",
+		"skills/demo/SKILL.md":           "---\nname: demo\ndescription: Example skill.\n---\n\n# Demo\n\nBody.\n",
 		".github/workflows/ci.yml": "name: CI\n\non:\n  pull_request:\n\npermissions:\n  contents: read\n\n" +
 			"concurrency:\n  group: ${{ github.workflow }}-${{ github.ref }}\n  cancel-in-progress: true\n\njobs:\n  test:\n    name: Test\n" +
 			"    runs-on: ubuntu-24.04\n    timeout-minutes: 10\n    steps:\n      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1\n" +
@@ -184,9 +186,10 @@ func TestCheckPasses(t *testing.T) {
 		t.Fatalf("kit check -fast: %v\n%s", err, out.String())
 	}
 
-	// The TypeScript kit's steps have their own passing project.
+	// The TypeScript and HTML and CSS kits' steps have their own passing
+	// projects.
 	for line := range strings.Lines(out.String()) {
-		if strings.HasPrefix(line, "skip") && !strings.Contains(line, "has no typescript section") {
+		if strings.HasPrefix(line, "skip") && !strings.Contains(line, "has no typescript section") && !strings.Contains(line, "has no html-css section") {
 			t.Errorf("a step had nothing to check: %s", line)
 		}
 	}
@@ -487,7 +490,7 @@ func TestCheckSkipsWhatIsNotThere(t *testing.T) {
 	files := passing()
 	for _, name := range []string{
 		".github/workflows/ci.yml", "build.sh", "Dockerfile", "Makefile",
-		"README.md", ".rumdl.toml", "skills/demo/SKILL.md", "migrations/001_init.sql", "sqlc.yaml", "proto/buf.yaml",
+		"README.md", ".rumdl.toml", "skills/demo/SKILL.md", "evals/results/run.json", "evals/results/run.answers.json", "migrations/001_init.sql", "sqlc.yaml", "proto/buf.yaml",
 		"testdata/sample/go.mod",
 	} {
 		delete(files, name)
@@ -502,7 +505,7 @@ func TestCheckSkipsWhatIsNotThere(t *testing.T) {
 		t.Fatalf("kit check -fast: %v\n%s", err, out.String())
 	}
 
-	for _, step := range []string{"modules", "lychee", "rumdl", "skills", "hidden text", "actionlint", "zizmor", "github actions", "shellcheck", "shfmt", "hadolint", "checkmake", "squawk", "migration history", "sqlc", "buf"} {
+	for _, step := range []string{"modules", "lychee", "rumdl", "skills", "eval results", "hidden text", "actionlint", "zizmor", "github actions", "shellcheck", "shfmt", "hadolint", "checkmake", "squawk", "migration history", "sqlc", "buf"} {
 		if !strings.Contains(out.String(), "skip  "+step+": ") {
 			t.Errorf("%s was not skipped:\n%s", step, out.String())
 		}

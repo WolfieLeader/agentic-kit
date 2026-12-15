@@ -5,6 +5,10 @@ go:
       text: ^G204
       path: ^cmd/kit/check\.go$
       why: kit check runs the project's tools. Each program is named by a constant in that file, and a file name is passed with ./ before it.
+    - linter: gosec
+      text: ^G204
+      path: ^evals/run\.go$
+      why: The eval runner runs git, sh for a case's grading command, and the claude CLI. The programs are named in that file or by the person who starts the run, and the arguments are flags the runner builds and cases the repository commits.
   test-timeout:
     duration: 10m
     why: The tests of cmd/kit build projects and run every tool over them, which took 386 seconds with the race detector on a busy laptop.

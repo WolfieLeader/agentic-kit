@@ -40,6 +40,10 @@ jobs:
       - name: Install the TypeScript tools
         run: pnpm install --frozen-lockfile
         working-directory: kits/typescript/testdata/tools
+      # The HTML and CSS kit's tests run the tools it pins, from this folder.
+      - name: Install the HTML and CSS tools
+        run: pnpm install --frozen-lockfile
+        working-directory: kits/html-css/testdata/tools
       # The kit checks itself with the command a project runs.
       - name: Check
         run: kit check

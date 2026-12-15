@@ -1,0 +1,36 @@
+# The React layer: React 19 with React Compiler 1.0.
+#
+# It turns on the react and jsx-a11y rules that rules/react.yaml and rules/jsx_a11y.yaml mark
+# `on: [react]`, and leaves every react-perf rule off, because the compiler does that memoization
+# (rules/react_perf.yaml).
+#
+# React Compiler runs through Babel, not through @vitejs/plugin-react's Rust path:
+# - @vitejs/plugin-react 6.3.1 says "Native React Compiler support is experimental" (README line 85). The
+#   stable path is `babel({ presets: [reactCompilerPreset()] })` with @rolldown/plugin-babel
+#   (https://github.com/vitejs/vite-plugin-react/blob/plugin-react@6.3.1/packages/plugin-react/README.md).
+# - babel-plugin-react-compiler 1.0.0 fails on @babel/core 8.1.7 with "Todo:
+#   (BuildHIR::lowerAssignment) ... AssignmentPattern" on a component with a default prop, and
+#   compiles the same file on @babel/core 7.29.19. So @babel/core stays on 7.x (toolchain.yaml).
+layer: react
+axis: ui
+why: React 19 is the kit's UI library, and React Compiler 1.0 memoizes components so no one writes useMemo or useCallback for speed.
+tsconfig:
+  - name: jsx
+    value: react-jsx
+    why: JSX compiles to calls into react/jsx-runtime, the runtime React 19 ships, so a file never imports React just to write JSX.
+    source: https://www.typescriptlang.org/tsconfig/#jsx
+bans:
+  # https://github.com/reactjs/react.dev/blob/3d9862bce9612a3aefb110d6e1f623e907e8bce2/src/content/reference/react/forwardRef.md
+  - import: react
+    names: [forwardRef]
+    use: a `ref` prop on the function component
+    why: React 19 passes ref as a prop, so forwardRef is no longer necessary and react.dev lists it under legacy APIs.
+  # https://github.com/reactjs/react.dev/blob/3d9862bce9612a3aefb110d6e1f623e907e8bce2/src/content/reference/react/legacy.md
+  - import: react
+    names: [createElement]
+    use: JSX
+    why: 'React lists createElement under legacy APIs, and the kit''s JSX rules do not read it: on oxlint 1.98.0, jsx-key, jsx-no-script-url and alt-text reported a missing key, a javascript: URL and an image without alt written in JSX, and none of the three written with createElement.'
+  # https://github.com/reactjs/react.dev/blob/3d9862bce9612a3aefb110d6e1f623e907e8bce2/src/content/blog/2024/04/25/react-19-upgrade-guide.md
+  - import: prop-types
+    use: TypeScript prop types
+    why: React 19 removed propTypes checks, so they are silently ignored and check nothing.

@@ -11,3 +11,5 @@ hdinsight = "hdinsight"
 # Names of linters.
 decorder = "decorder"
 importas = "importas"
+# The file extension of Stylus, a CSS preprocessor the HTML and CSS kit refuses.
+styl = "styl"

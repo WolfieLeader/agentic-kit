@@ -23,10 +23,10 @@ Targets were the newest stable releases on 2026-12-10.
 | TypeScript | Node 26, TypeScript 7, React 19, Astro 7, Effect 4.2, Zod 4.6 | Runtime: Node, Cloudflare Workers, Convex, Bun, browser, Expo (React Native), NitroUI (experimental). UI: React, Vue, Svelte, SolidJS, Effect UI (experimental). Framework: Astro, Next.js, TanStack Start, SvelteKit, Nuxt. Role: service, web app, mobile app, library, CLI. Style: Effect (recommended) or plain. | [typescript](atlases/typescript/README.md) |
 | HTML and CSS | HTML, HTMX 2, CSS, Tailwind 4 | Documents and templates; HTMX attributes; stylesheets. | [html-css](atlases/html-css/README.md) |
 | Markdown | Markdown, MDX | Docs, agent instruction files and skills. | not needed: rumdl, lychee and the skills checks hold it |
-| SQL | PostgreSQL first | Dialect: PostgreSQL, MySQL, SQLite. Kind: migrations, queries. | not started |
+| SQL | PostgreSQL first | Dialect: PostgreSQL, MySQL, SQLite. Kind: migrations, queries. | [sql](atlases/sql/README.md) |
 | [Docker](kits/docker/README.md) | hadolint 2.16.1 (ShellCheck 0.12.0), BuildKit 0.35.2 checks, Compose Specification (compose-go 2.18.0) | Dockerfiles, Compose files. One rule set; exceptions file by file. | [docker](atlases/docker/README.md) |
 | Kubernetes | Set by the atlas. | Manifests, Helm charts. | [kubernetes](atlases/kubernetes/README.md) |
-| Terraform | Set by the atlas. | Modules, providers, plans. | [terraform](atlases/terraform/README.md) |
+| [Terraform](kits/terraform/README.md) | OpenTofu 1.13.11 or Terraform 1.17.3 (the project names one), TFLint 0.66.0 | Engine: opentofu (recommended), terraform. Rulesets: aws, azurerm, google. Layer: module rules in directories without a backend. | [terraform](atlases/terraform/README.md) |
 | GitHub Actions | Set by the atlas. | Workflows, composite actions, Dependabot and Renovate configuration. | [github-actions](atlases/github-actions/README.md) |
 | Rust, Python, Swift, Kotlin | Set by each atlas. | Set by each atlas. | not started |
 
@@ -192,4 +192,5 @@ Nothing on this page is dropped. The order only says what is built first.
 | Shared core: `kit sync` writes the agent harness, a CI workflow and branch rules | in progress |
 | Atlases: TypeScript, Docker, Kubernetes, Terraform, GitHub Actions, HTML and CSS, picks | done |
 | [Docker kit](kits/docker/README.md) | done |
+| [SQL atlas](atlases/sql/README.md), with the owner's open questions (the migration runner first) | done |
 | Kits: TypeScript, Kubernetes, Terraform | in progress |

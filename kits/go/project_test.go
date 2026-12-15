@@ -12,7 +12,7 @@ import (
 )
 
 // configFor renders a project's configuration into a file and returns its path.
-func configFor(t *testing.T, k *Kit, project string) string {
+func configFor(t *testing.T, k *Kit, module, project string) string {
 	t.Helper()
 
 	p, err := ParseProject([]byte(project))
@@ -20,7 +20,7 @@ func configFor(t *testing.T, k *Kit, project string) string {
 		t.Fatalf("parse the project: %v", err)
 	}
 
-	config, err := k.Config(p)
+	config, err := k.Config(p, module)
 	if err != nil {
 		t.Fatalf("render the project: %v", err)
 	}
@@ -86,7 +86,7 @@ func TestProjectRejects(t *testing.T) {
 			exception("linter: misspell\n      path: ^docs/\n      why: It is off."), "linter: misspell is not on in the cli profile",
 		},
 		"a linter turned off": {
-			exception("linter: godox\n      why: We keep our notes in the code."), "give godox a path or a text; a project does not turn a linter off",
+			exception("linter: errcheck\n      why: We read our errors in the logs."), "give errcheck a path or a text; a project does not turn a linter off",
 		},
 		"a linter turned off by a text": {
 			exception("linter: gosec\n      text: .\n      why: It is noisy."), "the path and the text of gosec match everything",
@@ -183,7 +183,7 @@ func TestProjectRejects(t *testing.T) {
 
 			p, err := ParseProject([]byte(tt.project))
 			if err == nil {
-				_, err = k.Config(p)
+				_, err = k.Config(p, "example.com/app")
 			}
 
 			if err == nil || !strings.Contains(err.Error(), tt.want) {
@@ -211,7 +211,7 @@ func TestChoices(t *testing.T) {
 
 	for _, c := range k.Choices() {
 		t.Run(c.ID, func(t *testing.T) {
-			config := configFor(t, k, "go:\n  role: service\n  choose: ["+c.ID+"]\n")
+			config := configFor(t, k, fixturesModule, "go:\n  role: service\n  choose: ["+c.ID+"]\n")
 			folder := strings.TrimPrefix(ChoiceFixture(c.ID), Fixtures+"/")
 			got := lint(t, config, Fixtures, "./"+folder+"/...")
 			want := wants(t, Fixtures, folder)
@@ -333,7 +333,7 @@ func TestExceptions(t *testing.T) {
 		},
 	} {
 		t.Run(name, func(t *testing.T) {
-			config := configFor(t, k, "go:\n  role: service\n  exceptions:\n    - "+tt.exception+"\n")
+			config := configFor(t, k, fixturesModule, "go:\n  role: service\n  exceptions:\n    - "+tt.exception+"\n")
 			got := lint(t, config, Fixtures, "./flagged/...")
 
 			for _, r := range got {
@@ -397,7 +397,7 @@ func TestConfigIsMarked(t *testing.T) {
 
 	k := load(t)
 
-	config, err := k.Config(&Project{Role: "library"})
+	config, err := k.Config(&Project{Role: "library"}, "")
 	if err != nil {
 		t.Fatalf("render: %v", err)
 	}
@@ -423,7 +423,7 @@ func TestConfigIsMarked(t *testing.T) {
 // import ban, and nolintlint accepts it because it names a linter and gives
 // a reason. No setting of golangci-lint prevents that.
 func TestNolintGoesAroundThePicks(t *testing.T) {
-	config := configFor(t, load(t), "go:\n  role: service\n")
+	config := configFor(t, load(t), "example.com/app", "go:\n  role: service\n")
 
 	const source = "// Package app rolls dice.\npackage app\n\nimport (\n\t\"math/rand\"%s\n)\n\n" +
 		"// Roll returns a number from one to six.\nfunc Roll() int { return rand.Intn(6) + 1 } //nolint:gosec // A game, not a secret.\n"
@@ -462,7 +462,7 @@ func TestNolintGoesAroundThePicks(t *testing.T) {
 // function below it, and above the package clause over the file, so a
 // finding far from the comment goes with it.
 func TestNolintOnItsOwnLineCoversWhatFollows(t *testing.T) {
-	config := configFor(t, load(t), "go:\n  role: service\n")
+	config := configFor(t, load(t), "example.com/app", "go:\n  role: service\n")
 
 	const (
 		reason = "//nolint:gosec // A game, not a secret.\n"
@@ -514,7 +514,7 @@ func TestNolintOnItsOwnLineCoversWhatFollows(t *testing.T) {
 // on the next import under it, golangci-lint takes that comment for what the
 // suppression is above, and the finding on the second line goes too.
 func TestNolintStretchesUnderAnAlignedComment(t *testing.T) {
-	config := configFor(t, load(t), "go:\n  role: service\n")
+	config := configFor(t, load(t), "example.com/app", "go:\n  role: service\n")
 
 	const source = "// Package app hashes for old peers.\npackage app\n\nimport (\n" +
 		"\t\"crypto/md5\"  //nolint:gosec // A checksum, not a signature.\n\t\"crypto/sha1\"%s\n)\n\n" +
@@ -551,7 +551,10 @@ func TestNolintStretchesUnderAnAlignedComment(t *testing.T) {
 // the whole module, and one in a folder below replaces them there.
 // golangci-lint's cache does not see the file, so each run gets a new one.
 func TestGodoclintReadsItsOwnFile(t *testing.T) {
-	const source = "// Package %[1]s has one function.\npackage %[1]s\n\n// This comment does not start with the name.\nfunc Version() string { return \"1\" }\n"
+	const (
+		source = "// Package %[1]s has one function.\npackage %[1]s\n\n// Version returns the version.\nfunc Version() string { return \"1\" }\n"
+		second = "// Package %[1]s has a second package comment.\npackage %[1]s\n"
+	)
 
 	reported := func(own string) []string {
 		t.Setenv("GOLANGCI_LINT_CACHE", t.TempDir())
@@ -560,7 +563,9 @@ func TestGodoclintReadsItsOwnFile(t *testing.T) {
 		files := map[string]string{
 			"go.mod":     "module example.com/app\n\ngo 1.27.0\n",
 			"app.go":     strings.ReplaceAll(source, "%[1]s", "app"),
+			"doc.go":     strings.ReplaceAll(second, "%[1]s", "app"),
 			"sub/sub.go": strings.ReplaceAll(source, "%[1]s", "sub"),
+			"sub/doc.go": strings.ReplaceAll(second, "%[1]s", "sub"),
 		}
 
 		if own != "" {
@@ -591,9 +596,9 @@ func TestGodoclintReadsItsOwnFile(t *testing.T) {
 	}
 
 	for own, want := range map[string][]string{
-		"":                    {"app.go", "sub/sub.go"},
+		"":                    {"app.go", "doc.go", "sub/doc.go", "sub/sub.go"},
 		".godoclint.yaml":     nil,
-		"sub/.godoc-lint.yml": {"app.go"},
+		"sub/.godoc-lint.yml": {"app.go", "doc.go"},
 	} {
 		if got := reported(own); !slices.Equal(got, want) {
 			t.Errorf("with %q: godoclint reported in %v, want %v", own, got, want)
@@ -639,7 +644,7 @@ func TestProjectBans(t *testing.T) {
 	found := func(project string) []string {
 		var where []string
 
-		for _, r := range lint(t, configFor(t, k, project), dir, "./...") {
+		for _, r := range lint(t, configFor(t, k, "example.com/app", project), dir, "./...") {
 			if r.linter != "depguard" {
 				continue
 			}
@@ -670,6 +675,32 @@ func TestProjectBans(t *testing.T) {
 	}
 }
 
+// TestExhaustiveChecksTheModulesEnums checks that a synced configuration holds
+// a switch on the module's own enum to every member, and leaves a switch on
+// another package's enum to its default branch: no project can add a member to
+// reflect.Kind, and listing its 26 others is the only other fix.
+func TestExhaustiveChecksTheModulesEnums(t *testing.T) {
+	const source = "// Package app switches over enums.\npackage app\n\nimport \"reflect\"\n\n" +
+		"// Color is an enum.\ntype Color int\n\n// The colors.\nconst (\n\tRed Color = iota\n\tBlue\n)\n\n" +
+		"// Hex misses a color.\nfunc Hex(c Color) string {\n\tswitch c {\n\tcase Red:\n\t\treturn \"#f00\"\n\tdefault:\n\t\treturn \"\"\n\t}\n}\n\n" +
+		"// Describe names a string and leaves every other kind to its default branch.\nfunc Describe(v reflect.Value) string {\n" +
+		"\tswitch v.Kind() {\n\tcase reflect.String:\n\t\treturn v.String()\n\tdefault:\n\t\treturn v.Kind().String()\n\t}\n}\n"
+
+	dir := module(t, map[string]string{"app.go": source})
+
+	var lines []int
+
+	for _, r := range lint(t, configFor(t, load(t), "example.com/app", "go:\n  role: service\n"), dir, "./...") {
+		if r.linter == "exhaustive" {
+			lines = append(lines, r.line)
+		}
+	}
+
+	if want := []int{17}; !slices.Equal(lines, want) {
+		t.Errorf("exhaustive reports lines %v, want %v: the switch on Color alone", lines, want)
+	}
+}
+
 // TestBuildTagsAreLinted checks that a file behind one of the project's build
 // tags is linted, which it is not until the project lists the tag.
 func TestBuildTagsAreLinted(t *testing.T) {
@@ -684,7 +715,7 @@ func TestBuildTagsAreLinted(t *testing.T) {
 		"go:\n  role: service\n":                              0,
 		"go:\n  role: service\n  build-tags: [integration]\n": 1,
 	} {
-		if got := lint(t, configFor(t, k, project), dir, "./..."); len(got) != want {
+		if got := lint(t, configFor(t, k, "example.com/app", project), dir, "./..."); len(got) != want {
 			t.Errorf("with %q: %d findings, want %d: %v", project, len(got), want, got)
 		}
 	}
@@ -695,7 +726,7 @@ func TestBuildTagsAreLinted(t *testing.T) {
 func TestBuildTagsAreQuoted(t *testing.T) {
 	t.Parallel()
 
-	config, err := os.ReadFile(configFor(t, load(t), "go:\n  role: cli\n  build-tags: ['true', e2e]\n"))
+	config, err := os.ReadFile(configFor(t, load(t), "example.com/app", "go:\n  role: cli\n  build-tags: ['true', e2e]\n"))
 	if err != nil {
 		t.Fatalf("read the configuration: %v", err)
 	}

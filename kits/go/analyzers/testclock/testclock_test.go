@@ -11,5 +11,5 @@ import (
 func TestAnalyzer(t *testing.T) {
 	t.Parallel()
 
-	analysistest.Run(t, analysistest.TestData(), testclock.Analyzer, "a")
+	analysistest.Run(t, analysistest.TestData(), testclock.Analyzer, "a", "a/integration", "test/e2e/apps")
 }

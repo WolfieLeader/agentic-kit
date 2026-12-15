@@ -24,3 +24,9 @@ brew "sqlc"
 brew "osv-scanner"
 brew "scc"
 # direct: squawk
+# direct: terraform
+# direct: opentofu
+# direct: tflint
+# direct: tflint-ruleset-aws
+# direct: tflint-ruleset-google
+# direct: tflint-ruleset-azurerm

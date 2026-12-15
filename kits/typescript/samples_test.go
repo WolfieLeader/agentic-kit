@@ -154,8 +154,10 @@ func lint(t *testing.T, dir string) map[string]bool {
 	var stdout, stderr bytes.Buffer
 
 	cmd.Stdout, cmd.Stderr = &stdout, &stderr
-	// oxlint exits 1 when it finds something, which the samples hold.
-	_ = cmd.Run() //nolint:errcheck // the report below is the verdict; an oxlint that failed to run leaves it empty.
+	// oxlint exits 1 when it finds something, which the samples hold: the
+	// report below is the verdict, and an oxlint that failed to run leaves it
+	// empty.
+	_ = cmd.Run()
 
 	var report struct {
 		Diagnostics []struct {

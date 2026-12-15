@@ -8,7 +8,7 @@ Targets Node 26.15.0, pnpm 12.29.0, oxlint 1.98.0, oxfmt 0.83.0, tsrs 7.1.0-rc.4
 | --- | --- |
 | `toolchain.yaml` | Every npm tool the kit runs, pinned exactly; every tool it refuses; pnpm's settings. |
 | `picks.yaml` | One pick per job (schema, SQL, HTTP server, HTTP client, test runner), and what each refuses. |
-| `rules/` | Every rule of every oxlint plugin outside the UI (697 rules, 216 on), and every Effect language service diagnostic (158, 46 on). Each is on with its layers or off with its reason. |
+| `rules/` | Every rule of every oxlint plugin outside the UI (697 rules, 216 on), every rule of the UI plugins react, react-perf and jsx-a11y (125 rules, 62 on), and every Effect language service diagnostic (158, 46 on). Each is on with its layers or off with its reason. |
 | `layers/` | Compiler options, formatter settings, lint options and bans, one file per layer. |
 | `local-time.d.ts` | The types that refuse local time (below). |
 | `testdata/` | oxlint's rule list for the completeness test, the survey behind the counts in the reasons, and `tools/`: the pinned tools, installed for the tests. |
@@ -20,10 +20,12 @@ A project picks one layer per axis; `base` comes first and later layers tighten 
 | Axis | Layers |
 | --- | --- |
 | runtime | `node`, `workers` (Cloudflare Workers) |
+| ui | `react` (React 19 with React Compiler 1.0) |
+| framework | `tanstack-start` (needs `react` and a runtime) |
 | style (required) | `effect` (recommended), `plain` |
-| role (required) | `service`, `library`, `cli` (each needs a runtime) |
+| role (required) | `service`, `library`, `cli` (each needs a runtime), `web-app` (needs a ui) |
 
-React, TanStack Start and the other UI layers come with the UI slice. Until then their oxlint plugins are `pending` in `toolchain.yaml`, and no layer may turn their rules on.
+The Next.js and Vue plugins are `pending` in `toolchain.yaml` until their layers exist, and no layer may turn their rules on. `testdata/fixtures/` holds a flagged file for every UI rule that is on and clean files the UI layers must pass; `TestUIFixtures` runs the pinned oxlint over them.
 
 ## What `kit check` runs
 

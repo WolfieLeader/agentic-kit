@@ -70,9 +70,9 @@ Decided, one tool per job. `kit check` fails when a refused tool's configuration
 
 | Job | Pick | Refused |
 | --- | --- | --- |
-| Lint | oxlint, with type-aware rules on (oxlint-tsgolint, or tsrs once it is installed) | ESLint, typescript-eslint, Biome, XO, TSLint |
+| Lint | oxlint, with type-aware rules on through `tsrs-lint` | ESLint, typescript-eslint, Biome, XO, TSLint, oxlint-tsgolint |
 | Format | oxfmt; for Markdown, rumdl (the Markdown kit's formatter), and oxfmt leaves `.md` alone | Prettier, Biome, dprint |
-| Type check | TypeScript 7 (`tsc`); tsrs where a project opts in for speed | TypeScript 6 and older as the checker |
+| Type check | tsrs (TypeScript 7.1 in Rust); `@effect/tsgo` adds the Effect diagnostics in the Effect style | the `typescript` package as a dependency, TypeScript 6 and older |
 | Packages | pnpm, with release age, trust policy and reviewed build scripts on | npm, Yarn and Bun lockfiles |
 | Monorepo tasks | pnpm workspaces with Turborepo | Nx, Lerna, Rush |
 

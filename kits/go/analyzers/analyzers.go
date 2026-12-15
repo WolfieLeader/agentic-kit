@@ -1,7 +1,4 @@
 // Package analyzers exports the Go static analyzers bundled into kit-vet.
-//
-// It lives in its own Go module so consumer applications do not inherit
-// golang.org/x/tools in their production module graph.
 package analyzers
 
 import (
@@ -10,18 +7,29 @@ import (
 	"golang.org/x/tools/go/analysis/passes/sqlrowserr"
 
 	"github.com/WolfieLeader/agentic-kit/kits/go/analyzers/boundedio"
+	"github.com/WolfieLeader/agentic-kit/kits/go/analyzers/connstream"
+	"github.com/WolfieLeader/agentic-kit/kits/go/analyzers/franzgo"
 	"github.com/WolfieLeader/agentic-kit/kits/go/analyzers/httpclienttimeout"
+	"github.com/WolfieLeader/agentic-kit/kits/go/analyzers/internal/typeutil"
 	"github.com/WolfieLeader/agentic-kit/kits/go/analyzers/jsonduration"
 	"github.com/WolfieLeader/agentic-kit/kits/go/analyzers/jsonv2omitempty"
 	"github.com/WolfieLeader/agentic-kit/kits/go/analyzers/mainrootctx"
 	"github.com/WolfieLeader/agentic-kit/kits/go/analyzers/pgxrowsaffected"
+	"github.com/WolfieLeader/agentic-kit/kits/go/analyzers/protojson"
 	"github.com/WolfieLeader/agentic-kit/kits/go/analyzers/secretequal"
 	"github.com/WolfieLeader/agentic-kit/kits/go/analyzers/shutdown"
 	"github.com/WolfieLeader/agentic-kit/kits/go/analyzers/slogsafe"
+	"github.com/WolfieLeader/agentic-kit/kits/go/analyzers/telemetrykeys"
 	"github.com/WolfieLeader/agentic-kit/kits/go/analyzers/testclock"
 	"github.com/WolfieLeader/agentic-kit/kits/go/analyzers/timeequal"
 	"github.com/WolfieLeader/agentic-kit/kits/go/analyzers/txscope"
+	"github.com/WolfieLeader/agentic-kit/kits/go/analyzers/unfailabletest"
+	"github.com/WolfieLeader/agentic-kit/kits/go/analyzers/wirealloc"
 )
+
+// RoleEnv names the environment variable that tells the analyzers the
+// project's role; `kit check` sets it from agentic-kit.yaml.
+const RoleEnv = typeutil.RoleEnv
 
 // All returns every analyzer run by kit-vet: upstream x/tools passes not yet
 // wired into golangci-lint's govet plus the kit's custom analyzers.
@@ -36,14 +44,20 @@ func All() []*analysis.Analyzer {
 func Custom() []*analysis.Analyzer {
 	return []*analysis.Analyzer{
 		boundedio.Analyzer,
+		connstream.Analyzer,
+		franzgo.Analyzer,
 		httpclienttimeout.Analyzer,
 		jsonduration.Analyzer,
+		protojson.Analyzer,
+		unfailabletest.Analyzer,
+		wirealloc.Analyzer,
 		jsonv2omitempty.Analyzer,
 		mainrootctx.Analyzer,
 		pgxrowsaffected.Analyzer,
 		secretequal.Analyzer,
 		shutdown.Analyzer,
 		slogsafe.Analyzer,
+		telemetrykeys.Analyzer,
 		testclock.Analyzer,
 		timeequal.Analyzer,
 		txscope.Analyzer,

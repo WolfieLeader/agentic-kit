@@ -933,6 +933,9 @@ linters:
       - gosec
       path: ^cmd/kit/check\.go$
       text: ^G204
+    - linters:
+      - nilnil
+      path: ^kits/go/analyzers/internal/typeutil/typeutil\.go$
 
 formatters:
   enable:

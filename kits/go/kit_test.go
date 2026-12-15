@@ -157,7 +157,7 @@ func TestProfilesAreValid(t *testing.T) {
 		golangciLint(t, ".", "config", "verify", "--config", ProfilePath(role))
 	}
 
-	golangciLint(t, ".", "config", "verify", "--config", ConfigFile)
+	golangciLint(t, ".", "config", "verify", "--config", filepath.Join(repoRoot, ConfigFile))
 }
 
 type finding struct {
@@ -382,7 +382,7 @@ func TestGoModIsChecked(t *testing.T) {
 // TestKitPassesItsOwnConfig lints the kit's own code with the configuration
 // rendered from its agentic-kit.yaml: the kit is a project of itself.
 func TestKitPassesItsOwnConfig(t *testing.T) {
-	for _, r := range lint(t, ConfigFile, ".", "./...") {
+	for _, r := range lint(t, filepath.Join(repoRoot, ConfigFile), ".", "./...") {
 		t.Errorf("%s: %s", r.finding, r.text)
 	}
 }

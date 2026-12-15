@@ -394,7 +394,7 @@ func TestCheckReadsWhatTheToolsRead(t *testing.T) {
 
 // only returns the steps with the given names.
 func only(names ...string) []step {
-	return slices.DeleteFunc(steps(), func(s step) bool { return !slices.Contains(names, s.name) })
+	return slices.DeleteFunc(slices.Concat(steps(), auditSteps()), func(s step) bool { return !slices.Contains(names, s.name) })
 }
 
 // TestCheckRunsTheProject covers the steps of the full run that need no
@@ -669,10 +669,10 @@ func TestHooksLeaveAnotherHookAlone(t *testing.T) {
 	}
 }
 
-// TestCheckScansDependencies runs the dependency scan, which asks the Go
-// vulnerability database: on a project with no dependency, and on one that
+// TestAuditScansDependencies runs the Go dependency scan of kit audit, which
+// asks the Go vulnerability database: on a project with no dependency, and on one that
 // calls a function with a known vulnerability (GO-2022-1059).
-func TestCheckScansDependencies(t *testing.T) {
+func TestAuditScansDependencies(t *testing.T) {
 	if os.Getenv("KIT_ONLINE") == "" {
 		t.Skip("needs the network: set KIT_ONLINE=1")
 	}

@@ -160,8 +160,8 @@ func TestSyncRefuses(t *testing.T) {
 		files map[string]string
 		want  string
 	}{
-		"no go.mod":       {map[string]string{kit.ProjectFile: usable}, "no go.mod here"},
-		"no project file": {map[string]string{"go.mod": mod}, "no agentic-kit.yaml here. Write one next to go.mod"},
+		"no go.mod":       {map[string]string{kit.ProjectFile: usable}, "has a go section and there is no go.mod next to it"},
+		"no project file": {map[string]string{"go.mod": mod}, "no agentic-kit.yaml here: run kit in the folder of the project's agentic-kit.yaml"},
 		"a project file with a mistake": {
 			map[string]string{"go.mod": mod, kit.ProjectFile: "go:\n  role: server\n"}, `role is "server"`,
 		},
@@ -292,7 +292,7 @@ func TestKitIsInSync(t *testing.T) {
 	t.Parallel()
 
 	if out, err := kitSync(t, filepath.Join("..", ".."), "-check"); err != nil || out != ".golangci.yml is up to date\n" {
-		t.Errorf("kit sync -check in kits/go: %q, %v", out, err)
+		t.Errorf("kit sync -check at the repository root: %q, %v", out, err)
 	}
 }
 

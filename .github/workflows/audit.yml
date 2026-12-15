@@ -1,0 +1,41 @@
+name: Audit
+
+# The checks that ask the network: their answer changes when a vulnerability
+# database does, so they run every day and when a dependency changes, not on
+# every pull request.
+on:
+  schedule:
+    - cron: "17 5 * * *"
+  workflow_dispatch:
+  pull_request:
+    paths:
+      - "**/go.mod"
+      - "**/go.sum"
+      - "**/pnpm-lock.yaml"
+      - .github/workflows/audit.yml
+      - cmd/kit/**
+
+permissions:
+  contents: read
+
+concurrency:
+  group: audit-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  audit:
+    name: Audit
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Install the tools
+        run: |
+          PREFIX="$RUNNER_TEMP/tools" sh tools/ubuntu.sh
+          echo "$RUNNER_TEMP/tools/bin" >> "$GITHUB_PATH"
+      - name: Build kit
+        run: go build -o "$RUNNER_TEMP/tools/bin/kit" ./cmd/kit
+      - name: Audit
+        run: kit audit

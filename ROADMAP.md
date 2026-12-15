@@ -20,14 +20,14 @@ Targets were the newest stable releases on 2026-12-10.
 | Kit | Targets | Axes and layers | Atlas |
 | --- | --- | --- | --- |
 | [Go](kits/go/README.md) | Go 1.27 (`go1.27.5`), golangci-lint 2.16 | Role: service, library, CLI. One stack for every role. | [go-lint](atlases/go-lint/README.md) |
-| TypeScript | Node 26, TypeScript 7, React 19, Astro 7, Effect 4.2, Zod 4.6 | Runtime: Node, Cloudflare Workers, Convex, Bun, browser, Expo (React Native), NitroUI (experimental). UI: React, Vue, Svelte, SolidJS, Effect UI (experimental). Framework: Astro, Next.js, TanStack Start, SvelteKit, Nuxt. Role: service, web app, mobile app, library, CLI. Style: Effect (recommended) or plain. | in progress |
-| HTML and CSS | HTML, HTMX 2, CSS, Tailwind 4 | Documents and templates; HTMX attributes; stylesheets. | in progress |
-| Markdown | Markdown, MDX | Docs, agent instruction files and skills. | in progress |
+| TypeScript | Node 26, TypeScript 7, React 19, Astro 7, Effect 4.2, Zod 4.6 | Runtime: Node, Cloudflare Workers, Convex, Bun, browser, Expo (React Native), NitroUI (experimental). UI: React, Vue, Svelte, SolidJS, Effect UI (experimental). Framework: Astro, Next.js, TanStack Start, SvelteKit, Nuxt. Role: service, web app, mobile app, library, CLI. Style: Effect (recommended) or plain. | [typescript](atlases/typescript/README.md) |
+| HTML and CSS | HTML, HTMX 2, CSS, Tailwind 4 | Documents and templates; HTMX attributes; stylesheets. | [html-css](atlases/html-css/README.md) |
+| Markdown | Markdown, MDX | Docs, agent instruction files and skills. | not needed: rumdl, lychee and the skills checks hold it |
 | SQL | PostgreSQL first | Dialect: PostgreSQL, MySQL, SQLite. Kind: migrations, queries. | not started |
-| Docker | Set by the atlas. | Dockerfiles, Compose files. | in progress |
-| Kubernetes | Set by the atlas. | Manifests, Helm charts. | in progress |
-| Terraform | Set by the atlas. | Modules, providers, plans. | in progress |
-| GitHub Actions | Set by the atlas. | Workflows, composite actions, Dependabot and Renovate configuration. | in progress |
+| Docker | Set by the atlas. | Dockerfiles, Compose files. | [docker](atlases/docker/README.md) |
+| Kubernetes | Set by the atlas. | Manifests, Helm charts. | [kubernetes](atlases/kubernetes/README.md) |
+| Terraform | Set by the atlas. | Modules, providers, plans. | [terraform](atlases/terraform/README.md) |
+| GitHub Actions | Set by the atlas. | Workflows, composite actions, Dependabot and Renovate configuration. | [github-actions](atlases/github-actions/README.md) |
 | Rust, Python, Swift, Kotlin | Set by each atlas. | Set by each atlas. | not started |
 
 SQL appears twice: as its own kit for migration and query files, and inside each language kit as rules for how code uses a database.
@@ -188,3 +188,7 @@ Nothing on this page is dropped. The order only says what is built first.
 | [Kit sync, check, fix, hooks and binary verification for Go](kits/go/README.md#use-the-kit-in-a-project) | done |
 | [Agent guard (`agent-guard`)](guard/README.md) | done |
 | [External skills catalog and `SKILL.md` validator](skills/README.md) | done |
+| Shared core: one Go module, one [`kit`](cmd/kit) that runs with or without a `go.mod`, `kit audit` for the network checks | done |
+| Shared core: `kit sync` writes the agent harness, a CI workflow and branch rules | in progress |
+| Atlases: TypeScript, Docker, Kubernetes, Terraform, GitHub Actions, HTML and CSS, picks | done |
+| Kits: TypeScript, Docker, Kubernetes, Terraform | in progress |

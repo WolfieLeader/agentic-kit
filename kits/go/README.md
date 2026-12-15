@@ -12,9 +12,10 @@ Targets Go 1.27 (`go1.27.5`) and golangci-lint v2.16.0, and nothing older.
 | `checks.yaml` | Every check inside the linters that have their own (govet, staticcheck, gocritic, gosec, modernize, testifylint, revive), on or off with the reason. |
 | `settings.yaml` | Linter settings shared by every profile. |
 | `testdata/fixtures/` | A Go module the profiles are tested on: code that must be flagged, and code that must pass. |
-| `analyzers/` | Separate Go module providing `kit-vet`: custom `go/analysis` passes and upstream `x/tools` checks omitted from `golangci-lint`. |
-| `cmd/kit` | `kit sync` renders a project's `.golangci.yml` from its `agentic-kit.yaml`. `kit check` runs every check of the project, `kit fix` applies safe mechanical fixes, `kit hooks` writes hardened git hooks, and `kit verify-binary` checks compiled Go binaries. |
-| `agentic-kit.yaml`, `.golangci.yml` | The kit's own code as a project of the kit. |
+| `analyzers/` | `kit-vet`: custom `go/analysis` passes and upstream `x/tools` checks omitted from `golangci-lint`. |
+| [`cmd/kit`](../../cmd/kit) | At the top of the repository, shared by every kit. `kit sync` renders a project's `.golangci.yml` from its `agentic-kit.yaml`. `kit check` runs every offline check of the project, `kit audit` the checks that ask the network, `kit fix` applies safe mechanical fixes, `kit hooks` writes hardened git hooks, and `kit verify-binary` checks compiled Go binaries. |
+
+The repository is one Go module, and its own `agentic-kit.yaml` and `.golangci.yml` sit at its top: the kit's code is a project of the kit.
 
 ## What the profiles enforce
 
@@ -22,7 +23,7 @@ Targets Go 1.27 (`go1.27.5`) and golangci-lint v2.16.0, and nothing older.
 - **The stack**: the standard library first (`errors`, `slices`, `log/slog`, `uuid`, `encoding/json/v2`, `net/http` routing), then one library per job (pgx with sqlc, goose, connect, franz-go, valkey-go, testify for assertions, go.uber.org/mock for mocks). The alternatives are banned, and the message names the pick.
 - **Choices**: where the pick depends on what the project runs, the project chooses. A project on a Redis server takes go-redis instead of valkey-go. It gets one of the two and the other is banned: it has both only where a written exception says so.
 - **Calls**: no `panic` outside `_test.go` files, no `os.Exit` outside `main`, no root context outside `main` and tests, no process-wide logger or HTTP client, no `time.Sleep` in tests.
-- **Security**: gosec for the code (SAST). `kit check` adds govulncheck for the dependencies (SCA) and gitleaks for secrets.
+- **Security**: gosec for the code (SAST) and gitleaks for secrets in `kit check`; govulncheck for the dependencies (SCA) in `kit audit`.
 - **Suppressions**: a `//nolint` names its linter, gives a reason and covers one line: it stands at the end of the line it is for, with nothing right under it. It may not name `depguard`, `forbidigo` or `nolintlint`: an exception to a pick is written in the project file. Linter-specific bypass comments (`//exhaustive:ignore`, `//revive:disable`), `//go:debug` directives and line directives (`//line`, `/*line`) are refused.
 - **Errors nobody can act on**: errcheck is told which calls those are (`Close` on an `io.ReadCloser` such as a response body, `Rollback` after `Commit`, a write to an `http.ResponseWriter`), each with its reason in `settings.yaml`. Any other dropped error is written `_ = f()` with a `//nolint:errcheck` and the reason.
 - **Go 1.27** in `go.mod`.
@@ -34,7 +35,7 @@ The roles differ in a few rules: a command may print and may use the local time 
 1. Add the command to the project's module as a tool. `go.mod` pins the version of the kit.
 
    ```sh
-   go get -tool github.com/WolfieLeader/agentic-kit/kits/go/cmd/kit@latest
+   go get -tool github.com/WolfieLeader/agentic-kit/cmd/kit@latest
    ```
 
 2. Write `agentic-kit.yaml` next to `go.mod`. Only `role` is required.
@@ -111,11 +112,17 @@ The class comes from a closed list, so a count means something: `go tool kit fin
 | `go mod tidy` | `go mod tidy -diff` shows a change to `go.mod` or `go.sum`. | |
 | `go generate` | Running the `//go:generate` lines changes a file that git does not ignore: what is committed is stale. The step runs the generators and leaves the new files in place. | |
 | `go test` | A failing test, or a data race: the tests run with `-race -count=1 -shuffle=on`, in the `Pacific/Chatham` time zone (12:45 or 13:45 ahead of UTC), so a test that takes local time for UTC fails on every machine. Also a package whose tests did not run because its `TestMain` returned before calling `m.Run`, which `go test` reports as ok. | |
-| `govulncheck` | A known vulnerability in code the project can reach, the files behind its `build-tags` included. It asks the Go vulnerability database. | |
 
-The Go steps read the module. The others read every file of the git repository the module is in that git does not ignore, so a project in a folder of a larger repository checks that repository's workflows and scripts too.
+`kit audit` runs the checks that ask the network. Their answer changes when a database does, so they stay out of `kit check`, which gives the same answer on every run. Run it on a schedule and when a lockfile changes.
 
-No tool gets the environment variables that turn its checks off or narrow them: `GOFLAGS` (`-run=^$` runs no test), `SHELLCHECK_OPTS`, and every `GOLANGCI_*` (but `GOLANGCI_LINT_CACHE`, which only says where the cache is), `HADOLINT_*` and `ZIZMOR_*` variable. The run does not start when `go env GOFLAGS` is not empty: the go command reads what `go env -w` wrote whenever the variable is empty, so remove it with `go env -u GOFLAGS`.
+| Step | What fails it |
+| --- | --- |
+| `govulncheck` | A known vulnerability in code the project can reach, the files behind its `build-tags` included. It asks the Go vulnerability database. |
+| `osv-scanner` | A known vulnerability in a dependency of a lockfile other than `go.mod` (`pnpm-lock.yaml`, `Cargo.lock`, `uv.lock` and the others osv-scanner reads), outside `testdata` folders. govulncheck owns Go. It asks the OSV database. |
+
+The Go steps read the module, and are skipped in a folder with no `go.mod`. The others read every file of the git repository the module is in that git does not ignore, so a project in a folder of a larger repository checks that repository's workflows and scripts too.
+
+No tool gets the environment variables that turn its checks off or narrow them: `GOFLAGS` (`-run=^$` runs no test), `SHELLCHECK_OPTS`, and every `GOLANGCI_*` (but `GOLANGCI_LINT_CACHE`, which only says where the cache is), `HADOLINT_*` and `ZIZMOR_*` variable. In a Go project the run does not start when `go env GOFLAGS` is not empty: the go command reads what `go env -w` wrote whenever the variable is empty, so remove it with `go env -u GOFLAGS`.
 
 Each tool keeps its own way to accept a finding, in a file that is reviewed: `agentic-kit.yaml` for the linters, `.gitleaksignore` for a string that is not a secret, `typos.toml` for a word, `checkmake.ini`, `.hadolint.yaml`, `zizmor.yml`, `per-file-ignores` in `.rumdl.toml`, `lint.ignore_only` in `buf.yaml`. A real secret is revoked, not ignored.
 

@@ -56,22 +56,6 @@ func (k *Kit) Files(repo fs.FS) (map[string][]byte, error) {
 
 	maps.Copy(files, fixtures)
 
-	// The kit's own code is a project of the kit.
-	own, err := fs.ReadFile(repo, dir+"/"+ProjectFile)
-	if err != nil {
-		return nil, fmt.Errorf("read the kit's own %s: %w", ProjectFile, err)
-	}
-
-	project, err := ParseProject(own)
-	if err != nil {
-		return nil, err
-	}
-
-	files[ConfigFile], err = k.Config(project)
-	if err != nil {
-		return nil, err
-	}
-
 	return files, nil
 }
 

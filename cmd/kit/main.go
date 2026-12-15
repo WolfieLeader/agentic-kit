@@ -1,20 +1,24 @@
-// Command kit keeps a project's golangci-lint configuration in step with the
-// Go kit.
+// Command kit runs the agentic-kit kits over a project.
 //
-// A project describes its use of the kit in agentic-kit.yaml, next to its
-// go.mod: its role, the choices it takes, and its exceptions. Run from that
-// folder:
+// A project describes its use of the kits in agentic-kit.yaml, one section per
+// kit: for the Go kit, next to its go.mod, its role, the choices it takes, and
+// its exceptions. The checks that are not about one language (secrets,
+// spelling, links, Markdown, skills, workflows, shell, Dockerfiles, Makefiles,
+// migrations, Protocol Buffers) read the whole repository, with or without a
+// go.mod. Run from the project's folder:
 //
 //	kit sync           writes .golangci.yml
 //	kit sync -check    fails when .golangci.yml is not what sync would write,
 //	                   when a directive goes around agentic-kit.yaml,
 //	                   or when golangci-lint skips code that agentic-kit.yaml
 //	                   does not account for
-//	kit check          runs every check of the project: sync -check, the
-//	                   linters, the tests, and the scans for secrets and for
-//	                   vulnerable dependencies
+//	kit check          runs every offline check of the project: sync -check,
+//	                   the linters, the tests, and the secret scan. It gives
+//	                   the same answer on every run
 //	kit check -fast    runs the checks that only read files
 //	kit check -quiet   prints only the steps that fail
+//	kit audit          runs the checks that ask the network: known
+//	                   vulnerabilities in the dependencies
 //	kit fix            syncs .golangci.yml and applies safe mechanical fixes
 //	kit hooks          writes git hooks: check -fast before a commit,
 //	                   commit-msg hygiene, and protected-branch + full check
@@ -42,7 +46,7 @@ import (
 	kit "github.com/WolfieLeader/agentic-kit/kits/go"
 )
 
-const usage = "usage: kit sync [-check] | kit check [-fast] [-quiet] | kit fix | kit hooks | kit findings [-classes] | kit verify-binary [-allow-cgo] [-allow-dirty] <binary>"
+const usage = "usage: kit sync [-check] | kit check [-fast] [-quiet] | kit audit [-quiet] | kit fix | kit hooks | kit findings [-classes] | kit verify-binary [-allow-cgo] [-allow-dirty] <binary>"
 
 func main() {
 	if err := run(context.Background(), os.Args[1:], ".", os.Stdout); err != nil {
@@ -71,6 +75,8 @@ func run(ctx context.Context, args []string, dir string, out io.Writer) error {
 		checkFlag = flags.Bool("check", false, "fail when "+kit.ConfigFile+" is not what sync would write")
 	case "check":
 		fastFlag = flags.Bool("fast", false, "run the checks that only read files")
+		quietFlag = flags.Bool("quiet", false, "print only the steps that fail")
+	case "audit":
 		quietFlag = flags.Bool("quiet", false, "print only the steps that fail")
 	case "findings":
 		classesFlag = flags.Bool("classes", false, "list the finding classes")
@@ -101,6 +107,8 @@ func run(ctx context.Context, args []string, dir string, out io.Writer) error {
 	switch args[0] {
 	case "check":
 		return check(ctx, dir, *fastFlag, *quietFlag, out)
+	case "audit":
+		return audit(ctx, dir, *quietFlag, out)
 	case "fix":
 		return fix(ctx, dir, out)
 	case "hooks":
@@ -122,6 +130,10 @@ func run(ctx context.Context, args []string, dir string, out io.Writer) error {
 // that go around the project file.
 func sync(root *os.Root, check bool, out io.Writer) error {
 	project, want, modulePath, err := render(root)
+	if errors.Is(err, errNoGoModule) {
+		return say(out, "no go.mod here: the Go kit has nothing to write\n")
+	}
+
 	if err != nil {
 		return err
 	}
@@ -202,25 +214,11 @@ func say(out io.Writer, format string, args ...any) error {
 }
 
 // render reads the project file and returns it with the configuration the
-// kit renders from it and the module path declared in go.mod.
+// kit renders from it and the module path declared in go.mod. Without a
+// go.mod it returns errNoGoModule.
 func render(root *os.Root) (*kit.Project, []byte, string, error) {
 	// Paths in the configuration are relative to go.mod, so both files live next to it.
-	modData, err := root.ReadFile("go.mod")
-	if err != nil {
-		return nil, nil, "", fmt.Errorf("no go.mod here: run kit in the folder of the project's go.mod (%w)", err)
-	}
-
-	source, err := root.ReadFile(kit.ProjectFile)
-	if errors.Is(err, fs.ErrNotExist) {
-		return nil, nil, "", fmt.Errorf("no %s here. Write one next to go.mod, for example:\n\ngo:\n  role: service\n\nThe roles are %s",
-			kit.ProjectFile, strings.Join(kit.Roles(), ", "))
-	}
-
-	if err != nil {
-		return nil, nil, "", fmt.Errorf("read %s: %w", kit.ProjectFile, err)
-	}
-
-	project, err := kit.ParseProject(source)
+	project, modData, err := goModule(root)
 	if err != nil {
 		return nil, nil, "", err
 	}

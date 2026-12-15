@@ -78,6 +78,47 @@ Decided, one tool per job. `kit check` fails when a refused tool's configuration
 
 Open: Tailwind class order and browser-compatibility lint, which ship today as a Prettier plugin and an ESLint plugin, both refused above. The HTML and CSS atlas settles where they run.
 
+### TypeScript kit as one package
+
+Next: a project installs the TypeScript kit as one package and extends it, and `kit sync` stops writing the project's TypeScript files. The tools allow it: oxlint 1.98 reads an `oxlint.config.ts` that extends configs imported from a package and loads plugins by package name (its `configuration_schema.json`), oxfmt 0.83 reads an `oxfmt.config.ts`, and a tsconfig extends a package path.
+
+The package, from `kits/typescript`:
+
+- The oxlint plugin: the kit's own rules in TypeScript, one file per rule, each with a test of code it must flag and code it must pass.
+- A config per layer (base, Node, Workers, Effect, React, and each role), every rule on or off with its reason in the source.
+- The tsconfig bases and the oxfmt settings.
+
+A project's whole setup:
+
+```ts
+// oxlint.config.ts
+import { defineConfig } from "oxlint";
+import { node, service } from "@agentic-kit/typescript/oxlint";
+
+export default defineConfig({ extends: [node, service] });
+```
+
+`kit check` runs the tools as it does now. The package name waits on where it is published (below).
+
+Rules to add, each decided before it is ported, and none that fits only one project:
+
+- A fetch has a deadline.
+- No real-time waits in tests, and no test that cannot fail.
+- Secrets are compared in constant time, and read from the environment only in the configuration module.
+- No RegExp built from input, no raw SQL built from input, and only safe redirects.
+- Logs are structured, and no secret reaches output.
+- No module-level state.
+- Effect: one pipe style, and errors in the error channel.
+- Drizzle: an update or delete has a where clause.
+
+The decisions text files of [#93](https://github.com/WolfieLeader/agentic-kit/pull/93) are not needed once each reason lives in the config's source. The HTML and CSS kit follows the same way.
+
+Open:
+
+- Publish to npm under a scope the owner owns, or install from GitHub (pnpm installs from git subdirectories; the exact syntax is still to confirm).
+- A rule a project turns off in its own config: leave it to review, or flag it in `kit check`.
+- Whether golangci-lint can extend a shared configuration, so the Go kit could work the same way.
+
 ## Picks
 
 A kit is opinionated about every job a project hires a dependency or a provider for: one pick per job, and the alternatives refused. The kit tells agents the pick in its agent file and enforces it where a check can: a refused dependency, import, configuration file or lockfile fails `kit check`. A project's dependency list is the picks and nothing that duplicates one.
@@ -166,14 +207,18 @@ Then, in parallel, each after its atlas:
 9. Docker, Kubernetes and Terraform kits.
 10. HTML, CSS and Markdown kits.
 
+Next:
+
+11. TypeScript kit as one package: the oxlint plugin with the kit's own rules, a config per layer, and no `kit sync` for TypeScript ([above](#typescript-kit-as-one-package)).
+
 Later:
 
-11. The second TypeScript slice: Convex, Bun, the browser, Expo, Astro, Next.js, TanStack Start, Vue with Nuxt, Svelte with SvelteKit and SolidJS; then the experimental layers, NitroUI and Effect UI.
-12. Skills and reviewer agents.
-13. Validation rules for Go and TypeScript.
-14. Atlases for serverless and workers, cloud SDKs and data stores.
-15. Project structure and the wiki.
-16. The next languages: Rust, Python, Swift, Kotlin.
+12. The second TypeScript slice: Convex, Bun, the browser, Expo, Astro, Next.js, TanStack Start, Vue with Nuxt, Svelte with SvelteKit and SolidJS; then the experimental layers, NitroUI and Effect UI.
+13. Skills and reviewer agents.
+14. Validation rules for Go and TypeScript.
+15. Atlases for serverless and workers, cloud SDKs and data stores.
+16. Project structure and the wiki.
+17. The next languages: Rust, Python, Swift, Kotlin.
 
 Nothing on this page is dropped. The order only says what is built first.
 
@@ -198,3 +243,4 @@ Nothing on this page is dropped. The order only says what is built first.
 | [TypeScript kit](kits/typescript/README.md): base, Node, Workers, Effect, React and TanStack Start | done |
 | [HTML and CSS kit](kits/html-css/README.md) | done |
 | [SQL kit](kits/sql/README.md), for PostgreSQL 18 and 19 | done |
+| [TypeScript kit as one package](#typescript-kit-as-one-package): the oxlint plugin, a config per layer, no `kit sync` for TypeScript | planned |

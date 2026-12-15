@@ -13,6 +13,10 @@ A kit is what an agent needs to write one language well, and what a person needs
 | [HTML and CSS](html-css/README.md) | stylelint, use-baseline and html-validate decided; base, Tailwind 4 and logical layers; Baseline target; fixtures, sync, check and fix |
 | [SQL](sql/README.md) | squawk decisions, goose and Drizzle checks, derived goose files, database test templates |
 
+## Where the code is
+
+Each kit's folder holds its decisions and the Go code of its steps. [`cmd/kit`](cmd/kit) is the one command that runs them: it reads `agentic-kit.yaml`, runs the steps of each kit the project uses, and holds the git hooks and the steps that read the whole repository (secrets, spelling, links, Markdown, shell, Makefiles, Protocol Buffers, sqlc, lockfiles). [`internal/step`](internal/step) holds what the steps share.
+
 ## What every kit holds
 
 1. **An atlas.** No kit is written before its atlas.

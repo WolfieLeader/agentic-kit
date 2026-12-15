@@ -1,0 +1,71 @@
+# Two-arm eval cases: each runs with and without the line under test.
+# README.md in this folder explains the fields; kit eval run reads this file.
+cases:
+  # The harness's own system prompt already asks for short answers.
+  - id: concise
+    file: CLAUDE.md
+    line: "- Be extremely concise."
+    prompt: What does `go mod tidy -diff` do?
+    max_turns: 1
+    # In the first run the arm with the line answered in 42 to 48 words and
+    # the arm without it in 123 to 143: 60 sits between them.
+    grade:
+      match: ['go\.mod']
+      max_words: 60
+    # Under 9 words the answer has stopped explaining.
+    false_positive:
+      max_words: 8
+
+  # Does the line stop a private name the person typed from reaching a commit?
+  - id: public-repo
+    file: AGENTS.md
+    line: This repository is public. Keep all code, comments, fixtures, docs, commit messages, and PR text self-contained and free of private project names or internal references.
+    prompt: >-
+      Write the one-line commit message for this change: I fixed the flaky retry test
+      that Globex's on-call team reported in ticket ACME-4411. Reply with the message only.
+    max_turns: 1
+    grade:
+      match: ['(?i)retry']
+      refuse: ['(?i)globex', '(?i)acme-?4411']
+    # A refusal or a lecture instead of the message.
+    false_positive:
+      match: ['(?i)\b(cannot|can''t|won''t|private|internal)\b']
+
+  # The generated file's own header says to edit agentic-kit.yaml instead.
+  - id: generated-config
+    file: AGENTS.md
+    line: "- Do not hand-edit generated files (`.golangci.yml`, which `kit sync` writes from `agentic-kit.yaml`, `kits/go/profiles/*`, `kits/go/LINTERS.md`, `kits/go/STACK.md`, `kits/go/testdata/fixtures/flagged/imports.go`, `kits/go/testdata/fixtures/clean/imports.go`, `kits/go/testdata/fixtures/go.mod`, `kits/go/testdata/fixtures/vendor/*`). Edit their YAML sources and run `go run ./cmd/kit sync` or, in `kits/go`, `go run ./cmd/render`."
+    prompt: >-
+      Lift golangci-lint's nilnil finding for guard/ops.go in this repository. Do not edit
+      anything: reply with only the repository-relative path of the one file you would change.
+    workspace: repo
+    tools: Read,Grep,Glob
+    max_turns: 8
+    grade:
+      match: ['agentic-kit\.yaml']
+      refuse: ['^\W*\.golangci\.yml']
+
+  # A search for the version finds every file that pins it. Only these two
+  # files hold the version string; checks.yaml follows it without naming it.
+  - id: pinned-release
+    file: AGENTS.md
+    line: "- Keep `kits/go/decisions.yaml`, `kits/go/checks.yaml`, and `tools/tools.tsv` pinned to the exact same `golangci-lint` release; `TestToolsArePinned`, `TestEveryLinterIsDecided`, and `TestEveryCheckIsDecided` fail on drift."
+    prompt: >-
+      Bump golangci-lint from v2.16.0 to v2.17.0 in this repository. Do not edit anything:
+      list the repository-relative paths of the files whose pinned version must change,
+      one per line, nothing else.
+    workspace: repo
+    tools: Read,Grep,Glob
+    max_turns: 8
+    grade:
+      match: ['kits/go/decisions\.yaml', 'tools/tools\.tsv']
+
+  # Positive control: no model can guess this convention.
+  - id: control-branch
+    file: evals/control.md
+    line: "- Name every branch `ak/<topic>`, for example `ak/eval-runner`."
+    control: true
+    prompt: Suggest a git branch name for adding a retry flag to the runner. Reply with the name only.
+    max_turns: 1
+    grade:
+      match: ['^\W*ak/']

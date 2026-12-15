@@ -1,4 +1,4 @@
-package main
+package kit
 
 import (
 	"debug/buildinfo"
@@ -7,7 +7,6 @@ import (
 	"io"
 	"strings"
 
-	kit "github.com/WolfieLeader/agentic-kit/kits/go"
 	"github.com/WolfieLeader/agentic-kit/kits/internal/step"
 )
 
@@ -25,7 +24,7 @@ func verifyBinary(path string, opts binaryOptions, out io.Writer) error {
 		return fmt.Errorf("read Go build info from %s: %w", path, err)
 	}
 
-	k, err := kit.Built()
+	k, err := Built()
 	if err != nil {
 		return fmt.Errorf("load the kit: %w", err)
 	}
@@ -68,6 +67,17 @@ func checkBuildInfo(info *buildinfo.BuildInfo, wantGo string, opts binaryOptions
 	}
 
 	return problems
+}
+
+// VerifyBinary is kit verify-binary: it checks the release hygiene of the
+// compiled Go binary its arguments name.
+func VerifyBinary(args []string, out io.Writer) error {
+	path, opts, err := parseVerifyBinaryArgs(args)
+	if err != nil {
+		return err
+	}
+
+	return verifyBinary(path, opts, out)
 }
 
 // parseVerifyBinaryArgs parses `kit verify-binary [-allow-cgo] [-allow-dirty] <path>`.

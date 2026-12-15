@@ -1,4 +1,4 @@
-package main
+package kit
 
 import (
 	"bytes"
@@ -16,7 +16,6 @@ import (
 	"strings"
 	"time"
 
-	kit "github.com/WolfieLeader/agentic-kit/kits/go"
 	"github.com/WolfieLeader/agentic-kit/kits/internal/step"
 	"go.yaml.in/yaml/v4"
 )
@@ -24,10 +23,6 @@ import (
 // toolsFile pins the binaries a repository installs, one release per row:
 // tool, version, architecture, URL, sha256 and the path inside the archive.
 const toolsFile = "tools/tools.tsv"
-
-// githubAPIURL is where kit asks GitHub: when a release was published, and
-// whether a repository is public.
-const githubAPIURL = "https://api.github.com"
 
 // goModJSON is what go mod edit -json says of go.mod (`go help mod edit`).
 type goModJSON struct {
@@ -63,24 +58,24 @@ type moduleError struct {
 	Err string `json:"Err"`
 }
 
-// releaseAge fails on a release younger than kit.ReleaseAge: of every module
+// CheckReleaseAge fails on a release younger than ReleaseAge: of every module
 // go.mod requires directly, every module that provides one of its tools, and
 // every binary tools/tools.tsv pins. The Go module proxy gives each module
 // version's time, and the GitHub API each tool's. A module go.mod replaces
 // with a folder has no release; one replaced with another module is read as
 // that module.
-func (c *checker) releaseAge(ctx context.Context) error {
-	project, err := c.project()
+func CheckReleaseAge(ctx context.Context, r *step.Repo) error {
+	project, err := readProject(r)
 	if err != nil {
 		return err
 	}
 
-	pinned, err := c.requiredModules(ctx)
+	pinned, err := requiredModules(ctx, r)
 	if err != nil {
 		return err
 	}
 
-	toolchains, github, err := c.pinnedTools()
+	toolchains, github, err := pinnedTools(r)
 	if err != nil {
 		return err
 	}
@@ -94,18 +89,18 @@ func (c *checker) releaseAge(ctx context.Context) error {
 	var releases []moduleRelease
 
 	if len(pinned) > 0 {
-		if releases, err = c.releases(ctx, pinned); err != nil {
+		if releases, err = proxyReleases(ctx, r, pinned); err != nil {
 			return err
 		}
 	}
 
 	if len(github) > 0 {
-		token, err := c.GitHubToken(ctx)
+		token, err := r.GitHubToken(ctx)
 		if err != nil {
 			return fmt.Errorf("reading when the releases %s pins were published %w", toolsFile, err)
 		}
 
-		releases = append(releases, githubReleases(ctx, githubAPIURL, token, github)...)
+		releases = append(releases, githubReleases(ctx, step.GitHubAPI, token, github)...)
 	}
 
 	return releasedBefore(releases, project.NewReleases, time.Now())
@@ -113,8 +108,8 @@ func (c *checker) releaseAge(ctx context.Context) error {
 
 // requiredModules is each module version go.mod requires directly, or that
 // provides one of its tools, as path@version.
-func (c *checker) requiredModules(ctx context.Context) ([]string, error) {
-	stdout, err := step.Output(ctx, c.Module, "go", "mod", "edit", "-json")
+func requiredModules(ctx context.Context, r *step.Repo) ([]string, error) {
+	stdout, err := step.Output(ctx, r.Module, "go", "mod", "edit", "-json")
 	if err != nil {
 		return nil, err
 	}
@@ -154,12 +149,12 @@ func (c *checker) requiredModules(ctx context.Context) ([]string, error) {
 // go command downloads, as path@version. A GitHub release is its repository
 // and tag, and so is a HashiCorp, Helm or Node.js one, which their publishers
 // release on GitHub too.
-func (c *checker) pinnedTools() (toolchains []string, github []modVersion, err error) {
-	if !slices.Contains(c.Files, toolsFile) {
+func pinnedTools(r *step.Repo) (toolchains []string, github []modVersion, err error) {
+	if !slices.Contains(r.Files, toolsFile) {
 		return nil, nil, nil
 	}
 
-	root, err := os.OpenRoot(c.Dir)
+	root, err := os.OpenRoot(r.Dir)
 	if err != nil {
 		return nil, nil, fmt.Errorf("open the repository: %w", err)
 	}
@@ -230,9 +225,9 @@ func releaseOf(download string) (toolchain string, release modVersion, ok bool) 
 	return "", modVersion{}, false
 }
 
-// releases asks the Go module proxy when each module version was published.
-func (c *checker) releases(ctx context.Context, pinned []string) ([]moduleRelease, error) {
-	stdout, err := step.Output(ctx, c.Module, "go", append([]string{"list", "-m", "-e", "-json"}, pinned...)...)
+// proxyReleases asks the Go module proxy when each module version was published.
+func proxyReleases(ctx context.Context, r *step.Repo, pinned []string) ([]moduleRelease, error) {
+	stdout, err := step.Output(ctx, r.Module, "go", append([]string{"list", "-m", "-e", "-json"}, pinned...)...)
 	if err != nil {
 		return nil, err
 	}
@@ -311,19 +306,19 @@ func githubPublished(ctx context.Context, client *http.Client, api, token string
 	return *release.PublishedAt, nil
 }
 
-// releasedBefore fails on each release younger than kit.ReleaseAge at now that
+// releasedBefore fails on each release younger than ReleaseAge at now that
 // no exception names, on an exception whose published time is not the
 // release's, and on one that names no release. An exception whose release
-// has reached kit.ReleaseAge has ended on its own: it is a note, which kit
+// has reached ReleaseAge has ended on its own: it is a note, which kit
 // sync acts on, so the audit does not fail on the day an exception ends.
-func releasedBefore(releases []moduleRelease, accepted []kit.NewRelease, now time.Time) error {
-	days := int(kit.ReleaseAge.Hours() / 24)
+func releasedBefore(releases []moduleRelease, accepted []NewRelease, now time.Time) error {
+	days := int(ReleaseAge.Hours() / 24)
 	used := make([]bool, len(accepted))
 
 	var found, ended []string
 
 	for _, r := range releases {
-		at := slices.IndexFunc(accepted, func(n kit.NewRelease) bool { return n.Module == r.Path && n.Version == r.Version })
+		at := slices.IndexFunc(accepted, func(n NewRelease) bool { return n.Module == r.Path && n.Version == r.Version })
 		if at >= 0 {
 			used[at] = true
 		}
@@ -335,24 +330,24 @@ func releasedBefore(releases []moduleRelease, accepted []kit.NewRelease, now tim
 			found = append(found, fmt.Sprintf("%s %s: the module proxy gives no release time", r.Path, r.Version))
 		case at >= 0 && !accepted[at].Published.Equal(*r.Time):
 			found = append(found, fmt.Sprintf("%s: new-releases %d says %s %s was published %s, and it was published %s: write that",
-				kit.ProjectFile, at+1, r.Path, r.Version, accepted[at].Published.UTC().Format(time.RFC3339), r.Time.UTC().Format(time.RFC3339)))
-		case now.Sub(*r.Time) >= kit.ReleaseAge:
+				ProjectFile, at+1, r.Path, r.Version, accepted[at].Published.UTC().Format(time.RFC3339), r.Time.UTC().Format(time.RFC3339)))
+		case now.Sub(*r.Time) >= ReleaseAge:
 			if at >= 0 {
 				ended = append(ended, fmt.Sprintf("%s: new-releases %d (%s %s) has ended: the release is %d days old. kit sync removes it",
-					kit.ProjectFile, at+1, r.Path, r.Version, days))
+					ProjectFile, at+1, r.Path, r.Version, days))
 			}
 		case at >= 0:
 		default:
 			found = append(found, fmt.Sprintf("%s %s was published %s, under %d days ago, and a compromised release is usually pulled within days: "+
 				"require the release before it, or list it under new-releases in %s with published: %s and the reason, such as the vulnerability it fixes",
-				r.Path, r.Version, r.Time.UTC().Format(time.RFC3339), days, kit.ProjectFile, r.Time.UTC().Format(time.RFC3339)))
+				r.Path, r.Version, r.Time.UTC().Format(time.RFC3339), days, ProjectFile, r.Time.UTC().Format(time.RFC3339)))
 		}
 	}
 
 	for i, n := range accepted {
 		if !used[i] {
 			found = append(found, fmt.Sprintf("%s: new-releases %d (%s %s) names no release that go.mod requires or %s pins: remove it",
-				kit.ProjectFile, i+1, n.Module, n.Version, toolsFile))
+				ProjectFile, i+1, n.Module, n.Version, toolsFile))
 		}
 	}
 
@@ -367,17 +362,17 @@ func releasedBefore(releases []moduleRelease, accepted []kit.NewRelease, now tim
 }
 
 // removeEnded deletes from agentic-kit.yaml each new-releases entry whose
-// release is kit.ReleaseAge old at now, going by its published time, and
+// release is ReleaseAge old at now, going by its published time, and
 // says which. It deletes the entry's lines and leaves every other line as it
 // was; a list written in flow style, on one line, is left alone.
 func removeEnded(root *os.Root, now time.Time, out io.Writer) error {
-	data, err := root.ReadFile(kit.ProjectFile)
+	data, err := root.ReadFile(ProjectFile)
 	if errors.Is(err, fs.ErrNotExist) {
 		return nil
 	}
 
 	if err != nil {
-		return fmt.Errorf("read %s: %w", kit.ProjectFile, err)
+		return fmt.Errorf("read %s: %w", ProjectFile, err)
 	}
 
 	kept, removed := withoutEnded(data, now)
@@ -385,12 +380,12 @@ func removeEnded(root *os.Root, now time.Time, out io.Writer) error {
 		return nil
 	}
 
-	if err = root.WriteFile(kit.ProjectFile, kept, 0o644); err != nil {
-		return fmt.Errorf("write %s: %w", kit.ProjectFile, err)
+	if err = root.WriteFile(ProjectFile, kept, 0o644); err != nil {
+		return fmt.Errorf("write %s: %w", ProjectFile, err)
 	}
 
 	for _, r := range removed {
-		if err = step.Say(out, "removed %s from new-releases in %s: it is %d days old\n", r, kit.ProjectFile, int(kit.ReleaseAge.Hours()/24)); err != nil {
+		if err = step.Say(out, "removed %s from new-releases in %s: it is %d days old\n", r, ProjectFile, int(ReleaseAge.Hours()/24)); err != nil {
 			return err
 		}
 	}
@@ -417,7 +412,7 @@ func withoutEnded(data []byte, now time.Time) ([]byte, []string) {
 	var removed []string
 
 	for _, item := range list.Content {
-		var r kit.NewRelease
+		var r NewRelease
 		if item.Decode(&r) != nil || r.Published.IsZero() || !r.AgedOut(now) {
 			continue
 		}

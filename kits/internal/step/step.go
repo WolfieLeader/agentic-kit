@@ -24,6 +24,10 @@ import (
 // ProjectFile is the file a project describes its use of the kits in.
 const ProjectFile = "agentic-kit.yaml"
 
+// GitHubAPI is where kit asks GitHub: when a release was published, and
+// whether a repository is public.
+const GitHubAPI = "https://api.github.com"
+
 // TestZone is the local time zone the tests run in: 12:45 or 13:45 ahead of
 // UTC, so a test that reads local time as UTC, or as whole hours, fails on
 // every machine and not only on one abroad.
@@ -242,6 +246,61 @@ func (r *Repo) ReadModule(name string) ([]byte, error) {
 	return data, root.Close()
 }
 
+// List reads the files git tracks or would add. A file that is tracked and
+// deleted from the folder is left out, and so are links, submodules and
+// repositories of their own.
+func (r *Repo) List(ctx context.Context) error {
+	tracked, err := Output(ctx, r.Dir, "git", "ls-files", "-z", "--stage")
+	if err != nil {
+		return fmt.Errorf("list the repository's files: %w", err)
+	}
+
+	untracked, err := Output(ctx, r.Dir, "git", "ls-files", "-z", "--others", "--exclude-standard")
+	if err != nil {
+		return fmt.Errorf("list the repository's files: %w", err)
+	}
+
+	root, err := os.OpenRoot(r.Dir)
+	if err != nil {
+		return fmt.Errorf("open the repository: %w", err)
+	}
+
+	r.Files = r.Files[:0]
+
+	// A submodule is an entry of mode 160000, whether its folder is checked
+	// out, empty or missing.
+	for entry := range strings.SplitSeq(strings.TrimRight(tracked, "\x00"), "\x00") {
+		if mode, name, ok := strings.Cut(entry, "\t"); ok && !strings.HasPrefix(mode, "160000 ") {
+			r.add(root, name)
+		}
+	}
+
+	// git lists a repository of its own inside the folder as one entry that
+	// ends in a slash.
+	for name := range strings.SplitSeq(strings.TrimRight(untracked, "\x00"), "\x00") {
+		if !strings.HasSuffix(name, "/") {
+			r.add(root, name)
+		}
+	}
+
+	slices.Sort(r.Files)
+	r.Files = slices.Compact(r.Files)
+
+	return root.Close()
+}
+
+// add adds a name git lists to the files when it is a regular file.
+func (r *Repo) add(root *os.Root, name string) {
+	if info, err := root.Lstat(name); err == nil && info.Mode().IsRegular() {
+		r.Files = append(r.Files, name)
+	}
+}
+
+// Indent puts a step's output under its line.
+func Indent(text string) string {
+	return "      " + strings.ReplaceAll(strings.TrimRight(text, "\n"), "\n", "\n      ")
+}
+
 // Sections reads the module's project file and the names of the sections it
 // holds. kit has checked the file before any step runs.
 func (r *Repo) Sections() ([]byte, []string, error) {
@@ -250,12 +309,19 @@ func (r *Repo) Sections() ([]byte, []string, error) {
 		return nil, nil, err
 	}
 
+	keys, err := SectionNames(data)
+
+	return data, keys, err
+}
+
+// SectionNames returns the names of the sections a project file holds.
+func SectionNames(data []byte) ([]string, error) {
 	var top map[string]yaml.Node
-	if err = yaml.Unmarshal(data, &top); err != nil {
-		return nil, nil, fmt.Errorf("parse %s: %w", ProjectFile, err)
+	if err := yaml.Unmarshal(data, &top); err != nil {
+		return nil, fmt.Errorf("parse %s: %w", ProjectFile, err)
 	}
 
-	return data, slices.Sorted(maps.Keys(top)), nil
+	return slices.Sorted(maps.Keys(top)), nil
 }
 
 // A Judge returns the problem with each line of a file, by index, that holds a

@@ -267,7 +267,7 @@ func TestOtherConfigurationsAreRead(t *testing.T) {
 		t.Fatalf("with one configuration golangci-lint reads %s", got)
 	}
 
-	if got := path("internal/cache"); got != filepath.Join("..", "..", "..", ".golangci.yml") {
+	if got := path("internal/cache"); got != filepath.Join("..", "..", ".golangci.yml") {
 		t.Errorf("in a folder without a configuration golangci-lint reads %s", got)
 	}
 

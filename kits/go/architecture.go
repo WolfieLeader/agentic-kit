@@ -1,4 +1,4 @@
-package main
+package kit
 
 import (
 	"context"
@@ -7,33 +7,32 @@ import (
 	"slices"
 	"strings"
 
-	kit "github.com/WolfieLeader/agentic-kit/kits/go"
 	"github.com/WolfieLeader/agentic-kit/kits/internal/step"
 )
 
-// architecture checks the module against the layout its project file declares,
+// Architecture checks the module against the layout its project file declares,
 // over the packages and imports go list reports with the project's tags: every
 // package sits in a declared folder and keeps its documentation in doc.go,
 // and a slice imports another slice only through an edge, which names its
 // reason. Anything else that two slices share goes through a package outside
 // both, such as the command that wires them together.
-func (c *checker) architecture(ctx context.Context) error {
-	project, err := c.project()
+func Architecture(ctx context.Context, r *step.Repo) error {
+	project, err := readProject(r)
 	if err != nil {
 		return err
 	}
 
 	layout := project.Layout
 	if layout == nil {
-		return step.Inapplicable(kit.ProjectFile + " declares no layout")
+		return step.Inapplicable(ProjectFile + " declares no layout")
 	}
 
-	tags, err := c.buildTags()
+	tags, err := buildTags(r)
 	if err != nil {
 		return err
 	}
 
-	packages, err := c.goPackages(ctx, tags)
+	packages, err := goPackages(ctx, r, tags)
 	if err != nil {
 		return err
 	}
@@ -45,10 +44,10 @@ func (c *checker) architecture(ctx context.Context) error {
 
 	var found []string
 
-	used := map[kit.Edge]bool{}
+	used := map[Edge]bool{}
 
 	for _, p := range packages {
-		if !slices.ContainsFunc(layout.Folders, func(pattern string) bool { _, ok := kit.Holds(pattern, p.Dir, false); return ok }) {
+		if !slices.ContainsFunc(layout.Folders, func(pattern string) bool { _, ok := Holds(pattern, p.Dir, false); return ok }) {
 			found = append(found, fmt.Sprintf("%s: the package is in no folder layout.folders declares: move it into one, or declare its folder", p.Dir))
 		}
 
@@ -70,7 +69,7 @@ func (c *checker) architecture(ctx context.Context) error {
 				continue
 			}
 
-			edge := slices.IndexFunc(layout.Edges, func(e kit.Edge) bool { return e.From == from && e.To == to })
+			edge := slices.IndexFunc(layout.Edges, func(e Edge) bool { return e.From == from && e.To == to })
 			if edge < 0 {
 				found = append(found, fmt.Sprintf("%s imports %s: slice %s imports slice %s only through an edge in layout.edges with the reason; "+
 					"or move what both use out of the two slices", p.Dir, dir, from, to))
@@ -78,13 +77,13 @@ func (c *checker) architecture(ctx context.Context) error {
 				continue
 			}
 
-			used[kit.Edge{From: from, To: to}] = true
+			used[Edge{From: from, To: to}] = true
 		}
 	}
 
 	for _, e := range layout.Edges {
-		if !used[kit.Edge{From: e.From, To: e.To}] {
-			found = append(found, fmt.Sprintf("%s: layout.edges lets %s import %s, and no package of it does: remove the edge", kit.ProjectFile, e.From, e.To))
+		if !used[Edge{From: e.From, To: e.To}] {
+			found = append(found, fmt.Sprintf("%s: layout.edges lets %s import %s, and no package of it does: remove the edge", ProjectFile, e.From, e.To))
 		}
 	}
 
@@ -101,7 +100,7 @@ func slice(patterns []string, dir string) string {
 	var held string
 
 	for _, pattern := range patterns {
-		if root, ok := kit.Holds(pattern, dir, true); ok && len(root) > len(held) {
+		if root, ok := Holds(pattern, dir, true); ok && len(root) > len(held) {
 			held = root
 		}
 	}

@@ -1,4 +1,4 @@
-package main
+package kit
 
 import (
 	"context"
@@ -11,7 +11,6 @@ import (
 	"slices"
 	"strings"
 
-	kit "github.com/WolfieLeader/agentic-kit/kits/go"
 	"github.com/WolfieLeader/agentic-kit/kits/internal/step"
 )
 
@@ -35,13 +34,13 @@ type deadcodePackage struct {
 	Funcs []deadcodeFunc `json:"Funcs"`
 }
 
-// deadCode fails on every function that no main package and no test reaches,
+// DeadCode fails on every function that no main package and no test reaches,
 // read with the project's tags: dead code that agents read, copy and keep
 // in step. deadcode leaves generated files out by itself. A library is
 // skipped: its exported functions are its product, and no main package of
 // its own calls them.
-func (c *checker) deadCode(ctx context.Context) error {
-	project, err := c.project()
+func DeadCode(ctx context.Context, r *step.Repo) error {
+	project, err := readProject(r)
 	if err != nil {
 		return err
 	}
@@ -53,7 +52,7 @@ func (c *checker) deadCode(ctx context.Context) error {
 	command := []string{"go", "tool", "deadcode"}
 
 	// The project's go.mod pins its deadcode; one on PATH may be another release.
-	if !c.hasGoModTool("deadcode") {
+	if !hasGoModTool(r, "deadcode") {
 		if _, err := exec.LookPath("deadcode"); err != nil {
 			return fmt.Errorf("deadcode is not installed, and dead code would go unreported: go get -tool %s", deadcodeTool)
 		}
@@ -61,14 +60,14 @@ func (c *checker) deadCode(ctx context.Context) error {
 		command = []string{"deadcode"}
 	}
 
-	tags, err := c.buildTags()
+	tags, err := buildTags(r)
 	if err != nil {
 		return err
 	}
 
 	command = append(command, "-test", "-json", "-tags="+tags, "./...")
 
-	stdout, stderr, err := step.Execute(ctx, c.Module, "", nil, command[0], command[1:]...)
+	stdout, stderr, err := step.Execute(ctx, r.Module, "", nil, command[0], command[1:]...)
 	if err != nil {
 		return step.Failure(stdout, stderr, err)
 	}
@@ -78,12 +77,12 @@ func (c *checker) deadCode(ctx context.Context) error {
 		return fmt.Errorf("read deadcode: %w", err)
 	}
 
-	return c.unreachable(project.Unreachable, packages)
+	return unreachable(r, project.Unreachable, packages)
 }
 
 // unreachable reports the dead functions the project does not keep, and
 // the exceptions that keep none.
-func (c *checker) unreachable(keep []kit.Unreachable, packages []deadcodePackage) error {
+func unreachable(r *step.Repo, keep []Unreachable, packages []deadcodePackage) error {
 	used := make([]bool, len(keep))
 
 	var found []string
@@ -105,18 +104,18 @@ func (c *checker) unreachable(keep []kit.Unreachable, packages []deadcodePackage
 			}
 
 			file := f.Position.File
-			if rel, err := filepath.Rel(c.Module, file); err == nil {
+			if rel, err := filepath.Rel(r.Module, file); err == nil {
 				file = filepath.ToSlash(rel)
 			}
 
 			found = append(found, fmt.Sprintf("%s:%d:%d: %s is called by no main package and no test: delete it, "+
-				"or list it under unreachable in %s with how it is called", file, f.Position.Line, f.Position.Col, f.Name, kit.ProjectFile))
+				"or list it under unreachable in %s with how it is called", file, f.Position.Line, f.Position.Col, f.Name, ProjectFile))
 		}
 	}
 
 	for i, u := range keep {
 		if !used[i] {
-			found = append(found, fmt.Sprintf("%s: unreachable %d (%s) matches no dead function: remove it", kit.ProjectFile, i+1, u.Func))
+			found = append(found, fmt.Sprintf("%s: unreachable %d (%s) matches no dead function: remove it", ProjectFile, i+1, u.Func))
 		}
 	}
 

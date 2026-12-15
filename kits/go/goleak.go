@@ -1,8 +1,10 @@
-package main
+package kit
 
 import (
 	"fmt"
 	"go/ast"
+
+	"github.com/WolfieLeader/agentic-kit/kits/internal/step"
 )
 
 // goleakPath is the goroutine leak detector the kit picks (picks.yaml).
@@ -14,11 +16,11 @@ const goleakPath = "go.uber.org/goleak"
 // A goroutine starts with a go statement, or with a Go method that takes one
 // function, as sync.WaitGroup and errgroup.Group have. Generated files are
 // the generator's.
-func (c *checker) leaks(packages []goPackage) ([]string, error) {
+func leaks(r *step.Repo, packages []goPackage) ([]string, error) {
 	var found []string
 
 	for _, p := range packages {
-		start, err := c.startsGoroutine(p)
+		start, err := startsGoroutine(r, p)
 		if err != nil {
 			return nil, err
 		}
@@ -27,7 +29,7 @@ func (c *checker) leaks(packages []goPackage) ([]string, error) {
 			continue
 		}
 
-		verified, err := c.verifiesLeaks(p)
+		verified, err := verifiesLeaks(r, p)
 		if err != nil {
 			return nil, err
 		}
@@ -42,9 +44,9 @@ func (c *checker) leaks(packages []goPackage) ([]string, error) {
 }
 
 // startsGoroutine returns where the package first starts a goroutine, or "".
-func (c *checker) startsGoroutine(p goPackage) (string, error) {
+func startsGoroutine(r *step.Repo, p goPackage) (string, error) {
 	for _, name := range p.sources() {
-		file, files, err := c.parseGo(p.Dir, name)
+		file, files, err := parseGo(r, p.Dir, name)
 		if err != nil {
 			return "", err
 		}
@@ -95,9 +97,9 @@ func function(arg ast.Expr) bool {
 
 // verifiesLeaks reports whether a test file the unit lane builds calls
 // goleak.VerifyTestMain.
-func (c *checker) verifiesLeaks(p goPackage) (bool, error) {
+func verifiesLeaks(r *step.Repo, p goPackage) (bool, error) {
 	for _, name := range p.testFiles() {
-		file, _, err := c.parseGo(p.Dir, name)
+		file, _, err := parseGo(r, p.Dir, name)
 		if err != nil {
 			return false, err
 		}

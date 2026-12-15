@@ -1,10 +1,12 @@
-package main
+package kit
 
 import (
 	"go/build/constraint"
 	"path"
 	"slices"
 	"strings"
+
+	"github.com/WolfieLeader/agentic-kit/kits/internal/step"
 )
 
 // laneTags are the build tags of the test lanes beside the unit lane. kit-vet's
@@ -16,7 +18,7 @@ func laneTags() []string { return []string{"integration", "e2e"} }
 // that a file named for a lane is behind its tag, and that its build line is
 // false when no lane's tag is set: a line such as `integration || linux`
 // also builds the file in the unit lane, where it runs without its services.
-func (c *checker) lanes(packages []goPackage) ([]string, error) {
+func lanes(r *step.Repo, packages []goPackage) ([]string, error) {
 	var found []string
 
 	for _, p := range packages {
@@ -27,13 +29,13 @@ func (c *checker) lanes(packages []goPackage) ([]string, error) {
 
 			rel := path.Join(p.Dir, name)
 
-			source, err := c.ReadModule(rel)
+			source, err := r.ReadModule(rel)
 			if err != nil {
 				return nil, err
 			}
 
 			exprs := readHeader(rel, source).constraints
-			tagged := slices.ContainsFunc(exprs, func(expr constraint.Expr) bool { return names(expr, laneTags()) })
+			tagged := slices.ContainsFunc(exprs, func(expr constraint.Expr) bool { return namesAny(expr, laneTags()) })
 			named := strings.HasSuffix(name, "_integration_test.go") || strings.HasSuffix(name, "_e2e_test.go")
 
 			switch {
@@ -50,8 +52,8 @@ func (c *checker) lanes(packages []goPackage) ([]string, error) {
 	return found, nil
 }
 
-// names reports whether a build constraint names one of the tags.
-func names(expr constraint.Expr, tags []string) bool {
+// namesAny reports whether a build constraint names one of the tags.
+func namesAny(expr constraint.Expr, tags []string) bool {
 	found := false
 
 	visitTags(expr, func(tag string) { found = found || slices.Contains(tags, tag) })

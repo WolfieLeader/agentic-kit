@@ -146,7 +146,7 @@ func Check(ctx context.Context, r *step.Repo) error {
 
 	for _, file := range r.Matched(func(file string) bool { return slices.Contains(hadolintFiles(), path.Base(file)) }) {
 		problems = append(problems, fmt.Errorf("%s: the Docker kit gives hadolint its settings, and hadolint run by kit check never reads this file: "+
-			"remove it, and write an exception in %s under exceptions instead", file, step.ProjectFile))
+			"remove it, and write an exception in %s under docker.exceptions instead", file, step.ProjectFile))
 	}
 
 	findings, err := runHadolint(r, ctx, d.kit, d.dockerfiles)
@@ -298,4 +298,4 @@ func runHadolint(r *step.Repo, ctx context.Context, k *Kit, files []string) ([]F
 // check directive turns BuildKit's checks off, or makes them errors, for the
 // file (frontend/dockerfile/dockerfile2llb/convert.go at v0.35.2).
 var dockerComment = step.EachLine(step.Refused(regexp.MustCompile(`(?i)^\s*#\s*(hadolint\s|check\s*=)`),
-	"hadolint or check", "agentic-kit.yaml under exceptions"))
+	"hadolint or check", "agentic-kit.yaml under docker.exceptions"))

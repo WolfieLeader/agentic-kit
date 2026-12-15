@@ -1,4 +1,4 @@
-package main
+package kit
 
 import (
 	"context"
@@ -51,8 +51,8 @@ func (p *goPackage) testFiles() []string {
 // what ./... matches, which leaves out testdata folders, folders whose name
 // begins with _ or a dot, and modules of their own. A package that does not
 // build is listed too.
-func (c *checker) goPackages(ctx context.Context, tags string) ([]goPackage, error) {
-	stdout, stderr, err := step.Execute(ctx, c.Module, "", nil, "go", "list", "-e", "-tags="+tags,
+func goPackages(ctx context.Context, r *step.Repo, tags string) ([]goPackage, error) {
+	stdout, stderr, err := step.Execute(ctx, r.Module, "", nil, "go", "list", "-e", "-tags="+tags,
 		"-json=Dir,ImportPath,GoFiles,CgoFiles,TestGoFiles,XTestGoFiles,IgnoredGoFiles,Imports,TestImports,XTestImports", "./...")
 	if err != nil {
 		return nil, step.Failure(stdout, stderr, err)
@@ -70,7 +70,7 @@ func (c *checker) goPackages(ctx context.Context, tags string) ([]goPackage, err
 			return nil, fmt.Errorf("read go list: %w", err)
 		}
 
-		rel, err := filepath.Rel(c.Module, p.Dir)
+		rel, err := filepath.Rel(r.Module, p.Dir)
 		if err != nil {
 			return nil, fmt.Errorf("read go list: %w", err)
 		}
@@ -83,10 +83,10 @@ func (c *checker) goPackages(ctx context.Context, tags string) ([]goPackage, err
 // parseGo parses a file of a listed package, relative to go.mod, and returns
 // the file set its positions are in. Positions name the file relative to
 // go.mod.
-func (c *checker) parseGo(dir, name string) (*ast.File, *token.FileSet, error) {
+func parseGo(r *step.Repo, dir, name string) (*ast.File, *token.FileSet, error) {
 	rel := filepath.ToSlash(filepath.Join(dir, name))
 
-	source, err := c.ReadModule(rel)
+	source, err := r.ReadModule(rel)
 	if err != nil {
 		return nil, nil, err
 	}

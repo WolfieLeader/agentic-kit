@@ -1,4 +1,4 @@
-package main
+package kit
 
 import (
 	"context"
@@ -9,13 +9,13 @@ import (
 	"github.com/WolfieLeader/agentic-kit/kits/internal/step"
 )
 
-// testFiles runs the checks that read how the module's tests are written: the
+// TestFiles runs the checks that read how the module's tests are written: the
 // names of the files of each lane (lanes.go), the leak check of a package
 // that starts goroutines (goleak.go), and the images and reaper of the tests
 // that start containers (containers.go). None of the project's code runs.
-func (c *checker) testFiles(ctx context.Context) error {
+func TestFiles(ctx context.Context, r *step.Repo) error {
 	// The unit lane builds the files without the project's tags.
-	unit, err := c.goPackages(ctx, "")
+	unit, err := goPackages(ctx, r, "")
 	if err != nil {
 		return err
 	}
@@ -24,12 +24,12 @@ func (c *checker) testFiles(ctx context.Context) error {
 		return step.Inapplicable("the module has no Go package")
 	}
 
-	tags, err := c.buildTags()
+	tags, err := buildTags(r)
 	if err != nil {
 		return err
 	}
 
-	every, err := c.goPackages(ctx, tags)
+	every, err := goPackages(ctx, r, tags)
 	if err != nil {
 		return err
 	}
@@ -37,9 +37,9 @@ func (c *checker) testFiles(ctx context.Context) error {
 	var found []string
 
 	for _, check := range []func() ([]string, error){
-		func() ([]string, error) { return c.lanes(unit) },
-		func() ([]string, error) { return c.leaks(unit) },
-		func() ([]string, error) { return c.containers(every) },
+		func() ([]string, error) { return lanes(r, unit) },
+		func() ([]string, error) { return leaks(r, unit) },
+		func() ([]string, error) { return containers(r, every) },
 	} {
 		more, err := check()
 		if err != nil {

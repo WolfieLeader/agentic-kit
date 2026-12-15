@@ -8,6 +8,8 @@ import (
 
 	"github.com/WolfieLeader/agentic-kit/kits/go/analyzers"
 	"github.com/WolfieLeader/agentic-kit/kits/internal/step"
+
+	kit "github.com/WolfieLeader/agentic-kit/kits/go"
 )
 
 // fakeTools puts scripts on a PATH of their own: each name runs its script.
@@ -40,7 +42,7 @@ func TestVetFailsWithoutKitVet(t *testing.T) {
 	c := &checker{Module: folder(t, map[string]string{"go.mod": "module example.com/app\n\ngo 1.27\n"})}
 
 	var nothing step.Inapplicable
-	if err := c.vet(t.Context()); err == nil || errors.As(err, &nothing) || !strings.Contains(err.Error(), "go get -tool github.com/WolfieLeader/agentic-kit/kits/go/analyzers/cmd/kit-vet") {
+	if err := kit.Vet(t.Context(), &c.Repo); err == nil || errors.As(err, &nothing) || !strings.Contains(err.Error(), "go get -tool github.com/WolfieLeader/agentic-kit/kits/go/analyzers/cmd/kit-vet") {
 		t.Errorf("vet without kit-vet = %v, want a failure that says how to add it", err)
 	}
 }
@@ -54,7 +56,7 @@ func TestVetRunsTheProjectsKitVet(t *testing.T) {
 		"agentic-kit.yaml": "go:\n  role: service\n",
 	})}
 
-	if err := c.vet(t.Context()); err != nil {
+	if err := kit.Vet(t.Context(), &c.Repo); err != nil {
 		t.Errorf("vet with kit-vet in go.mod = %v, want go tool kit-vet to run", err)
 	}
 }
@@ -72,7 +74,7 @@ func TestVetPassesTheRole(t *testing.T) {
 
 	// The fake kit-vet reads the variable by the analyzers' name, so this also
 	// fails when kit check sets another one.
-	if err := c.vet(t.Context()); err != nil {
+	if err := kit.Vet(t.Context(), &c.Repo); err != nil {
 		t.Errorf("vet = %v, want kit-vet to run with %s=cli", err, analyzers.RoleEnv)
 	}
 }

@@ -1,4 +1,4 @@
-package main
+package kit
 
 import (
 	"context"
@@ -9,7 +9,6 @@ import (
 	"slices"
 	"strings"
 
-	kit "github.com/WolfieLeader/agentic-kit/kits/go"
 	"github.com/WolfieLeader/agentic-kit/kits/internal/step"
 )
 
@@ -19,7 +18,7 @@ import (
 // goroutine dump in place of the failure.
 const testTimeout = "2m"
 
-// tests runs the tests in step.TestZone with the race detector, then every
+// Tests runs the tests in step.TestZone with the race detector, then every
 // benchmark once, so a benchmark that no longer runs fails too. It fails a
 // package whose tests did not run: one with test files in which no test,
 // example, fuzz target or benchmark ran, and one whose TestMain returned
@@ -32,8 +31,8 @@ const testTimeout = "2m"
 // inputs come from a scheduled lane: -fuzz takes one target of one package
 // per run and runs until -fuzztime ends, and kit check gives the same answer
 // every run.
-func (c *checker) tests(ctx context.Context) error {
-	project, err := c.project()
+func Tests(ctx context.Context, r *step.Repo) error {
+	project, err := readProject(r)
 	if err != nil {
 		return err
 	}
@@ -49,7 +48,7 @@ func (c *checker) tests(ctx context.Context) error {
 	}
 
 	env := "env TZ=" + step.TestZone
-	stdout, stderr, err := step.Execute(ctx, c.Module, "", nil, "go", "test", "-json", "-race", "-count=1", "-shuffle=on", timeout, "-exec", env, "./...")
+	stdout, stderr, err := step.Execute(ctx, r.Module, "", nil, "go", "test", "-json", "-race", "-count=1", "-shuffle=on", timeout, "-exec", env, "./...")
 	unit := readTests(stdout, skips)
 
 	var problems []error
@@ -57,7 +56,7 @@ func (c *checker) tests(ctx context.Context) error {
 		problems = append(problems, step.Failure(unit.text, stderr, err))
 	}
 
-	stdout, stderr, err = step.Execute(ctx, c.Module, "", nil, "go", "test", "-json", "-run=^$", "-bench=.", "-benchtime=1x", "-count=1", timeout, "-exec", env, "./...")
+	stdout, stderr, err = step.Execute(ctx, r.Module, "", nil, "go", "test", "-json", "-run=^$", "-bench=.", "-benchtime=1x", "-count=1", timeout, "-exec", env, "./...")
 	bench := readTests(stdout, skips)
 
 	if err != nil {
@@ -75,20 +74,20 @@ func (c *checker) tests(ctx context.Context) error {
 	}
 
 	for _, test := range slices.Concat(unit.skipped, bench.skipped) {
-		problems = append(problems, fmt.Errorf("%s\nThe test skipped, so it tested nothing and the run still passed: make it run, or list it under skips in %s with the reason", test, kit.ProjectFile))
+		problems = append(problems, fmt.Errorf("%s\nThe test skipped, so it tested nothing and the run still passed: make it run, or list it under skips in %s with the reason", test, ProjectFile))
 	}
 
 	return errors.Join(problems...)
 }
 
 // skipPatterns returns the patterns of the tests the project lets skip.
-func skipPatterns(skips []kit.Skip) ([]*regexp.Regexp, error) {
+func skipPatterns(skips []Skip) ([]*regexp.Regexp, error) {
 	patterns := make([]*regexp.Regexp, 0, len(skips))
 
 	for _, s := range skips {
 		re, err := regexp.Compile(s.Test)
 		if err != nil {
-			return nil, fmt.Errorf("%s: skips: %w", kit.ProjectFile, err)
+			return nil, fmt.Errorf("%s: skips: %w", ProjectFile, err)
 		}
 
 		patterns = append(patterns, re)
@@ -158,7 +157,7 @@ func readTests(stream string, skips []*regexp.Regexp) testRun {
 		case e.Action == "fail":
 			shown[key{e.Package, e.Test}] = true
 		case e.Action == "skip" && e.Test != "" && !allowed:
-			run.skipped = append(run.skipped, e.Package+" "+e.Test+":\n"+indent(said[key{e.Package, e.Test}]))
+			run.skipped = append(run.skipped, e.Package+" "+e.Test+":\n"+step.Indent(said[key{e.Package, e.Test}]))
 		case e.Action == "pass" && e.Test == "":
 			run.passed = append(run.passed, e.Package)
 		}

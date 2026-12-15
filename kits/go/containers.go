@@ -1,4 +1,4 @@
-package main
+package kit
 
 import (
 	"fmt"
@@ -10,6 +10,8 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+
+	"github.com/WolfieLeader/agentic-kit/kits/internal/step"
 )
 
 // testcontainersPath is the module of testcontainers-go, the kit's pick for
@@ -32,7 +34,7 @@ var reaperOff = regexp.MustCompile(`TESTCONTAINERS_RYUK_DISABLED["']?[ \t]*[:=,]
 // containers checks the tests that start containers. Every image is pinned by
 // digest, so each run tests the image the last one did, and nothing turns
 // the reaper off, which removes a run's containers when its tests are killed.
-func (c *checker) containers(packages []goPackage) ([]string, error) {
+func containers(r *step.Repo, packages []goPackage) ([]string, error) {
 	var found []string
 
 	for _, p := range packages {
@@ -43,7 +45,7 @@ func (c *checker) containers(packages []goPackage) ([]string, error) {
 		for _, name := range slices.Concat(p.sources(), p.testFiles()) {
 			rel := path.Join(p.Dir, name)
 
-			source, err := c.ReadModule(rel)
+			source, err := r.ReadModule(rel)
 			if err != nil {
 				return nil, err
 			}
@@ -63,12 +65,12 @@ func (c *checker) containers(packages []goPackage) ([]string, error) {
 		}
 	}
 
-	for _, name := range c.Files {
+	for _, name := range r.Files {
 		if slices.Contains(strings.Split(name, "/"), "testdata") {
 			continue
 		}
 
-		data, err := c.Read(name)
+		data, err := r.Read(name)
 		if err != nil {
 			return nil, err
 		}

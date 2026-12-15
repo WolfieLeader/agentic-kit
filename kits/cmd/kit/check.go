@@ -3,7 +3,6 @@ package main
 import (
 	"cmp"
 	"context"
-	"crypto/sha256"
 	"encoding/json/v2"
 	"errors"
 	"fmt"
@@ -29,11 +28,6 @@ import (
 	"go.yaml.in/yaml/v4"
 )
 
-// govulncheck is the release of the dependency scan the check runs. It has no
-// binary release: the go command builds it, and checks it against go.sum's
-// public record.
-const govulncheck = "golang.org/x/vuln/cmd/govulncheck@v1.10.0"
-
 // A step is one check or fix step of `kit`.
 type kitStep struct {
 	name string
@@ -47,12 +41,12 @@ type kitStep struct {
 func steps() []kitStep {
 	return []kitStep{
 		{"kit sync", true, (*checker).synced},
-		{"modules", true, (*checker).modules},
-		{"golangci-lint", true, goOnly((*checker).lint)},
-		{"kit-vet", true, goOnly((*checker).vet)},
-		{"test files", true, goOnly((*checker).testFiles)},
-		{"architecture", true, goOnly((*checker).architecture)},
-		{"deadcode", false, goOnly((*checker).deadCode)},
+		{"modules", true, repoStep(kit.Modules)},
+		{"golangci-lint", true, goOnly(kit.Lint)},
+		{"kit-vet", true, goOnly(kit.Vet)},
+		{"test files", true, goOnly(kit.TestFiles)},
+		{"architecture", true, goOnly(kit.Architecture)},
+		{"deadcode", false, goOnly(kit.DeadCode)},
 		{"typescript toolchain", true, repoStep(ts.CheckToolchain)},
 		{"oxfmt", true, repoStep(ts.Oxfmt)},
 		{"oxlint", true, repoStep(ts.Oxlint)},
@@ -84,9 +78,9 @@ func steps() []kitStep {
 		{"terraform fmt", true, repoStep(terraform.Format)},
 		{"tflint", true, repoStep(terraform.TFLint)},
 		{"terraform validate", false, repoStep(terraform.Validate)},
-		{"go mod tidy", false, goOnly((*checker).tidy)},
-		{"go generate", false, goOnly((*checker).generated)},
-		{"go test", false, goOnly((*checker).tests)},
+		{"go mod tidy", false, goOnly(kit.Tidy)},
+		{"go generate", false, goOnly(kit.Generated)},
+		{"go test", false, goOnly(kit.Tests)},
 		{"vitest", false, repoStep(ts.Vitest)},
 	}
 }
@@ -96,19 +90,19 @@ func steps() []kitStep {
 // offline and gives the same answer every run; kit audit runs these.
 func auditSteps() []kitStep {
 	return []kitStep{
-		{"govulncheck", false, goOnly((*checker).dependencies)},
+		{"govulncheck", false, goOnly(kit.Dependencies)},
 		{"osv-scanner", false, (*checker).lockfiles},
 		{"docker images", false, repoStep(docker.ScanImages)},
 		{"zizmor online", false, repoStep(actions.ZizmorOnline)},
 		{"terraform init", false, repoStep(terraform.Init)},
-		{"release age", false, goOnly((*checker).releaseAge)},
+		{"release age", false, goOnly(kit.CheckReleaseAge)},
 	}
 }
 
 func fixSteps() []kitStep {
 	return []kitStep{
 		{"kit sync", true, (*checker).syncConfig},
-		{"golangci-lint", true, goOnly((*checker).lintFix)},
+		{"golangci-lint", true, goOnly(kit.LintFix)},
 		{"oxlint", true, repoStep(ts.OxlintFix)},
 		{"oxfmt", true, repoStep(ts.OxfmtFix)},
 		{"html-css format", true, repoStep(hc.FormatFix)},
@@ -126,13 +120,13 @@ func repoStep(run func(context.Context, *step.Repo) error) func(*checker, contex
 
 // goOnly runs a step of the Go kit in a folder with a go.mod, and skips it
 // in any other.
-func goOnly(run func(*checker, context.Context) error) func(*checker, context.Context) error {
+func goOnly(run func(context.Context, *step.Repo) error) func(*checker, context.Context) error {
 	return func(c *checker, ctx context.Context) error {
 		if !c.goModule {
 			return step.Inapplicable("no go.mod here")
 		}
 
-		return run(c, ctx)
+		return run(ctx, &c.Repo)
 	}
 }
 
@@ -232,13 +226,13 @@ func (c *checker) run(ctx context.Context, chosen []kitStep, out io.Writer) erro
 			}
 		case errors.As(err, &noted):
 			if !c.quiet {
-				err = step.Say(out, "note  %s\n%s\n", s.name, indent(string(noted)))
+				err = step.Say(out, "note  %s\n%s\n", s.name, step.Indent(string(noted)))
 			} else {
 				err = nil
 			}
 		case err != nil:
 			failed = append(failed, s.name)
-			err = step.Say(out, "FAIL  %s\n%s\n", s.name, indent(err.Error()))
+			err = step.Say(out, "FAIL  %s\n%s\n", s.name, step.Indent(err.Error()))
 		case !c.quiet:
 			err = step.Say(out, "ok    %s\n", s.name)
 		}
@@ -253,10 +247,6 @@ func (c *checker) run(ctx context.Context, chosen []kitStep, out io.Writer) erro
 	}
 
 	return nil
-}
-
-func indent(text string) string {
-	return "      " + strings.ReplaceAll(strings.TrimRight(text, "\n"), "\n", "\n      ")
 }
 
 func newChecker(ctx context.Context, dir string, fast, quiet bool) (*checker, error) {
@@ -300,59 +290,9 @@ func newChecker(ctx context.Context, dir string, fast, quiet bool) (*checker, er
 		}
 	}
 
-	err = c.list(ctx)
+	err = c.List(ctx)
 
 	return c, err
-}
-
-// list reads the files git tracks or would add. A file that is tracked and
-// deleted from the folder is left out, and so are links, submodules and
-// repositories of their own.
-func (c *checker) list(ctx context.Context) error {
-	tracked, err := step.Output(ctx, c.Dir, "git", "ls-files", "-z", "--stage")
-	if err != nil {
-		return fmt.Errorf("list the repository's files: %w", err)
-	}
-
-	untracked, err := step.Output(ctx, c.Dir, "git", "ls-files", "-z", "--others", "--exclude-standard")
-	if err != nil {
-		return fmt.Errorf("list the repository's files: %w", err)
-	}
-
-	root, err := os.OpenRoot(c.Dir)
-	if err != nil {
-		return fmt.Errorf("open the repository: %w", err)
-	}
-
-	c.Files = c.Files[:0]
-
-	// A submodule is an entry of mode 160000, whether its folder is checked
-	// out, empty or missing.
-	for entry := range strings.SplitSeq(strings.TrimRight(tracked, "\x00"), "\x00") {
-		if mode, name, ok := strings.Cut(entry, "\t"); ok && !strings.HasPrefix(mode, "160000 ") {
-			c.add(root, name)
-		}
-	}
-
-	// git lists a repository of its own inside the folder as one entry that
-	// ends in a slash.
-	for name := range strings.SplitSeq(strings.TrimRight(untracked, "\x00"), "\x00") {
-		if !strings.HasSuffix(name, "/") {
-			c.add(root, name)
-		}
-	}
-
-	slices.Sort(c.Files)
-	c.Files = slices.Compact(c.Files)
-
-	return root.Close()
-}
-
-// add adds a name git lists to the files when it is a regular file.
-func (c *checker) add(root *os.Root, name string) {
-	if info, err := root.Lstat(name); err == nil && info.Mode().IsRegular() {
-		c.Files = append(c.Files, name)
-	}
 }
 
 func (c *checker) synced(ctx context.Context) error {
@@ -361,191 +301,6 @@ func (c *checker) synced(ctx context.Context) error {
 
 func (c *checker) syncConfig(ctx context.Context) error {
 	return sync(c.Module, false, io.Discard)
-}
-
-// modules finds the Go modules of the repository that no run of the checks
-// reads. The Go steps run ./... in the project's folder, and ./... leaves out
-// a folder with a go.mod of its own (`go help packages`). Such a module is a
-// project with its own agentic-kit.yaml and its own run, or test data in a
-// testdata folder, which ./... leaves out as well.
-func (c *checker) modules(context.Context) error {
-	within, err := filepath.Rel(c.Dir, c.Module)
-	if err != nil {
-		return fmt.Errorf("find the project in the repository: %w", err)
-	}
-
-	own := path.Join(filepath.ToSlash(within), "go.mod")
-
-	others := c.Matched(func(file string) bool { return path.Base(file) == "go.mod" && file != own })
-	if len(others) == 0 {
-		return step.Inapplicable("the repository has no other go.mod")
-	}
-
-	var unchecked []string
-
-	for _, file := range others {
-		folder := path.Dir(file)
-		if !slices.Contains(strings.Split(folder, "/"), "testdata") && !slices.Contains(c.Files, path.Join(folder, kit.ProjectFile)) {
-			unchecked = append(unchecked, file)
-		}
-	}
-
-	if len(unchecked) == 0 {
-		return nil
-	}
-
-	return fmt.Errorf("no run of the checks reads these modules: the Go steps stop at a folder with a go.mod of its own. "+
-		"Write an %s next to each go.mod and run kit check in its folder, or move a module that is test data into a folder named testdata.\n%s",
-		kit.ProjectFile, strings.Join(unchecked, "\n"))
-}
-
-// checkLintVersion checks that the installed golangci-lint is the release the
-// configuration was rendered for: another one has other linters and checks.
-func (c *checker) checkLintVersion(ctx context.Context) error {
-	k, err := kit.Built()
-	if err != nil {
-		return fmt.Errorf("load the kit: %w", err)
-	}
-
-	version, err := step.Output(ctx, c.Module, "golangci-lint", "version", "--short")
-	if err != nil {
-		return err
-	}
-
-	if got := "v" + strings.TrimSpace(version); got != k.Version {
-		return fmt.Errorf("golangci-lint is %s, and the kit pins %s", got, k.Version)
-	}
-
-	return nil
-}
-
-// lint runs golangci-lint, after checking its pinned version.
-func (c *checker) lint(ctx context.Context) error {
-	if err := c.checkLintVersion(ctx); err != nil {
-		return err
-	}
-
-	// golangci-lint lets one run at a time work, and a second one gives up
-	// after five seconds. With this it waits: a hook is not failed by the
-	// run an editor started.
-	return step.Tool(ctx, c.Module, "golangci-lint", "run", "--allow-serial-runners", "./...")
-}
-
-// lintFix runs golangci-lint's formatters and auto-fixers, reporting any
-// findings that require a manual fix.
-func (c *checker) lintFix(ctx context.Context) error {
-	if err := c.checkLintVersion(ctx); err != nil {
-		return err
-	}
-
-	return step.Tool(ctx, c.Module, "golangci-lint", "run", "--fix", "--allow-serial-runners", "./...")
-}
-
-// vet runs kit-vet (custom Go static analyzers + x/tools passes omitted from
-// golangci-lint's govet): the go.mod tool, or else the one on PATH. Without
-// either it fails, as every other missing tool does.
-func (c *checker) vet(ctx context.Context) error {
-	// The project's go.mod pins its kit-vet; one on PATH may be another release.
-	command := []string{"go", "tool", "kit-vet", "./..."}
-
-	if !c.hasGoModTool("kit-vet") {
-		if _, err := exec.LookPath("kit-vet"); err != nil {
-			return errors.New("kit-vet is not installed, and the kit's own analyzers would go unrun: " +
-				"go get -tool github.com/WolfieLeader/agentic-kit/kits/go/analyzers/cmd/kit-vet (kits/go/analyzers/README.md)")
-		}
-
-		command = []string{"kit-vet", "./..."}
-	}
-
-	project, err := c.project()
-	if err != nil {
-		return err
-	}
-
-	// Some analyzers skip what a role does on purpose, such as a cli that
-	// catches only SIGINT. An environment variable, not a flag: a kit-vet
-	// pinned at an older release ignores it instead of failing.
-	env := []string{roleEnv + "=" + project.Role}
-
-	// kit-vet takes -tags and does nothing with it (x/tools v0.54.0,
-	// go/analysis/internal/analysisflags/flags.go:86). The go command it
-	// loads the packages with takes the tags from GOFLAGS.
-	if len(project.Tags) > 0 {
-		env = append(env, "GOFLAGS=-tags="+strings.Join(project.Tags, ","))
-	}
-
-	stdout, stderr, err := step.Execute(ctx, c.Module, "", env, command[0], command[1:]...)
-	if err != nil {
-		return step.Failure(stdout, stderr, err)
-	}
-
-	return nil
-}
-
-// roleEnv names the variable that tells kit-vet the project's role
-// (analyzers.RoleEnv; TestVetPassesTheRole fails when the two differ).
-const roleEnv = "AGENTIC_KIT_ROLE"
-
-// buildTags returns the project's build tags, as -tags takes them.
-func (c *checker) buildTags() (string, error) {
-	project, err := c.project()
-	if err != nil {
-		return "", err
-	}
-
-	return strings.Join(project.Tags, ","), nil
-}
-
-// project reads the project's agentic-kit.yaml.
-func (c *checker) project() (*kit.Project, error) {
-	root, err := os.OpenRoot(c.Module)
-	if err != nil {
-		return nil, fmt.Errorf("open the project folder: %w", err)
-	}
-
-	project, _, _, err := render(root)
-	if err = errors.Join(err, root.Close()); err != nil {
-		return nil, err
-	}
-
-	return project, nil
-}
-
-func (c *checker) hasGoModTool(name string) bool {
-	root, err := os.OpenRoot(c.Module)
-	if err != nil {
-		return false
-	}
-
-	data, readErr := root.ReadFile("go.mod")
-	_ = root.Close()
-	if readErr != nil {
-		return false
-	}
-
-	suffix := "/" + name
-	inBlock := false
-
-	for line := range strings.Lines(string(data)) {
-		text, _, _ := strings.Cut(line, "//")
-		fields := strings.Fields(text)
-		if len(fields) == 0 {
-			continue
-		}
-
-		switch {
-		case fields[0] == "tool" && len(fields) >= 2 && fields[1] == "(":
-			inBlock = true
-		case inBlock && fields[0] == ")":
-			inBlock = false
-		case fields[0] == "tool" && len(fields) >= 2 && strings.HasSuffix(fields[1], suffix):
-			return true
-		case inBlock && strings.HasSuffix(fields[0], suffix):
-			return true
-		}
-	}
-
-	return false
 }
 
 // secrets scans what is about to be committed in the fast run, and every
@@ -1125,108 +880,6 @@ func (c *checker) protosFix(ctx context.Context) error {
 	return errors.Join(problems...)
 }
 
-func (c *checker) tidy(ctx context.Context) error {
-	return step.Tool(ctx, c.Module, "go", "mod", "tidy", "-diff")
-}
-
-// The go command takes a space or a tab after the directive.
-var generateLine = regexp.MustCompile(`(?m)^//go:generate[ \t]`)
-
-// generated runs go generate and fails when that changes a file: what is
-// committed is then not what the generators write.
-func (c *checker) generated(ctx context.Context) error {
-	before, err := c.snapshot(ctx)
-	if err != nil {
-		return err
-	}
-
-	generates := false
-	for name, file := range before {
-		generates = generates || path.Ext(name) == ".go" && file.generates
-	}
-
-	if !generates {
-		return step.Inapplicable("no file has a //go:generate line")
-	}
-
-	if err = step.Tool(ctx, c.Module, "go", "generate", "./..."); err != nil {
-		return err
-	}
-
-	after, err := c.snapshot(ctx)
-	if err != nil {
-		return err
-	}
-
-	var changed []string
-
-	for name, file := range after {
-		if old, was := before[name]; !was || old.sum != file.sum {
-			changed = append(changed, name)
-		}
-	}
-
-	for name := range before {
-		if _, still := after[name]; !still {
-			changed = append(changed, name)
-		}
-	}
-
-	if len(changed) == 0 {
-		return nil
-	}
-
-	slices.Sort(changed)
-
-	return fmt.Errorf("go generate changed these files, so what is committed is stale: review and commit them.\n%s", strings.Join(changed, "\n"))
-}
-
-// content is what the generate step remembers of a file.
-type content struct {
-	sum       [sha256.Size]byte
-	generates bool
-}
-
-// snapshot reads the project's files, by their paths relative to the module.
-func (c *checker) snapshot(ctx context.Context) (map[string]content, error) {
-	if err := c.list(ctx); err != nil {
-		return nil, err
-	}
-
-	within, err := filepath.Rel(c.Dir, c.Module)
-	if err != nil {
-		return nil, fmt.Errorf("find the project in the repository: %w", err)
-	}
-
-	root, err := os.OpenRoot(c.Module)
-	if err != nil {
-		return nil, fmt.Errorf("open the project folder: %w", err)
-	}
-
-	files := map[string]content{}
-	prefix := filepath.ToSlash(within) + "/"
-
-	for _, file := range c.Files {
-		name, inside := strings.CutPrefix(file, prefix)
-		if within == "." {
-			name, inside = file, true
-		}
-
-		if !inside {
-			continue
-		}
-
-		data, err := fs.ReadFile(root.FS(), name)
-		if err != nil {
-			return nil, errors.Join(fmt.Errorf("read %s: %w", name, err), root.Close())
-		}
-
-		files[name] = content{sum: sha256.Sum256(data), generates: generateLine.Match(data)}
-	}
-
-	return files, root.Close()
-}
-
 // osvLockfiles are the lockfiles and manifests osv-scanner v2.7.1 reads by
 // name (docs/supported_languages_and_lockfiles.md:48-62), less go.mod:
 // govulncheck owns Go, and reports only what the code can reach.
@@ -1259,15 +912,4 @@ func (c *checker) lockfiles(ctx context.Context) error {
 	}
 
 	return step.Tool(ctx, c.Dir, "osv-scanner", args...)
-}
-
-func (c *checker) dependencies(ctx context.Context) error {
-	tags, err := c.buildTags()
-	if err != nil {
-		return err
-	}
-
-	// govulncheck v1.10.0 loads the packages with the tags of its -tags
-	// (internal/scan/flags.go:44, internal/vulncheck/packages.go:201).
-	return step.Tool(ctx, c.Module, "go", "run", govulncheck, "-tags="+tags, "./...")
 }

@@ -18,6 +18,8 @@ import (
 	"time"
 
 	"github.com/WolfieLeader/agentic-kit/kits/internal/step"
+
+	kit "github.com/WolfieLeader/agentic-kit/kits/go"
 )
 
 // The files of a project that passes every check: a Go module of the library
@@ -585,7 +587,7 @@ func TestCheckFindsModulesNoRunReads(t *testing.T) {
 		t.Fatalf("read the repository: %v", err)
 	}
 
-	err = c.modules(t.Context())
+	err = kit.Modules(t.Context(), &c.Repo)
 	if err == nil {
 		t.Fatal("the modules no run reads pass")
 	}

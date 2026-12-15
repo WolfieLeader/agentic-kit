@@ -1,4 +1,4 @@
-package main
+package kit
 
 import (
 	"fmt"
@@ -10,8 +10,6 @@ import (
 	"slices"
 	"strconv"
 	"strings"
-
-	kit "github.com/WolfieLeader/agentic-kit/kits/go"
 )
 
 var (
@@ -80,7 +78,7 @@ func refuseComment(name string, comment *ast.Comment, at token.Position, last, b
 	raw, line := comment.Text, at.Line
 	if reviveDirective.MatchString(commentBody(raw)) {
 		return fmt.Sprintf("%s:%d: revive:disable skips revive without a reason: use //nolint:revive // <reason> on its line, or an exception in %s",
-			name, line, kit.ProjectFile)
+			name, line, ProjectFile)
 	}
 
 	// A line directive is a //line comment at the start of a line, or a
@@ -102,7 +100,7 @@ func refuseComment(name string, comment *ast.Comment, at token.Position, last, b
 	text := strings.TrimLeft(raw, "/ ")
 	if exhaustiveDirective.MatchString(text) {
 		return fmt.Sprintf("%s:%d: //exhaustive:ignore skips exhaustive without a reason: use //nolint:exhaustive // <reason> on its line, or an exception in %s",
-			name, line, kit.ProjectFile)
+			name, line, ProjectFile)
 	}
 
 	if !directive.MatchString(text) {
@@ -111,7 +109,7 @@ func refuseComment(name string, comment *ast.Comment, at token.Position, last, b
 
 	switch names := guarded(text); {
 	case names != "":
-		return fmt.Sprintf("%s:%d: //nolint names %s: write an exception in %s instead", name, line, names, kit.ProjectFile)
+		return fmt.Sprintf("%s:%d: //nolint names %s: write an exception in %s instead", name, line, names, ProjectFile)
 	case stretched:
 		return fmt.Sprintf("%s:%d: //nolint also covers lines %d to %d, because what begins there is right below it: "+
 			"put it at the end of the one line it is for, with nothing under it in its column", name, line, last+1, below)
@@ -208,7 +206,7 @@ func readHeader(name string, source []byte) header {
 // lints the file, or returns "".
 func (h header) unlinted(listed []string) string {
 	for _, expr := range h.constraints {
-		if why := kit.Unlinted(expr, listed); why != "" {
+		if why := Unlinted(expr, listed); why != "" {
 			return why
 		}
 	}
@@ -234,7 +232,7 @@ func guarded(text string) string {
 		switch name := strings.ToLower(strings.TrimSpace(item)); {
 		case name == "all":
 			return "every linter"
-		case slices.Contains(kit.Guarded(), name):
+		case slices.Contains(Guarded(), name):
 			names = append(names, name)
 		}
 	}

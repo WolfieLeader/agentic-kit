@@ -1,0 +1,90 @@
+package a
+
+import (
+	"bufio"
+	"bytes"
+	"encoding/binary"
+	"errors"
+	"io"
+)
+
+const maxFrame = 1 << 20
+
+var errTooLarge = errors.New("frame too large")
+
+func badBigEndian(r io.Reader, header []byte) ([]byte, error) {
+	n := binary.BigEndian.Uint32(header)
+	buf := make([]byte, n) // want "n comes from the wire and sizes an allocation with no limit"
+	_, err := io.ReadFull(r, buf)
+
+	return buf, err
+}
+
+func badVarint(r *bufio.Reader) ([]byte, error) {
+	size, err := binary.ReadUvarint(r)
+	if err != nil {
+		return nil, err
+	}
+
+	buf := make([]byte, 0, int(size)) // want "size comes from the wire"
+
+	return buf, nil
+}
+
+func badRead(r io.Reader, b *bytes.Buffer) error {
+	var length uint64
+	if err := binary.Read(r, binary.LittleEndian, &length); err != nil {
+		return err
+	}
+
+	b.Grow(int(length)) // want "length comes from the wire"
+
+	return nil
+}
+
+func goodChecked(r io.Reader, header []byte) ([]byte, error) {
+	n := binary.BigEndian.Uint32(header)
+	if n > maxFrame {
+		return nil, errTooLarge
+	}
+
+	buf := make([]byte, n)
+	_, err := io.ReadFull(r, buf)
+
+	return buf, err
+}
+
+func goodClamped(header []byte) []byte {
+	n := int(binary.LittleEndian.Uint64(header))
+	n = min(n, maxFrame)
+
+	return make([]byte, n)
+}
+
+func goodValidated(header []byte, valid func(uint32) error) ([]byte, error) {
+	n := binary.BigEndian.Uint32(header)
+	if err := valid(n); err != nil {
+		return nil, err
+	}
+
+	return make([]byte, n), nil
+}
+
+// A 16-bit length cannot ask for more than 64 KiB.
+func goodNarrow(header []byte) []byte {
+	n := binary.BigEndian.Uint16(header)
+
+	return make([]byte, n)
+}
+
+// A check after the allocation is too late.
+func badLateCheck(header []byte) ([]byte, error) {
+	n := binary.BigEndian.Uint32(header)
+	buf := make([]byte, n) // want "n comes from the wire"
+
+	if n > maxFrame {
+		return nil, errTooLarge
+	}
+
+	return buf, nil
+}

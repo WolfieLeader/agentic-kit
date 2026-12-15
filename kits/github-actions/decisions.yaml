@@ -1,0 +1,306 @@
+# Every check of the GitHub Actions kit, decided: each zizmor audit, each actionlint check and the
+# kit's own checks.
+#
+# A check is on when what it reports is a bug, a security hole, a leak, or a break of something the
+# kit's tools rely on, and when acting on a finding the way the message says is right in nearly every
+# case. When two checks report the same findings, one is on. Layout, naming and comments belong to
+# nobody.
+#
+#   name      the audit's or check's own name. testdata/zizmor-audits.txt and
+#             testdata/actionlint-checks.txt list those of the pinned releases; `sh rules.sh` writes
+#             them, and the tests fail when a name there has no decision or a decision names nothing.
+#   state     on or off.
+#   persona   zizmor only: the most cautious persona whose findings the kit keeps. regular keeps what
+#             zizmor shows by default; pedantic and auditor add the findings zizmor holds back.
+#   online    zizmor only: the audit asks the GitHub API, so it runs in `kit audit`, not `kit check`.
+#   why       one sentence of fact.
+#
+# Sources: zizmor's audits are https://github.com/zizmorcore/zizmor/blob/v1.33.1/docs/audits.md and
+# crates/zizmor/src/audit/ at that tag; actionlint's checks are
+# https://github.com/rhysd/actionlint/blob/v1.7.12/docs/checks.md and its rule_*.go files. Survey
+# figures are from atlases/github-actions/ (168 repositories, 3,204 workflows, 26 zizmor configs).
+actionlint: v1.7.12
+zizmor: v1.33.1
+
+# The settings zizmor gets for the audits that take some. Every key is written out, so none is left
+# at zizmor's default.
+zizmor-settings:
+  # Every remote action and reusable workflow is pinned to a full commit hash: a tag or a branch
+  # can be moved to other code after review, as tj-actions/changed-files was in March 2025
+  # (atlases/github-actions/incidents.md).
+  unpinned-uses:
+    policies:
+      "*": hash-pin
+  # The fewest days a Dependabot update waits; 44 of the 53 surveyed repositories with a cooldown
+  # set 7.
+  dependabot-cooldown:
+    days: 7
+  # No secret name and no advisory is exempt: a project lifts one finding in agentic-kit.yaml.
+  secrets-outside-env:
+    allow: []
+  known-vulnerable-actions:
+    allow: []
+
+zizmor-audits:
+  - name: adhoc-packages
+    state: on
+    persona: regular
+    why: "A package installed by name in a run step (npm install -g, gem install, yarn add) resolves the newest release of it and of every dependency at run time, outside any lockfile a review saw."
+  - name: anonymous-definition
+    state: off
+    why: "A workflow or action without name: runs the same; the name only labels it in GitHub's interface."
+  - name: archived-uses
+    state: on
+    persona: regular
+    why: "An action from an archived repository gets no more fixes, security fixes included."
+  - name: artipacked
+    state: on
+    persona: auditor
+    why: "actions/checkout keeps the job's token on disk unless persist-credentials is false, where a later step or an uploaded artifact can read it; the auditor persona also reports an explicit persist-credentials: true, so a job that pushes says so in agentic-kit.yaml with its reason."
+  - name: bot-conditions
+    state: on
+    persona: regular
+    why: "github.actor is the last actor on the triggering context, not who wrote the code, so a check that it names a bot such as dependabot[bot] passes for a branch an attacker wrote."
+  - name: cache-poisoning
+    state: on
+    persona: regular
+    why: "A release workflow that restores a cache builds from what an earlier, less trusted run wrote into it, and a privileged trigger with cache-mode: write lets outside code write the cache a release reads."
+  - name: concurrency-limits
+    state: on
+    persona: pedantic
+    why: "Without a concurrency group every push starts another run of the whole workflow next to the ones still running, and two deploys of one ref can race; 38.7% of surveyed workflows set one, and the audit only asks that cancel-in-progress is written down, not that it is true."
+  - name: dangerous-triggers
+    state: on
+    persona: regular
+    why: "pull_request_target and workflow_run run with write access and secrets on events an outsider starts; GitHub blocks pull_request_target by default in public repositories since 2026-12-02 (atlases/github-actions/tools.md)."
+  - name: dependabot-cooldown
+    state: on
+    persona: regular
+    why: "An update opened the day a release appears installs a hijacked release before anyone has found it; Dependabot's own default is 3 days, and 44 of 53 surveyed cooldowns are 7."
+  - name: dependabot-execution
+    state: on
+    persona: regular
+    why: "insecure-external-code-execution: allow lets a dependency's install scripts run with Dependabot's credentials while it updates the lockfile."
+  - name: excessive-permissions
+    state: on
+    persona: auditor
+    why: "A job that names no permissions gets the repository's default token, which may write; the auditor persona also reports a write permission granted to the whole workflow, so each write is given to the one job that needs it."
+  - name: forbidden-uses
+    state: off
+    why: "It reports nothing until its settings list actions to deny or allow, and the kit holds no such list: the kit's own checks name its picks."
+  - name: github-app
+    state: on
+    persona: regular
+    why: "An App token minted without naming its repositories and permissions gets every repository and permission the installation has, and skip-token-revoke keeps it valid after the job."
+  - name: github-env
+    state: on
+    persona: regular
+    why: "Writing outside data to GITHUB_ENV or GITHUB_PATH sets variables such as LD_PRELOAD or the PATH for every later step, which runs the writer's code."
+  - name: hardcoded-container-credentials
+    state: on
+    persona: regular
+    why: "A registry password written into a container or service definition is readable by anyone who can read the repository."
+  - name: impostor-commit
+    state: on
+    persona: regular
+    online: true
+    why: "A pinned hash may name a commit that exists only in a fork, which GitHub serves under the parent's name, so the pin runs code the action's owners never published."
+  - name: insecure-commands
+    state: on
+    persona: regular
+    why: "ACTIONS_ALLOW_UNSECURE_COMMANDS turns the set-env and add-path commands back on, which GitHub disabled because any log line could set variables with them (GHSA-mfwh-5m23-j46w)."
+  - name: insecure-url-scheme
+    state: off
+    why: "It reads only the repo: URLs of pre-commit configuration files, which the kit does not collect: kit hooks writes the project's git hooks."
+  - name: known-vulnerable-actions
+    state: on
+    persona: regular
+    online: true
+    why: "An action at a release with a published GitHub advisory runs the known hole; the advisory names the release that fixes it."
+  - name: misfeature
+    state: on
+    persona: regular
+    why: "At the regular persona it reports setup-python's pip-install input, which installs into the global environment outside any lockfile, and shell: cmd, which has no grammar any checker reads; the auditor persona's report of every shell GitHub does not document stays off as noise, by zizmor's own account."
+  - name: obfuscation
+    state: on
+    persona: regular
+    why: "A uses: path with . or .. parts or doubled slashes, or a no-op expression such as fromJSON(toJSON(x)), hides what runs from a reviewer and from the other audits."
+  - name: overprovisioned-secrets
+    state: on
+    persona: regular
+    why: "toJSON(secrets) hands the job every secret of the repository, not the ones it needs."
+  - name: ref-confusion
+    state: on
+    persona: regular
+    online: true
+    why: "A ref that names both a branch and a tag of the action can be switched to the branch, so the pin is not the code reviewed."
+  - name: ref-version-mismatch
+    state: on
+    persona: pedantic
+    online: true
+    why: "The version comment after a pinned hash is what readers and update bots read; a comment that names another release than the hash, or no comment at all (pedantic), hides which code runs and stops bots from refreshing it."
+  - name: secrets-inherit
+    state: on
+    persona: regular
+    why: "secrets: inherit passes every secret of the caller to the called workflow, which needs only those it declares."
+  - name: secrets-outside-env
+    state: on
+    persona: auditor
+    why: "A repository secret reaches any job of any branch a writer pushes, while an environment secret reaches only jobs its protection rules let through; zizmor shows this at the auditor persona alone since 1.24, and a reusable workflow that needs a caller's secrets is an exception in agentic-kit.yaml."
+  - name: self-hosted-runner
+    state: off
+    why: "A self-hosted runner is a project's choice of infrastructure, not a mistake, and the audit reports every one."
+  - name: self-repository
+    state: on
+    persona: regular
+    why: "uses: ./path loads whatever sits at that path in the runner's workspace, which an earlier step can change, while uses: $/path (GitHub, 2026-07-30) loads the action or workflow from the repository at the running commit with no checkout; actionlint v1.7.12 rejects $/, so the kit drops that finding (actionlint-gaps)."
+  - name: stale-action-refs
+    state: off
+    why: "It reports a pinned hash that no tag points at, which is also a fix taken before its release; the version comment, which ref-version-mismatch checks, already says what runs."
+  - name: superfluous-actions
+    state: on
+    persona: regular
+    why: "Each action it names does what a tool on GitHub's runner images already does (gh, git, rustup, docker, jq), so it adds a third party's code and runtime dependencies to the job for nothing."
+  - name: template-injection
+    state: on
+    persona: auditor
+    why: "A ${{ }} expansion inside a run script is pasted into the script before the shell reads it, so a value an attacker sets runs as code; the auditor persona reports every expansion, also ones no attacker sets such as matrix values, so the env: form is the only one agents see and copy."
+  - name: typosquat-uses
+    state: on
+    persona: regular
+    why: "An action whose owner/name is one edit away from a well-known one under another owner is how a look-alike repository gets run."
+  - name: undocumented-permissions
+    state: off
+    why: "It asks for a comment next to each permission, and a comment rule's easy fix is filler text."
+  - name: unpinned-images
+    state: on
+    persona: auditor
+    why: "A container image named by a tag can be replaced under that tag after review; the auditor persona reports any tag without a digest, not only latest."
+  - name: unpinned-tools
+    state: on
+    persona: regular
+    why: "The actions it knows (setup-trivy, 1Password's load-secrets) download the newest release of their tool unless with.version names one, so a pinned action still runs unpinned code."
+  - name: unpinned-uses
+    state: on
+    persona: regular
+    why: "A uses: by tag or branch runs whatever the ref points to on the day of the run; 80.6% of 18,623 surveyed remote uses are pinned to a hash."
+  - name: unredacted-secrets
+    state: on
+    persona: regular
+    why: "A field read out of a secret with fromJSON is a string the runner does not know is secret, so the log prints it in clear."
+  - name: unsafe-checkout
+    state: on
+    persona: regular
+    why: "allow-unsafe-pr-checkout turns off actions/checkout v7's refusal to fetch a fork's pull request code under pull_request_target and workflow_run, so that code runs with the base repository's token and secrets; zizmor documents this audit as dangerous-checkout and reports it as unsafe-checkout (dangerous_checkout.rs:33)."
+  - name: unsound-condition
+    state: on
+    persona: regular
+    why: "An if: written as a block scalar or with text around the ${{ }} is a non-empty string, which GitHub reads as true, so the step always runs."
+  - name: unsound-contains
+    state: on
+    persona: regular
+    why: "contains() with a string as its first argument matches any substring, so a push to a branch named mai passes a check meant for main."
+  - name: unsound-ternary
+    state: on
+    persona: regular
+    why: "a && b || c gives c when b is false, 0 or empty, which is not the ternary it reads as."
+  - name: use-trusted-publishing
+    state: on
+    persona: regular
+    why: "A package published with a stored registry token exposes a long-lived token to every step of the job, while trusted publishing gets a short-lived one per run over OIDC."
+
+actionlint-checks:
+  - name: action
+    state: on
+    why: "It reports a uses: in a form GitHub does not accept, an input the repository's own action does not declare or a required one left out, and, for a popular action named by tag, a wrong input or a runtime GitHub no longer runs; its data is keyed by tag, so it reads a hash-pinned remote action for its form alone (rule_action.go:375)."
+  - name: credentials
+    state: off
+    why: "zizmor's hardcoded-container-credentials reports the same findings: a password that is not an expression in a container's or a service's credentials (rule_credentials.go and hardcoded_container_credentials.rs)."
+  - name: deprecated-commands
+    state: on
+    why: "GitHub disabled set-env and add-path and deprecated set-output and save-state, so a step that prints them sets nothing on runners that refuse them."
+  - name: env-var
+    state: on
+    why: "An env: name with a character GitHub does not accept, such as a space or =, fails the workflow."
+  - name: events
+    state: on
+    why: "A misspelled event, filter or webhook type under on: never starts the workflow, and GitHub reports nothing."
+  - name: expression
+    state: on
+    why: "It type-checks every ${{ }}: a property a context does not have, a function called wrongly, a step output read before the step runs, and an untrusted input inside a script, each of which runs wrong or fails only on the run."
+  - name: glob
+    state: on
+    why: "A broken glob in branches:, tags: or paths: matches nothing, so the workflow silently never runs."
+  - name: id
+    state: on
+    why: "Two steps with one id, or an id GitHub's syntax refuses, fail the workflow; the pattern it checks is GitHub's, not a naming taste (rule_id.go)."
+  - name: if-cond
+    state: on
+    why: "An if: that mixes ${{ }} with text outside it is always true, so the step runs whatever the condition says."
+  - name: job-needs
+    state: on
+    why: "needs: naming a job that does not exist, or a cycle, fails the whole workflow before any job runs."
+  - name: matrix
+    state: on
+    why: "A duplicated matrix value runs the same job twice, and an exclude: that matches no combination excludes nothing."
+  - name: permissions
+    state: on
+    why: "A permission scope or level that does not exist, such as check: write, fails the workflow."
+  - name: pyflakes
+    state: off
+    why: "pyflakes is not one of the kit's pinned tools, and actionlint runs it only when it is on PATH, so its findings would depend on the machine; the step passes -pyflakes= to turn it off."
+  - name: runner-label
+    state: on
+    why: "A misspelled or retired runs-on label leaves the job waiting for a runner that never comes; a project names its self-hosted labels in agentic-kit.yaml."
+  - name: shell-name
+    state: on
+    why: "A shell: GitHub does not know fails the step."
+  - name: shellcheck
+    state: on
+    why: "It runs shellcheck on every run: script with the shell the step uses, which catches unquoted variables and other shell bugs; the kit's shellcheck step decides what a finding there means."
+  - name: syntax-check
+    state: on
+    why: "A key GitHub does not know, a required key left out, or a value of the wrong type fails the workflow or is ignored without a word."
+  - name: workflow-call
+    state: on
+    why: "A call to a reusable workflow with an input it does not declare, a required input left out, or an output it does not have fails only on the run."
+
+# What actionlint v1.7.12 reports about GitHub syntax newer than its release. The kit drops each
+# finding of the check whose whole message matches; each gap is open in actionlint's tracker. A test
+# runs the clean fixtures named <check>.gap-<what>.yml without these and fails once a gap matches
+# nothing there, so an actionlint release that reads the syntax retires its gap.
+#
+#   check   the actionlint check that reports it.
+#   match   a regular expression the whole message must match.
+#   why     one sentence of fact, with the GitHub docs page that documents the syntax.
+actionlint-gaps:
+  - check: action
+    match: 'specifying action "\$/[^"]*" in invalid format because ref is missing\. .*'
+    why: "uses: $/path names an action of the repository at the running commit (docs.github.com/en/actions/reference/workflows-and-actions/workflow-syntax, jobs.<job_id>.steps[*].uses); actionlint issue #711."
+  - check: workflow-call
+    match: 'reusable workflow call "\$/\.github/workflows/[^"]*" at "uses" is not following the format .*'
+    why: "uses: $/.github/workflows/<file> names a reusable workflow of the repository at the running commit (workflow-syntax, jobs.<job_id>.uses); actionlint issue #711."
+  - check: syntax-check
+    match: 'unexpected key "cache-mode" for "(workflow|job)" section\. .*'
+    why: "cache-mode sets whether a workflow or job reads or writes the dependency cache, and read or none is how a job avoids cache poisoning (workflow-syntax, cache-mode); actionlint issue #762."
+  - check: syntax-check
+    match: 'unexpected key "queue" for "concurrency" section\. .*'
+    why: "concurrency.queue lets up to 100 runs wait in a concurrency group instead of one (workflow-syntax, concurrency); actionlint issue #657."
+  - check: runner-label
+    match: 'label "ubuntu-26\.04(-arm)?" is unknown\. .*'
+    why: "ubuntu-26.04 and ubuntu-26.04-arm are GitHub-hosted runner labels (docs.github.com/en/actions/reference/runners/github-hosted-runners); actionlint issue #682."
+  - check: expression
+    match: 'property "workflow_(ref|sha|repository|file_path)" is not defined in object type \{check_run_id: .*'
+    why: "job.workflow_ref, workflow_sha, workflow_repository and workflow_file_path name the workflow file that defines the job (docs.github.com/en/actions/reference/workflows-and-actions/contexts, job context); actionlint issue #705."
+
+# The kit's own checks: what no tool above reports.
+kit-checks:
+  - name: timeout-minutes
+    state: on
+    why: "A job without timeout-minutes runs for up to 360 minutes when a step hangs, holding a runner and the pull request's status; 36.8% of 6,860 surveyed jobs set one, and no linter above checks it."
+  - name: update-bot
+    state: on
+    why: "The kit's pick for dependency update pull requests is Renovate, self-hosted and run by the project's CI, so a .github/dependabot.yml is a second bot for the same job; Dependabot alerts and security updates need no such file."
+  - name: tool-settings
+    state: on
+    why: "The kit renders actionlint's and zizmor's settings from agentic-kit.yaml and hands them to the tools, so a .github/actionlint.yaml or zizmor.yml in the repository would be a second place for exceptions that nothing reads."

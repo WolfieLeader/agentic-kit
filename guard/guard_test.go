@@ -4,6 +4,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"runtime"
 	"strconv"
 	"strings"
 	"testing"
@@ -339,10 +340,12 @@ func readTestdata(t testing.TB, name string) string {
 }
 
 // TestBounds checks that a word that expands to too much becomes unknown
-// fast, instead of using seconds and megabytes.
+// cheaply, instead of using seconds and megabytes. It counts the bytes the
+// check allocates, not the time it takes: a time limit fails on a loaded
+// machine. Within the bounds each case allocates under 2 MiB; without them,
+// 55 MiB to 865 MiB. It does not call t.Parallel, so that the parallel tests
+// wait and allocate nothing while it counts.
 func TestBounds(t *testing.T) {
-	t.Parallel()
-
 	f := newFixture(t)
 	braces := "rm -rf " + strings.Repeat("{a,b}", 16)
 	doubling := "x=x" + strings.Repeat("; x=$x$x", 25) + "; rm -rf $x"
@@ -356,11 +359,14 @@ func TestBounds(t *testing.T) {
 		{"echo " + strings.Repeat("{a,b}", 16), true},
 		{"x=x" + strings.Repeat("; x=$x$x", 25) + "; echo $x", true},
 	} {
-		start := time.Now()
-		v := f.check(t, "feat", tc.cmd)
+		var before, after runtime.MemStats
 
-		if d := time.Since(start); d > 200*time.Millisecond {
-			t.Errorf("%.40q took %v", tc.cmd, d)
+		runtime.ReadMemStats(&before)
+		v := f.check(t, "feat", tc.cmd)
+		runtime.ReadMemStats(&after)
+
+		if n := after.TotalAlloc - before.TotalAlloc; n > 16<<20 {
+			t.Errorf("%.40q allocated %d MiB", tc.cmd, n>>20)
 		}
 
 		if v.Allowed != tc.allowed {

@@ -3,8 +3,10 @@
 //
 // forbidigo catches time.Sleep in tests, but agents routinely disguise sleeps
 // as <-time.After(...), time.Tick(...), or polling time.NewTicker(...) loops.
-// Integration and end-to-end tests (marked with //go:build integration or e2e,
-// or named *_integration_test.go / *_e2e_test.go) are skipped.
+// Integration and end-to-end tests are skipped: files marked with
+// //go:build integration or e2e, files named *_integration_test.go or
+// *_e2e_test.go, and packages with a folder named integration or e2e below
+// the module root (caddytest/integration, test/e2e/apps).
 package testclock
 
 import (
@@ -63,7 +65,22 @@ func isUnitTestFile(pass *analysis.Pass, f *ast.File) bool {
 		return false
 	}
 
-	return !typeutil.HasBuildTag(f, "integration", "e2e")
+	if typeutil.HasBuildTag(f, "integration", "e2e") {
+		return false
+	}
+
+	// An external test package's path ends in _test; its folder does not.
+	path := strings.TrimSuffix(pass.Pkg.Path(), "_test")
+
+	// Only folders inside the module count: a module named example.com/e2e
+	// holds unit tests too.
+	if pass.Module != nil && pass.Module.Path != "" {
+		path = strings.TrimPrefix(strings.TrimPrefix(path, pass.Module.Path), "/")
+	}
+
+	return !slices.ContainsFunc(strings.Split(path, "/"), func(folder string) bool {
+		return folder == "integration" || folder == "e2e"
+	})
 }
 
 func checkCall(pass *analysis.Pass, call *ast.CallExpr, stack []ast.Node) {

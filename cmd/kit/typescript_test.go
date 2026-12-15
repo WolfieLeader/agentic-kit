@@ -206,11 +206,29 @@ func TestTypeScriptCheckFindsEachDefect(t *testing.T) {
 		{"floating promise", "src/later.ts", "export function later(): void {\n  Promise.reject(new Error(\"lost\"));\n}\n", []string{"oxlint"}},
 		{"files without the kit's types", "tsconfig.json", "{\n  \"extends\": \"./tsconfig.kit.json\",\n  \"files\": [\"src/add.ts\", \"src/add.test.ts\"]\n}\n", []string{"typescript toolchain"}},
 		{"second way", "src/parse.ts", "export const parseV2 = (text: string): number => Number(text);\n", []string{"oxlint"}},
+		{"date string with no offset", "src/start.ts", "export const start = new Date(\"2026-01-01T09:00\");\n", []string{"oxlint"}},
+		{"deprecated tag", "src/old.ts", "/** @deprecated Use add. */\nexport const plus = (a: number, b: number): number => a + b;\n", []string{"oxlint"}},
+		{"export named Old", "src/sum.ts", "export const sumOld = (a: number, b: number): number => a + b;\n", []string{"oxlint"}},
+		{"assertion on a constant", "src/add.test.ts", strings.Replace(base["src/add.test.ts"], "  expect(await", "  expect(1).toBe(1);\n  expect(await", 1), []string{"oxlint"}},
 		{"local time", "src/hour.ts", "export const hour = (at: Date): number => at.getHours();\n", []string{"oxlint"}},
 		{"type error", "src/count.ts", "export const count: number = \"one\";\n", []string{"type check"}},
 		{"floating Effect", "src/log.ts", "import { Effect } from \"effect\";\n\nexport const log = Effect.gen(function* () {\n  Effect.log(\"lost\");\n  yield* Effect.void;\n});\n", []string{"type check"}},
 		{"skipped test", "src/add.test.ts", strings.Replace(base["src/add.test.ts"], "test(", "test.skip(", 1), []string{"oxlint", "vitest"}},
+		{"skipped suite", "src/add.test.ts", strings.Replace(strings.Replace(base["src/add.test.ts"], "{ expect, test }", "{ describe, expect, test }", 1), "test(\"add sums\", async () => {\n  expect(await Effect.runPromise(add(1, 2))).toBe(3);\n});\n", "describe.skip(\"add\", () => {\n  test(\"sums\", async () => {\n    expect(await Effect.runPromise(add(1, 2))).toBe(3);\n  });\n});\n", 1), []string{"oxlint", "vitest"}},
+		{"test file outside the run", "vitest.config.ts", "import { defineConfig } from \"vitest/config\";\n\nexport default defineConfig({ test: { include: [\"src/**/*.test.ts\"] } });\n", []string{"vitest"}},
 		{"no tests", "src/add.test.ts", "", []string{"vitest"}},
+	}
+
+	// Files a defect adds beside its own.
+	also := map[string]map[string]string{
+		"test file outside the run": {"scripts/sum.test.ts": "import { expect, test } from \"vitest\";\n\ntest(\"sum\", () => {\n  expect([1, 2].length).toBe(2);\n});\n"},
+	}
+
+	// What a defect's step must say, where another failure could pass for it.
+	said := map[string]string{
+		"skipped suite":             "vitest skipped 1 tests",
+		"test file outside the run": "vitest ran no test of these files",
+		"no tests":                  "No test files found",
 	}
 
 	for _, tt := range tests {
@@ -227,10 +245,19 @@ func TestTypeScriptCheckFindsEachDefect(t *testing.T) {
 				write(t, dir, tt.file, tt.content)
 			}
 
+			for name, content := range also[tt.name] {
+				write(t, dir, name, content)
+			}
+
 			git(t, dir, "add", "-A")
 
-			if out, got := runTS(t, dir); !slices.Equal(got, tt.steps) {
+			out, got := runTS(t, dir)
+			if !slices.Equal(got, tt.steps) {
 				t.Errorf("failed steps: %v, want %v\n%s", got, tt.steps, out)
+			}
+
+			if !strings.Contains(out, said[tt.name]) {
+				t.Errorf("the run does not say %q:\n%s", said[tt.name], out)
 			}
 		})
 	}

@@ -30,18 +30,6 @@ func Save(root *os.Root, name string, data []byte) error {
 	return nil
 }
 
-// Discard drops an error through the blank identifier.
-func Discard(c io.Closer) {
-	_ = c.Close() // want errcheck
-}
-
-// Name asserts a type without checking.
-func Name(v any) string {
-	name := v.(string) // want forcetypeassert
-
-	return name
-}
-
 // IsEOF compares an error with ==, which misses a wrapped io.EOF.
 func IsEOF(err error) bool {
 	return err == io.EOF // want errorlint
@@ -74,15 +62,6 @@ func Both(a, b string) error {
 	}
 
 	return nil
-}
-
-// Find returns nil and no error, so every caller must check twice.
-func Find(name string) (*os.File, error) {
-	if name == "" {
-		return nil, errors.New("empty name")
-	}
-
-	return nil, nil // want nilnil
 }
 
 // Silence suppresses a linter without naming it or saying why.

@@ -26,23 +26,48 @@ Disable a single analyzer when investigating:
 kit-vet -slogsafe=false ./...
 ```
 
-## Included analyzers (14)
+`kit check` sets `AGENTIC_KIT_ROLE` to the project's role from `agentic-kit.yaml` (`service`, `library` or `cli`). An analyzer that skips what a role does on purpose reads it; `shutdown` skips a `cli`. Run by hand, set it yourself:
+
+```sh
+AGENTIC_KIT_ROLE=cli kit-vet ./...
+```
+
+## Included analyzers (20)
 
 | Analyzer | Source | What it catches |
 | --- | --- | --- |
 | `scannererr` | `golang.org/x/tools` | `bufio.Scanner` loop missing a final `sc.Err()` check. |
 | `sqlrowserr` | `golang.org/x/tools` | `sql.Rows` loop missing a final `rows.Err()` check. |
-| `boundedio` | custom | Unbounded reads of `http.Request.Body` (missing `http.MaxBytesReader`/`io.LimitReader`), `io.ReadAll(resp.Body)`, and `*gzip.Reader` (decompression bombs). |
+| `boundedio` | custom | Unbounded reads of `http.Request.Body`, `io.ReadAll(resp.Body)`, and `*gzip.Reader` (decompression bombs). The fix it names: `http.MaxBytesReader` for request bodies, which fails past the limit; elsewhere read at most n+1 bytes and fail when more than n arrive, since `io.LimitReader` alone cuts the data with no error. |
+| `connstream` | custom | `json`, `jsontext`, `gob` or `xml` decoders and `io.ReadAll` reading straight from a `net.Conn` (or `bufio.NewReader` of one): the peer decides how much is buffered. Fix: a length-prefixed frame capped at a maximum, or `io.LimitReader` for one message per connection. |
+| `franzgo` | custom | franz-go (the kit's Kafka pick): `Produce`/`TryProduce` with a nil promise, a dropped `ProduceSync` result, `Fetches` whose errors are never read, `CommitRecords` before the loop that applies the records, and `Close`/`LeaveGroup` in a partition callback or `Flush`/`ProduceSync`/`Produce` in a promise (both deadlock the client per franz-go v1.22.4's docs). Work started with `go` is skipped. |
 | `httpclienttimeout` | custom | `http.Client{}` / `new(http.Client)` / zero-value `http.Client` with missing or zero `Timeout` (clients setting a custom `Transport` are allowed unless `Timeout: 0` is explicit). |
-| `jsonduration` | custom | Exported `time.Duration` struct fields with a `json` tag missing `,format:` (fails at run time in Go 1.27 `encoding/json/v2`). |
+| `jsonduration` | custom | Exported `time.Duration` struct fields with a `json` tag missing `,format:`, in packages where a file imports `encoding/json/v2` (fails at run time there; `encoding/json` writes nanoseconds and is fine). A struct from another package is reported at the v2 `Marshal`/`Unmarshal` call that reaches it, tagged or not. |
 | `jsonv2omitempty` | custom | `json:"...,omitempty"` on `bool`, numeric, or `time.Time` fields in files importing `encoding/json/v2` (does not omit zero values; suggests `omitzero`). |
 | `mainrootctx` | custom | `context.Background()` / `context.TODO()` in `package main` outside `func main()` (closes `forbidigo`'s `main.go` allow-list loophole). |
-| `pgxrowsaffected` | custom | Discarding `pgconn.CommandTag` or `sql.Result` (`_, err := ...`) on `UPDATE`/`DELETE` SQL literals or `Update*`/`Delete*`/`Remove*`/`Revoke*`/`Archive*` methods. |
-| `secretequal` | custom | A secret compared with `==`, `!=`, `bytes.Equal` or `strings.EqualFold`, which stop at the first differing byte and leak timing (use `subtle.ConstantTimeCompare` or `hmac.Equal`). A secret is text or bytes in a name holding `secret`, `token`, `password`, `passwd`, `signature`, `hmac` or `apikey`; comparisons with constants and test files are skipped. |
-| `shutdown` | custom | `signal.Notify`/`NotifyContext` catching `SIGINT`/`os.Interrupt` without `SIGTERM`, `http.Server.Shutdown(context.Background()/TODO())`, and `http.Server.Close()` without `Shutdown`. |
+| `pgxrowsaffected` | custom | Discarding `pgconn.CommandTag` or `sql.Result` (`_, err := ...`) on `UPDATE` SQL literals or `Update*` methods. Deletes are left out: a delete that matches no row is usually the wanted, idempotent result. |
+| `protojson` | custom | A protobuf message (a type with `ProtoReflect() protoreflect.Message`) passed to `encoding/json` v1 or v2: it writes proto field names, not lowerCamelCase, and breaks oneofs, enums and well-known types. Fix: `protojson`. |
+| `secretequal` | custom | A secret compared with `==`, `!=`, `bytes.Equal` or `strings.EqualFold`, which stop at the first differing byte and leak timing (use `subtle.ConstantTimeCompare` or `hmac.Equal`). A secret is text or bytes in a name with a whole word `secret`, `token`, `password`, `passwd`, `signature`, `hmac` or `apikey` (words split at `_` and case changes: `apiToken`, `auth_token`, `APIKey`). Plurals (`formatTokens`, `maxTokens`), page cursors (`nextPageToken`, `NextToken`), labels (`secretName`, `tokenType`, `APIKeyID`), constants and test files are skipped. |
+| `shutdown` | custom | `signal.Notify`/`NotifyContext` catching `SIGINT`/`os.Interrupt` when no call in the package's non-test files catches `SIGTERM` (skipped for the `cli` role), `http.Server.Shutdown(context.Background()/TODO())`, and `http.Server.Close()` without `Shutdown`. |
 | `slogsafe` | custom | Logging raw URL strings/queries (`r.URL.String()`, `r.URL.RawQuery`, `r.URL.Query()`, `r.RequestURI`), `net/http.Header`, or structs without `slog.LogValuer`/`error`/`fmt.Stringer`. |
-| `testclock` | custom | Wall-clock sleep/ticker disguises in unit `*_test.go` (`<-time.After`, `time.Tick`, `time.NewTicker`) outside `testing/synctest` bubbles and integration/e2e tests. |
+| `telemetrykeys` | custom | An OpenTelemetry span attribute whose key names personal data or a secret (`user.email`, `card_number`, `cvv`, `password` ...), and a metric attribute or Prometheus label that holds an ID (`user_id`, `request_id`, `order_id`, `client_ip`, `email` ...). Keys are split into words at `.`, `_`, `-` and case changes; only constant keys are read. |
+| `testclock` | custom | Wall-clock sleep/ticker disguises in unit `*_test.go` (`<-time.After`, `time.Tick`, `time.NewTicker`) outside `testing/synctest` bubbles and integration/e2e tests (an `integration` or `e2e` build tag, file suffix, or folder below the module root). |
 | `timeequal` | custom | `time.Time` compared with `!=` (closes `staticcheck QF1009`'s `==`-only blind spot). |
 | `txscope` | custom | Calling an outer DB/pool/queries handle inside a transaction callback closure instead of the callback's transaction parameter. |
+| `unfailabletest` | custom | A `TestXxx` that calls nothing but conversions and `t` methods that cannot fail it (an empty test, or `var _ I = (*T)(nil)` inside a test), and an assertion that compares two constants (`assert.Equal(t, 30*time.Second, DefaultTimeout)`, or an `if` on two constants whose body only fails `t`). `unsafe` sizes and `runtime.GOOS`/`GOARCH` are left out. |
+| `wirealloc` | custom | A 32- or 64-bit length decoded with `encoding/binary` (`Uint32`, `Uint64`, `Uvarint`, `ReadUvarint`, `binary.Read`) that sizes `make` or `Grow` before it is compared with a maximum, passed to a function, or set again. |
 
 Every custom analyzer skips generated files (`ast.IsGenerated`).
+
+## Tried and left out
+
+Each was built or checked and then left out, because an agent that applies its message literally would make code worse, or because it needs a pick the kit does not have yet. The false-positive counts come from running kit-vet on caddy, pgx, go-task, redpanda-data/connect, redpanda-data/console and connect-go (and the OpenTelemetry demo's Go services) on 2026-12-15.
+
+| Check | Why it is out |
+| --- | --- |
+| `Deprecated:` declarations and `V2`/`Legacy`/`Old` twins in a service or cli ("no second way") | 7 findings, 2 right. The rest marked user-facing compatibility that outlives code callers: config fields of a deprecated component, a template function users call in their Taskfiles, and enum values for stored data formats. Deleting them breaks users. |
+| A test that runs code and asserts nothing | 6 findings, 1 right. The rest checked on purpose that code does not panic or race (`go test -race`), so an added assertion is noise. `unfailabletest` keeps the one case that was right: a test that runs no code. |
+| A secret type revealed into a log or an error | The kit has no secret type to match. It needs a pick first. |
+| A credential in a URL | The right fix depends on the other side: a partner API that takes only a query key, a presigned URL, a link in an e-mail that carries a token, a database DSN with `password=` in its query. The one hit in the projects above was a DSN. |
+| The client IP read outside one helper | The kit has no client-IP helper, and which proxy hops to trust is deployment config the code does not show. The projects above read no forwarding header outside such code. |
+| Money: a float in a money type, map-order leftovers | Needs a money pick first. |

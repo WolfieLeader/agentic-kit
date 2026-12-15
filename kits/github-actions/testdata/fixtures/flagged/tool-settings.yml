@@ -1,0 +1,4 @@
+# path: .github/zizmor.yml
+rules:
+  artipacked:
+    disable: true

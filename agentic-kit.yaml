@@ -5,6 +5,7 @@ go:
       text: ^G204
       path: ^cmd/kit/check\.go$
       why: kit check runs the project's tools. Each program is named by a constant in that file, and a file name is passed with ./ before it.
-    - linter: nilnil
-      path: ^kits/go/analyzers/internal/typeutil/typeutil\.go$
-      why: go/analysis requires Analyzer.Run to return (nil, nil) when Analyzer.ResultType is nil; returning a non-nil result fails analysis.Validate.
+    - linter: gosec
+      text: ^G204
+      path: ^evals/run\.go$
+      why: The eval runner runs git, sh for a case's grading command, and the claude CLI. The programs are named in that file or by the person who starts the run, and the arguments are flags the runner builds and cases the repository commits.

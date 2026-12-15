@@ -9,14 +9,6 @@ import (
 	"time"
 )
 
-func badSignals(ctx context.Context) {
-	ch := make(chan os.Signal, 1)
-	signal.Notify(ch, os.Interrupt) // want "without syscall.SIGTERM"
-
-	_, stop := signal.NotifyContext(ctx, syscall.SIGINT) // want "without syscall.SIGTERM"
-	stop()
-}
-
 func badShutdown(srv *http.Server) {
 	_ = srv.Shutdown(context.Background()) // want "unbounded context"
 	_ = srv.Shutdown(context.TODO())       // want "unbounded context"

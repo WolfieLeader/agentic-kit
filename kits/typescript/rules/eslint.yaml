@@ -271,10 +271,7 @@ rules:
   no-regex-spaces:
     off: 'Taste: both forms run the same, so a finding is a rewrite with no bug behind it.'
   no-restricted-exports:
-    on: [base]
-    why: 'One way to do each thing: an export named Legacy, Deprecated or V2 is a second way kept beside the first, and callers pick either. Replace the old one, or name the new one for what differs. Type exports are not checked.'
-    options:
-      restrictedNamedExportsPattern: {value: '(?:^|[a-z_])(?:Legacy|Deprecated)(?:[A-Z_]|$)|^(?:legacy|deprecated)(?:[A-Z_]|$)|[a-zA-Z\d]V[2-9]\d*$|_[vV][2-9]\d*$', why: 'Matches legacyParse, LegacyClient, createDeprecatedThing, parseV2 and fetch_v2, and leaves isIPv4, threshold and uuidV1 alone.'}
+    off: '`kit/no-second-way` owns export names, type exports and `@deprecated` too, so this rule would report its findings twice.'
   no-restricted-globals:
     on: [base]
     why: It carries the bans of the kit's layers and picks; the message of each ban names what to use.

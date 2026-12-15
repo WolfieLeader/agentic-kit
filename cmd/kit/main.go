@@ -27,6 +27,10 @@
 //	                   before a push
 //	kit findings       counts the Finding: trailers in the history, most
 //	                   repeated first; -classes lists the classes
+//	kit eval run       runs the two-arm evals of instruction lines and
+//	                   skills: it calls the model, so it is a manual lane
+//	kit eval verify    refuses an eval result that is malformed, expired,
+//	                   stale, or missing an arm
 //	kit verify-binary  verifies a built Go binary's Go version, CGO, trimpath,
 //	                   race flag, and VCS cleanliness
 package main
@@ -49,7 +53,7 @@ import (
 	hc "github.com/WolfieLeader/agentic-kit/kits/html-css"
 )
 
-const usage = "usage: kit sync [-check] | kit check [-fast] [-quiet] | kit audit [-quiet] | kit fix | kit hooks | kit findings [-classes] | kit verify-binary [-allow-cgo] [-allow-dirty] <binary>"
+const usage = "usage: kit sync [-check] | kit check [-fast] [-quiet] | kit audit [-quiet] | kit fix | kit hooks | kit findings [-classes] | kit eval run|verify | kit verify-binary [-allow-cgo] [-allow-dirty] <binary>"
 
 func main() {
 	if err := run(context.Background(), os.Args[1:], ".", os.Stdout); err != nil {
@@ -99,6 +103,8 @@ func run(ctx context.Context, args []string, dir string, out io.Writer) error {
 		return hookCommitMsg(ctx, dir, args[1])
 	case "hook-pre-push":
 		return hookPrePush(ctx, dir, os.Stdin, out)
+	case "eval":
+		return evalCommand(ctx, args[1:], dir, out)
 	default:
 		return errors.New(usage)
 	}
@@ -125,7 +131,7 @@ func run(ctx context.Context, args []string, dir string, out io.Writer) error {
 		return fmt.Errorf("open the project folder: %w", err)
 	}
 
-	return errors.Join(sync(root, *checkFlag, out), root.Close())
+	return errors.Join(sync(root, *checkFlag, out), syncTerraform(root, *checkFlag, out), root.Close())
 }
 
 // sync renders the configuration of each kit the project uses and writes
@@ -256,9 +262,10 @@ func render(root *os.Root) (*kit.Project, []byte, string, error) {
 		return nil, nil, "", fmt.Errorf("load the kit: %w", err)
 	}
 
-	config, err := k.Config(project)
+	module := parseModulePath(modData)
+	config, err := k.Config(project, module)
 
-	return project, config, parseModulePath(modData), err
+	return project, config, module, err
 }
 
 // parseModulePath returns the module path from a go.mod file, or "".

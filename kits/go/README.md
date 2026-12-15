@@ -19,7 +19,7 @@ The repository is one Go module, and its own `agentic-kit.yaml` and `.golangci.y
 
 ## What the profiles enforce
 
-- **Every linter is on or off, with a reason.** A linter is on when its findings are bugs and nearly always right, and no other linter already reports them. Two written exceptions report no bug. One holds code to the current form of the language: modernize, staticcheck's simplifications and six of its quick fixes; nothing else that only asks for another spelling is on. The other limits how hard a function is to follow: gocognit and nestif, and no other limit.
+- **Every linter is on or off, with a reason.** A linter is on when its findings are bugs and nearly always right, and no other linter already reports them. Two written exceptions report no bug. One holds code to the current form of the language: modernize, staticcheck's simplifications and six of its quick fixes; nothing else that only asks for another spelling is on. The other limits how hard a function is to follow: gocognit, at its default of 30, and no other limit.
 - **The stack**: the standard library first (`errors`, `slices`, `log/slog`, `uuid`, `encoding/json/v2`, `net/http` routing), then one library per job (pgx with sqlc, goose, connect, franz-go, valkey-go, testify for assertions, go.uber.org/mock for mocks). The alternatives are banned, and the message names the pick.
 - **Choices**: where the pick depends on what the project runs, the project chooses. A project on a Redis server takes go-redis instead of valkey-go. It gets one of the two and the other is banned: it has both only where a written exception says so.
 - **Calls**: no `panic` outside `_test.go` files, no `os.Exit` outside `main`, no root context outside `main` and tests, no process-wide logger or HTTP client, no `time.Sleep` in tests.
@@ -194,7 +194,7 @@ The kit cannot tell a narrow pattern from one that happens to cover the whole pr
 
 The check reports every problem it finds in one run. It reads what the go command builds: no `testdata` folder, and no file or folder whose name begins with `_` or a dot. It reads no suppression from a generated file or from a file that does not parse: golangci-lint takes none from them.
 
-A finding on a comment line (godoclint, godox, gocheckcompilerdirectives) has no `//nolint` form that covers that line only: a suppression inside the comment covers the declaration below it. Fix the comment, or write a `linter` exception with a `text` and a `path`.
+A finding on a comment line (godoclint, gocheckcompilerdirectives) has no `//nolint` form that covers that line only: a suppression inside the comment covers the declaration below it. Fix the comment, or write a `linter` exception with a `text` and a `path`.
 
 `kit sync` does not overwrite a `.golangci.yml` it did not write.
 

@@ -228,9 +228,10 @@ func render(root *os.Root) (*kit.Project, []byte, string, error) {
 		return nil, nil, "", fmt.Errorf("load the kit: %w", err)
 	}
 
-	config, err := k.Config(project)
+	module := parseModulePath(modData)
+	config, err := k.Config(project, module)
 
-	return project, config, parseModulePath(modData), err
+	return project, config, module, err
 }
 
 // parseModulePath returns the module path from a go.mod file, or "".

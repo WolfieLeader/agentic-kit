@@ -21,14 +21,12 @@ linters:
     - exhaustive
     - fatcontext
     - forbidigo
-    - forcetypeassert
     - gocheckcompilerdirectives
     - gochecknoinits
     - gochecksumtype
     - gocognit
     - gocritic
     - godoclint
-    - godox
     - gomoddirectives
     - gosec
     - govet
@@ -37,17 +35,14 @@ linters:
     - makezero
     - modernize
     - musttag
-    - nestif
     - nilerr
     - nilnesserr
-    - nilnil
     - noctx
     - nolintlint
     - nosprintfhostport
     - promlinter
     - protogetter
     - reassign
-    - recvcheck
     - revive
     - rowserrcheck
     - sloglint
@@ -453,7 +448,7 @@ linters:
           files:
           - $all
     errcheck:
-      check-blank: true
+      check-blank: false
       check-type-assertions: false
       exclude-functions:
       - (io.ReadCloser).Close
@@ -512,7 +507,7 @@ linters:
     gochecksumtype:
       default-signifies-exhaustive: false
     gocognit:
-      min-complexity: 20
+      min-complexity: 30
     gocritic:
       disable-all: true
       enabled-checks:
@@ -550,13 +545,14 @@ linters:
       - sprintfQuotedString
       - sqlQuery
       - syncMapLoadAndDelete
+      - truncateCmp
       - uncheckedInlineErr
       - unnecessaryDefer
       - weakCond
-    godox:
-      keywords:
-      - TODO
-      - FIXME
+    godoclint:
+      default: none
+      enable:
+      - single-pkg-doc
     gomoddirectives:
       exclude-forbidden: true
       go-debug-forbidden: true
@@ -564,6 +560,9 @@ linters:
       ignore-forbidden: true
     gosec:
       config:
+        G301: '0755'
+        G302: '0644'
+        G306: '0644'
         global:
           nosec: true
       includes:
@@ -579,7 +578,6 @@ linters:
       - G112
       - G113
       - G114
-      - G115
       - G117
       - G118
       - G119
@@ -596,7 +594,6 @@ linters:
       - G301
       - G302
       - G303
-      - G304
       - G305
       - G306
       - G307
@@ -654,7 +651,6 @@ linters:
       - nilness
       - printf
       - reflectvaluecompare
-      - shadow
       - shift
       - sigchanyzer
       - slog
@@ -718,8 +714,6 @@ linters:
       - arg-pos: 0
         name: (*go.yaml.in/yaml/v4.Loader).Load
         tag: yaml
-    nestif:
-      min-complexity: 5
     nolintlint:
       allow-unused: false
       require-explanation: true
@@ -727,9 +721,6 @@ linters:
     reassign:
       patterns:
       - .*
-    recvcheck:
-      exclusions:
-      - '*.UnmarshalJSONFrom'
     revive:
       rules:
       - name: datarace
@@ -898,8 +889,8 @@ linters:
       - require-error
       - useless-assert
     usetesting:
-      context-background: true
-      context-todo: true
+      context-background: false
+      context-todo: false
       os-chdir: true
       os-create-temp: true
       os-mkdir-temp: true
@@ -909,8 +900,10 @@ linters:
     generated: strict
     rules:
     - linters:
+      - bodyclose
       - gocognit
       - gosec
+      - noctx
       path: _test\.go$
     - linters:
       - reassign

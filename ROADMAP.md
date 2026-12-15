@@ -187,7 +187,7 @@ Nothing on this page is dropped. The order only says what is built first.
 | [Tools for agents](tools/README.md) | done |
 | [Kit sync, check, fix, hooks and binary verification for Go](kits/go/README.md#use-the-kit-in-a-project) | done |
 | [Agent guard (`agent-guard`)](guard/README.md) | done |
-| [External skills catalog](skills/README.md) | done |
+| [External skills catalog](SKILLS.md) | done |
 | Shared core: one Go module, one [`kit`](kits/cmd/kit) that runs with or without a `go.mod`, `kit audit` for the network checks | done |
 | Atlases: TypeScript, Docker, Kubernetes, Terraform, GitHub Actions, HTML and CSS, picks | done |
 | [Docker kit](kits/docker/README.md) | done |

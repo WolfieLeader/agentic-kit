@@ -1,0 +1,14 @@
+{
+  "name": "kit-test-tools",
+  "private": true,
+  "description": "The tools the HTML and CSS kit pins, installed for the tests that run them.",
+  "type": "module",
+  "dependencies": {
+    "html-validate": "11.29.0",
+    "oxfmt": "0.83.0",
+    "stylelint": "18.2.0",
+    "stylelint-plugin-use-baseline": "1.5.0",
+    "tailwindcss": "4.3.5"
+  },
+  "packageManager": "pnpm@12.29.0"
+}

@@ -1,0 +1,193 @@
+# Every rule of oxlint's vitest plugin (oxlint 1.98.0), on or off with its reason. It reads test files only.
+# The rules that are on hold one line: a test must be able to fail, and a suite must not pass by running less.
+# Counts are from testdata/survey.md.
+plugin: vitest
+tool: "oxlint"
+rules:
+  consistent-each-for:
+    off: 'Taste: both forms test the same thing, so a finding is a rewrite with no bug behind it.'
+  consistent-test-filename:
+    off: Vitest's `include` decides which files are tests; a second naming rule only disagrees with it.
+  consistent-test-it:
+    off: 'Taste: both forms test the same thing, so a finding is a rewrite with no bug behind it.'
+  consistent-vitest-vi:
+    off: 'Taste: both forms test the same thing, so a finding is a rewrite with no bug behind it.'
+  expect-expect:
+    on: [base]
+    why: A test with no assertion passes whatever the code does.
+    options:
+      additionalTestBlockFunctions: {value: ["it.effect", "it.live", "it.flakyTest", "it.prop", "it.effect.prop"], why: '`@effect/vitest` 4.2.1 registers tests through these (packages/vitest/src/index.ts), and an assertion inside one counts.'}
+  hoisted-apis-on-top:
+    on: [base]
+    why: '`vi.mock` is hoisted above the imports whatever line it is on, so one written below them reads as running later and does not.'
+  max-expects:
+    off: A size cap on tests; the kit keeps one size limit, on production code.
+  max-nested-describe:
+    off: A size cap on tests; the kit keeps one size limit, on production code.
+  no-alias-methods:
+    off: 'Taste: both forms test the same thing, so a finding is a rewrite with no bug behind it.'
+  no-commented-out-tests:
+    on: [base]
+    why: A commented-out test is a disabled test nobody sees in the report; restore it or delete it.
+  no-conditional-expect:
+    on: [base]
+    why: An `expect` inside `if` or `catch` may never run, so the test passes when the code under it changes; `expect(...).rejects` and `toThrow` assert a failure unconditionally.
+  no-conditional-in-test:
+    off: A loop or branch over a table of cases is a normal test; the rule reports 2,800 of them in the survey.
+  no-conditional-tests:
+    on: [base]
+    why: A test registered inside an `if` silently stops running when the condition changes, and the suite still passes.
+  no-disabled-tests:
+    on: [base]
+    why: A skipped test reports green while testing nothing; fix it or delete it.
+  no-duplicate-hooks:
+    on: [base]
+    why: Two `beforeEach` hooks in one block are a merge leftover, and their order decides the setup.
+  no-focused-tests:
+    on: [base]
+    why: '`.only` runs one test and skips the rest of the file, so a suite passes on a fraction of itself.'
+  no-hooks:
+    off: Hooks are how a suite shares setup; a ban moves setup into every test.
+  no-identical-title:
+    on: [base]
+    why: Two tests with one title report as one, so a failure points at the wrong test.
+  no-import-node-test:
+    on: [base]
+    why: A test written against `node:test` in a Vitest file registers nothing Vitest runs, so it never fails.
+  no-importing-vitest-globals:
+    off: The kit imports `test` and `expect` from `vitest`, because `types` is `[]` and no global is declared.
+  no-interpolation-in-snapshots:
+    on: [base]
+    why: A value interpolated into an inline snapshot is rebuilt by the test itself, so the snapshot compares the value to itself.
+  no-large-snapshots:
+    off: A size cap on tests; the kit keeps one size limit, on production code.
+  no-mocks-import:
+    on: [base]
+    why: Importing from `__mocks__` loads the mock as a real module, so the test exercises the fake.
+  no-restricted-matchers:
+    off: The kit names no matcher to refuse; a project adds its own.
+  no-restricted-vi-methods:
+    off: The kit names no `vi` method to refuse; a project adds its own.
+  no-standalone-expect:
+    on: [base]
+    why: An `expect` outside a test runs at import time or never, and its failure is not tied to a test.
+    options:
+      additionalTestBlockFunctions: {value: ["it.effect", "it.live", "it.flakyTest", "it.prop", "it.effect.prop"], why: '`@effect/vitest` 4.2.1 registers tests through these (packages/vitest/src/index.ts), and an `expect` inside one is inside a test.'}
+  no-test-prefixes:
+    off: '`vitest/no-disabled-tests` reports `xit` and `xtest`, and `fit` is a spelling of `.only`, which `vitest/no-focused-tests` reports.'
+  no-test-return-statement:
+    off: A test that returns its promise is awaited by Vitest; this is taste.
+  no-unneeded-async-expect-function:
+    off: 'Taste: both forms test the same thing, so a finding is a rewrite with no bug behind it.'
+  padding-around-after-all-blocks:
+    off: Blank lines belong to oxfmt; a padding rule made an agent commit a change that only moved spacing.
+  padding-around-after-each-blocks:
+    off: Blank lines belong to oxfmt; a padding rule made an agent commit a change that only moved spacing.
+  padding-around-all:
+    off: Blank lines belong to oxfmt; a padding rule made an agent commit a change that only moved spacing.
+  padding-around-before-all-blocks:
+    off: Blank lines belong to oxfmt; a padding rule made an agent commit a change that only moved spacing.
+  padding-around-before-each-blocks:
+    off: Blank lines belong to oxfmt; a padding rule made an agent commit a change that only moved spacing.
+  padding-around-describe-blocks:
+    off: Blank lines belong to oxfmt; a padding rule made an agent commit a change that only moved spacing.
+  padding-around-expect-groups:
+    off: Blank lines belong to oxfmt; a padding rule made an agent commit a change that only moved spacing.
+  padding-around-test-blocks:
+    off: Blank lines belong to oxfmt; a padding rule made an agent commit a change that only moved spacing.
+  prefer-called-exactly-once-with:
+    off: 'Taste: both forms test the same thing, so a finding is a rewrite with no bug behind it.'
+  prefer-called-once:
+    off: 'Taste: both forms test the same thing, so a finding is a rewrite with no bug behind it.'
+  prefer-called-times:
+    off: 'Taste: both forms test the same thing, so a finding is a rewrite with no bug behind it.'
+  prefer-called-with:
+    off: 'Taste: both forms test the same thing, so a finding is a rewrite with no bug behind it.'
+  prefer-comparison-matcher:
+    off: 'Taste: both forms test the same thing, so a finding is a rewrite with no bug behind it.'
+  prefer-describe-function-title:
+    off: 'Taste: both forms test the same thing, so a finding is a rewrite with no bug behind it.'
+  prefer-each:
+    off: 'Taste: both forms test the same thing, so a finding is a rewrite with no bug behind it.'
+  prefer-equality-matcher:
+    off: 'Taste: both forms test the same thing, so a finding is a rewrite with no bug behind it.'
+  prefer-expect-assertions:
+    off: It wants `expect.assertions(n)` in every test, 17,000 findings in the survey; `no-conditional-expect` covers the tests whose assertions may not run.
+  prefer-expect-resolves:
+    off: 'Taste: both forms test the same thing, so a finding is a rewrite with no bug behind it.'
+  prefer-expect-type-of:
+    off: Its fix replaces a run-time `typeof` check with a compile-time one, so the test stops checking the value.
+  prefer-hooks-in-order:
+    off: Hooks run in their own order whatever order they are written in; this is taste.
+  prefer-hooks-on-top:
+    off: 'Taste: both forms test the same thing, so a finding is a rewrite with no bug behind it.'
+  prefer-import-in-mock:
+    on: [base]
+    why: '`vi.mock("./db")` with a string keeps passing after `./db` moves, mocking nothing; `vi.mock(import("./db"))` fails the type check instead. Its fix is safe.'
+  prefer-importing-vitest-globals:
+    off: TypeScript already reports an undeclared `test` or `expect`, because `types` is `[]`.
+  prefer-lowercase-title:
+    off: Test titles are prose; their case is taste.
+  prefer-mock-promise-shorthand:
+    off: 'Taste: both forms test the same thing, so a finding is a rewrite with no bug behind it.'
+  prefer-mock-return-shorthand:
+    off: 'Taste: both forms test the same thing, so a finding is a rewrite with no bug behind it.'
+  prefer-snapshot-hint:
+    on: [base]
+    why: Two unnamed snapshots in one test are told apart only by order, so reordering the assertions swaps them silently.
+  prefer-spy-on:
+    off: 'Taste: both forms test the same thing, so a finding is a rewrite with no bug behind it.'
+  prefer-strict-boolean-matchers:
+    off: Its fix turns `toBeTruthy()` into `toBe(true)`, which fails for a truthy object the test meant to accept.
+  prefer-strict-equal:
+    on: [base]
+    why: '`toEqual` ignores keys whose value is `undefined` and the class of an object, both of which matter under `exactOptionalPropertyTypes`; `toStrictEqual` compares them.'
+  prefer-to-be:
+    off: 'Taste: both forms test the same thing, so a finding is a rewrite with no bug behind it.'
+  prefer-to-be-falsy:
+    off: 'Taste: both forms test the same thing, so a finding is a rewrite with no bug behind it.'
+  prefer-to-be-object:
+    off: 'Taste: both forms test the same thing, so a finding is a rewrite with no bug behind it.'
+  prefer-to-be-truthy:
+    off: 'Taste: both forms test the same thing, so a finding is a rewrite with no bug behind it.'
+  prefer-to-contain:
+    off: 'Taste: both forms test the same thing, so a finding is a rewrite with no bug behind it.'
+  prefer-to-have-been-called-times:
+    off: 'Taste: both forms test the same thing, so a finding is a rewrite with no bug behind it.'
+  prefer-to-have-length:
+    off: 'Taste: both forms test the same thing, so a finding is a rewrite with no bug behind it.'
+  prefer-todo:
+    off: 'Taste: both forms test the same thing, so a finding is a rewrite with no bug behind it.'
+  require-awaited-expect-poll:
+    on: [base]
+    why: An `expect.poll` nobody awaits never checks, so the test ends before the assertion runs.
+  require-hook:
+    off: Setup at the top of a test file is often a constant, and the rule reports every one, 2,100 findings in the survey.
+  require-local-test-context-for-concurrent-snapshots:
+    on: [base]
+    why: In a concurrent test, the global `expect` writes snapshots to whichever test is running, so they land in the wrong place.
+  require-mock-type-parameters:
+    on: [base]
+    why: '`vi.fn()` without a type accepts any call and returns `any`, so a mock of the wrong shape passes the type check.'
+  require-test-timeout:
+    off: Vitest's `testTimeout` sets one deadline for every test; a timeout on each test repeats it.
+  require-to-throw-message:
+    on: [base]
+    why: '`toThrow()` with no expected message passes for any error, including a TypeError from a typo.'
+  require-top-level-describe:
+    off: A test file is already a group; a mandatory `describe` only adds a level.
+  valid-describe-callback:
+    on: [base]
+    why: An async or returning `describe` callback registers its tests after Vitest has collected them, so they never run.
+  valid-expect:
+    on: [base]
+    why: An `expect` with no matcher, or a `.resolves` nobody awaits, asserts nothing.
+  valid-expect-in-promise:
+    on: [base]
+    why: An `expect` inside a `.then` the test does not return or await runs after the test has passed.
+  valid-title:
+    on: [base]
+    why: An empty or non-string title makes a failure impossible to find in the report.
+  warn-todo:
+    on: [base]
+    why: A `test.todo` reports as planned work in a green suite; the kit wants the test or nothing.

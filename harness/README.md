@@ -77,9 +77,10 @@ harness:
     - rule: Bash(make test)
       why: The tests run offline in a container.
   budget: 24000
+  pnpm: [docs/site]
 ```
 
-`deny` and `ask` only tighten. Each `allow` loosens the kit, so it says why. Claude Code merges these lists with a person's own settings, so a person's `.claude/settings.local.json` still adds to them. A rule the project writes straight into `.claude/settings.json`, after the kit's, stays too, with no reason asked.
+`pnpm` names folders, from the top of the repository, where the `Check` job runs `pnpm install --frozen-lockfile` before `kit check`. The top itself is installed without asking when the project uses the TypeScript or HTML and CSS kit, whose checks run the npm tools its lockfile pins. `deny` and `ask` only tighten. Each `allow` loosens the kit, so it says why. Claude Code merges these lists with a person's own settings, so a person's `.claude/settings.local.json` still adds to them. A rule the project writes straight into `.claude/settings.json`, after the kit's, stays too, with no reason asked.
 
 ## Branch rules
 
@@ -90,7 +91,7 @@ jq 'del(.["//"])' .github/rulesets/main.json |
   gh api -X POST repos/OWNER/REPO/rulesets --input -
 ```
 
-They require a pull request and the `Check` status from GitHub Actions, and refuse force-pushes and deletion of the default branch, with no one allowed around them. `kit.yml` has no `paths` filter: a required check that does not run leaves a pull request waiting.
+They require a pull request and the `Check` status from GitHub Actions, and refuse force-pushes and deletion of the default branch, with no one allowed around them. `kit.yml` has no `paths` filter: a required check that does not run leaves a pull request waiting. `audit.yml` passes the workflow's `GH_TOKEN` to `kit audit`, whose `zizmor online` and `release age` ask the GitHub API.
 
 ## Not done
 

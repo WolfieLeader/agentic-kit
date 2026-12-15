@@ -444,6 +444,10 @@ linters:
             pkg: github.com/stretchr/testify/suite$
           - desc: use the testing package, with t.Cleanup and subtests. testify's README says its suite package does not support parallel tests.
             pkg: github.com/stretchr/testify/suite/
+          - desc: use go.uber.org/goleak, with goleak.VerifyTestMain in TestMain. goleak checks every package's goroutines after its tests in one TestMain line, and kit check requires it where a package starts one; leaktest has had no release since v1.3.0 in 2018 and is called in each test.
+            pkg: github.com/fortytw2/leaktest$
+          - desc: use go.uber.org/goleak, with goleak.VerifyTestMain in TestMain. goleak checks every package's goroutines after its tests in one TestMain line, and kit check requires it where a package starts one; leaktest has had no release since v1.3.0 in 2018 and is called in each test.
+            pkg: github.com/fortytw2/leaktest/
           files:
           - $all
     errcheck:

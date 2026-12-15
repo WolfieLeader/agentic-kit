@@ -82,6 +82,12 @@ jobs:
     permissions:
       contents: read
 [[ template "steps" . ]]
+[[- range .Pnpm ]]
+      # The npm tools the kits run, at the versions the lockfile pins.
+      - name: Install the npm tools in [[ . ]]
+        run: pnpm install --frozen-lockfile
+        working-directory: [[ . ]]
+[[- end ]]
       - name: Check
         run: go tool kit check
 [[ end ]]
@@ -119,13 +125,16 @@ jobs:
 [[ template "steps" . ]]
       - name: Audit
         run: go tool kit audit
+        env:
+          # zizmor online and release age ask the GitHub API.
+          GH_TOKEN: ${{ github.token }}
 [[ end ]]
 `))
 
 type workflowData struct {
 	Marker, Checkout, SetupGo, Module, Job string
 	History                                bool
-	Paths                                  []string
+	Paths, Pnpm                            []string
 }
 
 func newWorkflowData() workflowData {
@@ -134,9 +143,19 @@ func newWorkflowData() workflowData {
 
 // checkData is for the workflow that runs kit check on every pull request
 // and push to main.
-func checkData() workflowData {
+func checkData(p *Project) workflowData {
 	data := newWorkflowData()
 	data.History = true
+
+	if slices.ContainsFunc(p.Kits, func(k Kit) bool { return k.Node }) {
+		data.Pnpm = append(data.Pnpm, ".")
+	}
+
+	for _, f := range p.Own.Pnpm {
+		if !slices.Contains(data.Pnpm, f) {
+			data.Pnpm = append(data.Pnpm, f)
+		}
+	}
 
 	return data
 }

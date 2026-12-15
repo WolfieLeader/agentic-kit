@@ -52,6 +52,12 @@ while IFS="$tab" read -r name version for_arch url sum member; do
 		tar -xzf "$file" -C "$prefix"
 		ln -sf "$prefix/go/bin/go" "$prefix/bin/go"
 		ln -sf "$prefix/go/bin/gofmt" "$prefix/bin/gofmt"
+	elif [ "$name" = pnpm ]; then
+		# pnpm's binary loads the dist folder beside it: the archive goes to $prefix/pnpm.
+		rm -rf "$prefix/pnpm"
+		mkdir -p "$prefix/pnpm"
+		tar -xzf "$file" -C "$prefix/pnpm"
+		ln -sf "$prefix/pnpm/pnpm" "$prefix/bin/pnpm"
 	else
 		bin="$(basename "${member:-$name}")"
 		case "$url" in

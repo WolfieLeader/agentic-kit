@@ -15,6 +15,8 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"path"
+	"path/filepath"
 	"regexp"
 	"slices"
 	"strings"
@@ -67,6 +69,9 @@ type Kit struct {
 	Lockfiles []string
 	// Servers are the MCP servers the kit gives agents.
 	Servers []Server
+	// Node says the kit runs npm tools from the project's node_modules, so
+	// CI installs the lockfile at the top of the repository first.
+	Node bool
 }
 
 // Pick is one job and what the project uses for it.
@@ -89,6 +94,10 @@ type Section struct {
 	// Budget caps the bytes of AGENTS.md and CLAUDE.md, which every agent
 	// reads on every turn. Zero means the kit's cap.
 	Budget int `yaml:"budget"`
+	// Pnpm are folders, from the top of the repository, where CI runs
+	// pnpm install --frozen-lockfile before kit check, besides the top
+	// itself when a kit runs npm tools.
+	Pnpm []string `yaml:"pnpm"`
 }
 
 // Allow is one permission rule that loosens the kit, with its reason.
@@ -137,6 +146,12 @@ func (s *Section) check() error {
 
 		if !sentence(a.Why) {
 			problems = append(problems, fmt.Errorf("harness: allow %q: why must be one sentence that ends with a period", a.Rule))
+		}
+	}
+
+	for _, p := range s.Pnpm {
+		if !filepath.IsLocal(p) || p != path.Clean(p) {
+			problems = append(problems, fmt.Errorf("harness: pnpm: %q is not a folder below the top of the repository, written with / and no ./ or ..", p))
 		}
 	}
 
@@ -194,7 +209,7 @@ func Render(p *Project) ([]File, error) {
 
 	files = append(files, File{Path: mcpFile, Data: mcp})
 
-	check, err := execute("check", checkData())
+	check, err := execute("check", checkData(p))
 	if err != nil {
 		return nil, err
 	}

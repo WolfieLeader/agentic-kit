@@ -1,0 +1,7 @@
+apiVersion: example.com/v1
+kind: Widget
+metadata:
+  name: red
+spec:
+  colour: red
+  size: [3]

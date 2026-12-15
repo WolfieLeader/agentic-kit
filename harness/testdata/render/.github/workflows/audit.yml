@@ -47,3 +47,6 @@ jobs:
           echo "$RUNNER_TEMP/tools/bin" >> "$GITHUB_PATH"
       - name: Audit
         run: go tool kit audit
+        env:
+          # zizmor online and release age ask the GitHub API.
+          GH_TOKEN: ${{ github.token }}

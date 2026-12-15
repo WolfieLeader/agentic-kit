@@ -271,6 +271,11 @@ func TestParseSection(t *testing.T) {
 		{"bad rule", "harness:\n  deny: [\"read files\"]\n", "not a permission rule"},
 		{"no why", "harness:\n  allow:\n    - rule: Bash(make)\n", "why must be one sentence"},
 		{"budget past Codex", "harness:\n  budget: 40000\n", "budget"},
+		{"pnpm folders", "harness:\n  pnpm: [web, kits/ts/testdata/tools]\n", ""},
+		{"pnpm above the top", "harness:\n  pnpm: [../web]\n", "not a folder below the top"},
+		{"pnpm absolute", "harness:\n  pnpm: [/srv/web]\n", "not a folder below the top"},
+		{"pnpm not clean", "harness:\n  pnpm: [./web]\n", "not a folder below the top"},
+		{"pnpm empty", "harness:\n  pnpm: [\"\"]\n", "not a folder below the top"},
 	} {
 		t.Run(c.name, func(t *testing.T) {
 			t.Parallel()
@@ -282,6 +287,59 @@ func TestParseSection(t *testing.T) {
 				t.Errorf("refused: %v", err)
 			case c.fails != "" && (err == nil || !strings.Contains(err.Error(), c.fails)):
 				t.Errorf("got %v, want an error about %q", err, c.fails)
+			}
+		})
+	}
+}
+
+// TestCheckInstallsNpmTools: the check workflow installs the lockfile at the
+// top when a kit runs npm tools, then each folder the project names, once
+// each; with neither it runs no pnpm.
+func TestCheckInstallsNpmTools(t *testing.T) {
+	t.Parallel()
+
+	install := "run: pnpm install --frozen-lockfile\n        working-directory: "
+
+	for _, c := range []struct {
+		name string
+		kits []Kit
+		pnpm []string
+		want []string
+	}{
+		{"none", []Kit{{Name: "Go"}}, nil, nil},
+		{"a node kit", []Kit{{Name: "Go"}, {Name: "TypeScript", Node: true}}, nil, []string{"."}},
+		{"folders", []Kit{{Name: "Go"}}, []string{"web", "tools"}, []string{"web", "tools"}},
+		{"both, once each", []Kit{{Name: "TypeScript", Node: true}, {Name: "HTML and CSS", Node: true}}, []string{".", "web"}, []string{".", "web"}},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			t.Parallel()
+
+			files, err := Render(&Project{Kits: c.kits, Own: Section{Pnpm: c.pnpm}})
+			if err != nil {
+				t.Fatal(err)
+			}
+
+			i := slices.IndexFunc(files, func(f File) bool { return f.Path == checkWorkflowFile })
+			check := string(files[i].Data)
+
+			var got []string
+
+			for rest := check; ; {
+				_, after, ok := strings.Cut(rest, install)
+				if !ok {
+					break
+				}
+
+				dir, tail, _ := strings.Cut(after, "\n")
+				got, rest = append(got, dir), tail
+			}
+
+			if !slices.Equal(got, c.want) {
+				t.Errorf("installs in %q, want %q", got, c.want)
+			}
+
+			if c.want != nil && strings.Index(check, install) > strings.Index(check, "run: go tool kit check") {
+				t.Error("pnpm install runs after kit check")
 			}
 		})
 	}

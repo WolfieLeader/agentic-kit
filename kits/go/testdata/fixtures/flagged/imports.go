@@ -26,6 +26,7 @@ import (
 	_ "github.com/dgrijalva/jwt-go"                         // want depguard
 	_ "github.com/doug-martin/goqu"                         // want depguard
 	_ "github.com/form3tech-oss/jwt-go"                     // want depguard
+	_ "github.com/fortytw2/leaktest"                        // want depguard
 	_ "github.com/ghodss/yaml"                              // want depguard
 	_ "github.com/gin-gonic/gin"                            // want depguard
 	_ "github.com/go-chi/chi"                               // want depguard

@@ -42,5 +42,13 @@ jobs:
           dir="$(go list -m -f '{{.Dir}}' github.com/WolfieLeader/agentic-kit)"
           PREFIX="$RUNNER_TEMP/tools" sh "$dir/tools/ubuntu.sh"
           echo "$RUNNER_TEMP/tools/bin" >> "$GITHUB_PATH"
+      # The npm tools the kits run, at the versions the lockfile pins.
+      - name: Install the npm tools in kits/typescript/testdata/tools
+        run: pnpm install --frozen-lockfile
+        working-directory: kits/typescript/testdata/tools
+      # The npm tools the kits run, at the versions the lockfile pins.
+      - name: Install the npm tools in kits/html-css/testdata/tools
+        run: pnpm install --frozen-lockfile
+        working-directory: kits/html-css/testdata/tools
       - name: Check
         run: go tool kit check

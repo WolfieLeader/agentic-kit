@@ -15,6 +15,7 @@ import (
 
 	"github.com/WolfieLeader/agentic-kit/harness"
 	kit "github.com/WolfieLeader/agentic-kit/kits/go"
+	hc "github.com/WolfieLeader/agentic-kit/kits/html-css"
 )
 
 // goLockfiles are the files whose change asks for an audit of a Go module's
@@ -134,7 +135,7 @@ func harnessOff(root *os.Root) error {
 // harnessProject reads what the harness is rendered from: the harness
 // section, and the Go kit when the top folder is a Go module.
 func harnessProject(root *os.Root) (*harness.Project, error) {
-	data, _, err := projectFile(root)
+	data, keys, err := projectFile(root)
 	if err != nil {
 		return nil, err
 	}
@@ -146,10 +147,21 @@ func harnessProject(root *os.Root) (*harness.Project, error) {
 
 	project := &harness.Project{Own: own}
 
+	// The kits that run npm tools, which CI installs from pnpm-lock.yaml.
+	var node []harness.Kit
+
+	for _, k := range []struct{ section, name string }{{"typescript", "TypeScript"}, {hc.Section, "HTML and CSS"}} {
+		if slices.Contains(keys, k.section) {
+			node = append(node, harness.Kit{Name: k.name, Lockfiles: []string{"**/pnpm-lock.yaml"}, Node: true})
+		}
+	}
+
 	goProject, _, err := goModule(root)
 
 	switch {
 	case errors.Is(err, errNoGoModule):
+		project.Kits = node
+
 		return project, nil
 	case err != nil:
 		return nil, err
@@ -165,7 +177,7 @@ func harnessProject(root *os.Root) (*harness.Project, error) {
 		goKit.Picks = append(goKit.Picks, harness.Pick{Job: p.Job, Use: p.Use})
 	}
 
-	project.Kits = []harness.Kit{goKit}
+	project.Kits = append([]harness.Kit{goKit}, node...)
 
 	return project, nil
 }

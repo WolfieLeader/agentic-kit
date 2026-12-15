@@ -2,17 +2,20 @@
 //
 // A project describes its use of the kits in agentic-kit.yaml, one section per
 // kit: for the Go kit, next to its go.mod, its role, the choices it takes, and
-// its exceptions. The checks that are not about one language (secrets,
+// its exceptions; for the TypeScript kit, next to the root package.json, its
+// layers and exceptions. The checks that are not about one language (secrets,
 // spelling, links, Markdown, skills, workflows, shell, Dockerfiles, Makefiles,
 // migrations, Protocol Buffers) read the whole repository, with or without a
 // go.mod. Run from the project's folder:
 //
-//	kit sync           writes .golangci.yml, and when agentic-kit.yaml at the
-//	                   top of the repository has a harness section, the agent
-//	                   harness there: Claude Code's and Codex's settings and
-//	                   hooks, .mcp.json, the kit's section of AGENTS.md, the
-//	                   CI workflows, and the branch rules; and it installs
-//	                   the kit the agent hooks run in git's common folder
+//	kit sync           writes .golangci.yml, for TypeScript .oxlintrc.json,
+//	                   .oxfmtrc.json and tsconfig.kit.json, and when
+//	                   agentic-kit.yaml at the top of the repository has a
+//	                   harness section, the agent harness there: Claude
+//	                   Code's and Codex's settings and hooks, .mcp.json, the
+//	                   kit's section of AGENTS.md, the CI workflows, and the
+//	                   branch rules; and it installs the kit the agent hooks
+//	                   run in git's common folder
 //	kit sync -check    fails when a file is not what sync would write,
 //	                   when a directive goes around agentic-kit.yaml,
 //	                   or when golangci-lint skips code that agentic-kit.yaml
@@ -33,6 +36,10 @@
 //	kit guard          the agent guard, as the agent hooks run it
 //	kit findings       counts the Finding: trailers in the history, most
 //	                   repeated first; -classes lists the classes
+//	kit eval run       runs the two-arm evals of instruction lines and
+//	                   skills: it calls the model, so it is a manual lane
+//	kit eval verify    refuses an eval result that is malformed, expired,
+//	                   stale, or missing an arm
 //	kit verify-binary  verifies a built Go binary's Go version, CGO, trimpath,
 //	                   race flag, and VCS cleanliness
 package main
@@ -50,13 +57,15 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"time"
 
 	guardhook "github.com/WolfieLeader/agentic-kit/guard/hook"
 	"github.com/WolfieLeader/agentic-kit/harness"
 	kit "github.com/WolfieLeader/agentic-kit/kits/go"
+	hc "github.com/WolfieLeader/agentic-kit/kits/html-css"
 )
 
-const usage = "usage: kit sync [-check] | kit check [-fast] [-quiet] | kit audit [-quiet] | kit fix | kit hooks | kit findings [-classes] | kit verify-binary [-allow-cgo] [-allow-dirty] <binary>"
+const usage = "usage: kit sync [-check] | kit check [-fast] [-quiet] | kit audit [-quiet] | kit fix | kit hooks | kit findings [-classes] | kit eval run|verify | kit verify-binary [-allow-cgo] [-allow-dirty] <binary>"
 
 func main() {
 	// The guard answers with its exit code: 2 blocks the agent's call.
@@ -115,6 +124,8 @@ func run(ctx context.Context, args []string, dir string, out io.Writer) error {
 		return hookStop(ctx, dir, os.Stdin, out)
 	case "hook-install":
 		return hookInstall(ctx, dir, out)
+	case "eval":
+		return evalCommand(ctx, args[1:], dir, out)
 	default:
 		return errors.New(usage)
 	}
@@ -152,18 +163,52 @@ func sync(ctx context.Context, dir string, check bool, out io.Writer) error {
 		return errors.Join(err, root.Close())
 	}
 
-	return errors.Join(syncGo(root, check, out), syncTerraform(root, check, out), syncHarness(ctx, dir, check, out), root.Close())
+	return errors.Join(syncKits(root, check, out), syncTerraform(root, check, out), syncHarness(ctx, dir, check, out), root.Close())
 }
 
-// syncGo renders the project's configuration and writes it, or with check
-// compares it with the one in the folder and reads the code for directives
-// that go around the project file.
-func syncGo(root *os.Root, check bool, out io.Writer) error {
-	project, want, modulePath, err := render(root)
-	if errors.Is(err, errNoGoModule) {
-		return say(out, "no go.mod here: the Go kit has nothing to write\n")
+// syncKits renders the configuration of each kit the project uses and
+// writes it, or with check compares it with the one in the folder.
+func syncKits(root *os.Root, check bool, out io.Writer) error {
+	_, keys, err := projectFile(root)
+	if err != nil {
+		return err
 	}
 
+	typescript, htmlCSS := slices.Contains(keys, "typescript"), slices.Contains(keys, hc.Section)
+
+	err = syncGo(root, check, out)
+	if errors.Is(err, errNoGoModule) {
+		err = nil
+		if !typescript && !htmlCSS {
+			err = say(out, "no go.mod here: the Go kit has nothing to write\n")
+		}
+	}
+
+	if typescript {
+		err = errors.Join(err, syncTypeScript(root, check, out))
+	}
+
+	if htmlCSS {
+		err = errors.Join(err, syncHTMLCSS(root, typescript, check, out))
+	}
+
+	return err
+}
+
+// syncGo renders the Go kit's configuration and writes it, or with check
+// compares it with the one in the folder and reads the code for directives
+// that go around the project file. Without a go.mod it returns errNoGoModule.
+func syncGo(root *os.Root, check bool, out io.Writer) error {
+	// An exception for a new release ends when the release is old enough.
+	// Only a plain sync removes it, so the check gives the same answer
+	// every day.
+	if !check {
+		if err := removeEnded(root, time.Now(), out); err != nil {
+			return err
+		}
+	}
+
+	project, want, modulePath, err := render(root)
 	if err != nil {
 		return err
 	}

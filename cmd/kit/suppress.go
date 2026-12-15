@@ -59,9 +59,11 @@ var (
 
 	// --disable-ignore-pragma leaves hadolint reading `# hadolint shell=`,
 	// which turns every ShellCheck rule off for a shell it does not check
-	// (src/Hadolint/Pragma.hs, Rule/Shellcheck.hs at v2.16.1).
-	hadolintComment = eachLine(refused(regexp.MustCompile(`^\s*#\s*hadolint\s`),
-		"hadolint", ".hadolint.yaml"))
+	// (src/Hadolint/Pragma.hs, Rule/Shellcheck.hs at v2.16.1). A check
+	// directive turns BuildKit's checks off, or makes them errors, for the
+	// file (frontend/dockerfile/dockerfile2llb/convert.go at v0.35.2).
+	dockerComment = eachLine(refused(regexp.MustCompile(`(?i)^\s*#\s*(hadolint\s|check\s*=)`),
+		"hadolint or check", "agentic-kit.yaml under docker.exceptions"))
 
 	// rumdl reads markdownlint's comments and prettier-ignore as well as its
 	// own (src/inline_config.rs at v0.4.1).

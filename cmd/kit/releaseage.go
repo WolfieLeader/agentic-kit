@@ -24,8 +24,9 @@ import (
 // tool, version, architecture, URL, sha256 and the path inside the archive.
 const toolsFile = "tools/tools.tsv"
 
-// githubAPI is where the step asks when a GitHub release was published.
-const githubAPI = "https://api.github.com"
+// githubAPIURL is where kit asks GitHub: when a release was published, and
+// whether a repository is public.
+const githubAPIURL = "https://api.github.com"
 
 // goModJSON is what go mod edit -json says of go.mod (`go help mod edit`).
 type goModJSON struct {
@@ -103,7 +104,7 @@ func (c *checker) releaseAge(ctx context.Context) error {
 			return fmt.Errorf("reading when the releases %s pins were published %w", toolsFile, err)
 		}
 
-		releases = append(releases, githubReleases(ctx, githubAPI, token, github)...)
+		releases = append(releases, githubReleases(ctx, githubAPIURL, token, github)...)
 	}
 
 	return releasedBefore(releases, project.NewReleases, time.Now())

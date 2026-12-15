@@ -21,6 +21,10 @@ go:
       text: ^G204
       path: ^kits/kubernetes/cmd/refresh/main\.go$
       why: refresh runs kube-linter and git, named by constants, with the repository and commit decisions.yaml pins.
+    - linter: gosec
+      text: ^G704
+      path: ^cmd/kit/leaks\.go$
+      why: The request goes to the fixed GitHub API host; only the owner and repository names come from the remote URL, and githubRemote matches them against [\w.-]+.
   test-timeout:
     duration: 10m
     why: The tests of cmd/kit build projects and run every tool over them, which took 386 seconds with the race detector on a busy laptop.
@@ -30,6 +34,14 @@ go:
     - test: ^TestTemplates$
       why: The SQL templates run PostgreSQL 18 and 19 in docker, which they do only with KIT_POSTGRES set, as the Online workflow sets it.
   new-releases:
+    - module: github.com/compose-spec/compose-go/v2
+      version: v2.18.0
+      published: 2026-12-10T20:00:07Z
+      why: The Docker kit reads Compose files with compose-go v2.18.0, the release its Compose checks were decided against.
+    - module: github.com/moby/buildkit
+      version: v0.35.2
+      published: 2026-12-10T14:36:24Z
+      why: The Docker kit runs BuildKit v0.35.2's Dockerfile checks, the release its decisions were made against.
     - module: golang.org/x/tools
       version: v0.54.0
       published: 2026-12-09T23:22:27Z

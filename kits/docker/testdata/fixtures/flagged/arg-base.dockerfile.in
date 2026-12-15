@@ -1,0 +1,4 @@
+# flags: pinned-image
+ARG GO=1.27.5
+FROM golang:${GO}
+USER 65532:65532

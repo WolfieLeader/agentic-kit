@@ -1,0 +1,4 @@
+# flags: compose-pinned-image
+services:
+  db:
+    image: postgres:18

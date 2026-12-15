@@ -112,9 +112,19 @@ Servers run over standard input and output. A server that needs a secret in its 
 
 `kit check` also holds the workflows to the CI rules (the `entrypoint` step): a workflow with a required job has no `paths`, `paths-ignore` or `branches-ignore` filter, and a step the kit did not write never runs `golangci-lint`, `go test` or `go vet` itself, only `go tool kit check`, which runs them with the pinned configuration.
 
+## Codex skills
+
+Codex reads `.agents/skills` and follows a link to a folder ([skills](https://developers.openai.com/codex/skills)). A project with skills for both agents keeps them in `.claude/skills` and links each one, or the whole folder, from `.agents/skills`. The `skill mirror` step of `kit check` fails, in any folder with both, when a skill is in one and not the other, when a copy differs, or when a link leads nowhere.
+
+## Private names before a push
+
+The `pre-push` hook scans what the push sends that no remote has yet (`git log -p HEAD --not --remotes`): author and committer names and emails, commit messages, added lines and new paths. Removed lines are left out. The terms live in `.git/info/private-terms`, one regular expression per line, matched in any letter case. Git never tracks that folder, and every worktree of the clone shares it. A failure names the commit, the file and line, and the line of the terms file, never the term.
+
+With no terms file, the push fails when it goes to a repository anyone can read. For GitHub the hook asks [`GET /repos/{owner}/{repo}`](https://docs.github.com/en/rest/repos/repos#get-a-repository) without credentials: `200` with `"private": false` is public, and `404` means a stranger cannot see it. A local remote is private. Another host, or an answer it cannot read, counts as public. An empty file says the repository has no private names.
+
 ## Branch rules
 
-The kit never calls GitHub. The owner applies the rules once, by hand:
+The kit never changes GitHub's settings. The owner applies the rules once, by hand:
 
 ```sh
 jq 'del(.["//"])' .github/rulesets/main.json |
@@ -129,4 +139,4 @@ They require a pull request and the `Check` status from GitHub Actions, allow th
 - A Go module below the top gets the harness, without its picks or `gopls`: the harness renders the kits of the `agentic-kit.yaml` at the top.
 - The hooks run in `sh`. On Windows, Claude Code runs them in Git Bash, or in PowerShell without it, where they fail and block.
 - Codex's guard covers shell commands only: its `apply_patch` edits and file reads are not checked.
-- A leak scan of private names before a push is left for later.
+- The leak scan reads commits, not the text of a pull request or issue.

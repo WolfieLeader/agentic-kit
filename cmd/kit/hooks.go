@@ -33,7 +33,7 @@ func hookRuns() map[string]string {
 	return map[string]string{
 		"pre-commit":    "check -fast",
 		"commit-msg":    `hook-commit-msg "$1"`,
-		"pre-push":      "hook-pre-push",
+		"pre-push":      `hook-pre-push "$2"`,
 		"post-checkout": "hook-install",
 		"post-merge":    "hook-install",
 		"post-rewrite":  "hook-install",
@@ -173,9 +173,9 @@ func validateCommitMessage(raw string, classes []string) error {
 }
 
 // hookPrePush refuses pushes to main/master, refuses pushing commits HEAD
-// does not hold or with uncommitted tracked changes, and runs the full
-// `kit check` suite.
-func hookPrePush(ctx context.Context, dir string, stdin io.Reader, out io.Writer) error {
+// does not hold or with uncommitted tracked changes, refuses private terms,
+// and runs the full `kit check` suite. remote is the URL git pushes to.
+func hookPrePush(ctx context.Context, dir, remote string, api githubAPI, stdin io.Reader, out io.Writer) error {
 	if err := checkPushRefs(ctx, dir, stdin); err != nil {
 		return err
 	}
@@ -187,6 +187,10 @@ func hookPrePush(ctx context.Context, dir string, stdin io.Reader, out io.Writer
 
 	if strings.TrimSpace(dirty) != "" {
 		return errors.New("tracked files have uncommitted changes: commit or stash them before pushing so kit check verifies what is pushed")
+	}
+
+	if err = leakCheck(ctx, dir, remote, api); err != nil {
+		return err
 	}
 
 	return check(ctx, dir, false, false, out)

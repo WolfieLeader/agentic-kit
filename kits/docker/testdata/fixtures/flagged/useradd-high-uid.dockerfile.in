@@ -1,0 +1,4 @@
+# flags: DL3046
+FROM registry.example.com/base:1.0@sha256:0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef
+RUN useradd -u 123456789 app
+USER 65532:65532

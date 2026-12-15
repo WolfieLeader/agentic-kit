@@ -309,7 +309,7 @@ func TestExceptionsAndGenerated(t *testing.T) {
 		t.Errorf("the rule exception is not rendered: %s", overrides)
 	}
 
-	data, err := k.Oxfmtrc(p)
+	data, err := k.Oxfmtrc(p, nil, nil)
 	if err != nil {
 		t.Fatal(err)
 	}

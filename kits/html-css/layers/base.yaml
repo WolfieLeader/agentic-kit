@@ -1,0 +1,11 @@
+layer: base
+why: Every project with HTML or CSS files gets it.
+overrides:
+  - files: ["**/*.module.css"]
+    why: A CSS module's `:global`, `:local` and `composes` are compiled away by the bundler before a browser sees them, so they are not unknown CSS there.
+    source: https://github.com/css-modules/css-modules/blob/master/README.md
+    options:
+      selector-pseudo-class-no-unknown:
+        ignorePseudoClasses: [global, local]
+      property-no-unknown:
+        ignoreProperties: [composes]

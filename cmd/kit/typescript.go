@@ -721,12 +721,21 @@ func syncTypeScript(root *os.Root, check bool, out io.Writer) error {
 		return err
 	}
 
+	// The HTML and CSS kit adds Tailwind class sorting and its generated
+	// files to oxfmt's one configuration.
+	html, err := htmlCSSSection(data)
+	if err != nil {
+		return err
+	}
+
+	oxfmtrc := func(p *ts.Project) ([]byte, error) { return k.Oxfmtrc(p, html.FormatOptions(), html.Generated) }
+
 	var problems []error
 
 	for _, f := range []struct {
 		name   string
 		render func(*ts.Project) ([]byte, error)
-	}{{ts.OxlintConfig, k.Oxlintrc}, {ts.OxfmtConfig, k.Oxfmtrc}, {ts.TsconfigBase, k.Tsconfig}, {ts.LocalTimeTypes, k.LocalTime}, {ts.OxlintPlugin, k.Plugin}} {
+	}{{ts.OxlintConfig, k.Oxlintrc}, {ts.OxfmtConfig, oxfmtrc}, {ts.TsconfigBase, k.Tsconfig}, {ts.LocalTimeTypes, k.LocalTime}, {ts.OxlintPlugin, k.Plugin}} {
 		want, renderErr := f.render(p)
 		if renderErr != nil {
 			return renderErr
@@ -740,6 +749,13 @@ func syncTypeScript(root *os.Root, check bool, out io.Writer) error {
 
 // syncFile writes one rendered file, or with check compares it.
 func syncFile(root *os.Root, name string, want []byte, check bool, out io.Writer) error {
+	return syncMarked(root, name, ts.ConfigMarker, want, check, out)
+}
+
+// syncMarked writes one rendered file that opens with marker, or with check
+// compares it. A file that does not open with the marker is the project's
+// own, and is never overwritten.
+func syncMarked(root *os.Root, name, marker string, want []byte, check bool, out io.Writer) error {
 	have, err := root.ReadFile(name)
 
 	switch {
@@ -748,7 +764,7 @@ func syncFile(root *os.Root, name string, want []byte, check bool, out io.Writer
 	case errors.Is(err, fs.ErrNotExist):
 	case err != nil:
 		return fmt.Errorf("read %s: %w", name, err)
-	case !bytes.HasPrefix(have, []byte(ts.ConfigMarker)):
+	case !bytes.HasPrefix(have, []byte(marker)):
 		return fmt.Errorf("%s was not written by kit sync: move what the project still needs into %s as exceptions, then remove it", name, ts.ProjectFile)
 	case check && !bytes.Equal(have, want):
 		return fmt.Errorf("%s is not what the kit renders from %s: run `kit sync` and review the change.\n%s", name, ts.ProjectFile, difference(have, want))

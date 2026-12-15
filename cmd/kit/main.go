@@ -50,6 +50,7 @@ import (
 	"strings"
 
 	kit "github.com/WolfieLeader/agentic-kit/kits/go"
+	hc "github.com/WolfieLeader/agentic-kit/kits/html-css"
 )
 
 const usage = "usage: kit sync [-check] | kit check [-fast] [-quiet] | kit audit [-quiet] | kit fix | kit hooks | kit findings [-classes] | kit eval run|verify | kit verify-binary [-allow-cgo] [-allow-dirty] <binary>"
@@ -141,16 +142,22 @@ func sync(root *os.Root, check bool, out io.Writer) error {
 		return err
 	}
 
+	typescript, htmlCSS := slices.Contains(keys, "typescript"), slices.Contains(keys, hc.Section)
+
 	err = syncGo(root, check, out)
 	if errors.Is(err, errNoGoModule) {
 		err = nil
-		if !slices.Contains(keys, "typescript") {
+		if !typescript && !htmlCSS {
 			err = say(out, "no go.mod here: the Go kit has nothing to write\n")
 		}
 	}
 
-	if slices.Contains(keys, "typescript") {
+	if typescript {
 		err = errors.Join(err, syncTypeScript(root, check, out))
+	}
+
+	if htmlCSS {
+		err = errors.Join(err, syncHTMLCSS(root, typescript, check, out))
 	}
 
 	return err

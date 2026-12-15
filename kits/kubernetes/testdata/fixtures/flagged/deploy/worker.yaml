@@ -1,0 +1,49 @@
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: worker
+spec:
+  selector:
+    matchLabels:
+      app: worker
+  template:
+    metadata:
+      labels:
+        app: other
+    spec:
+      automountServiceAccountToken: false
+      securityContext:
+        runAsUser: 0
+        seLinuxOptions:
+          user: root
+        sysctls:
+          - name: kernel.msgmax
+            value: "65536"
+        windowsOptions:
+          hostProcess: true
+      volumes:
+        - name: host
+          hostPath:
+            path: /var/log
+      containers:
+        - name: worker
+          image: registry.example.com/worker@sha256:0000000000000000000000000000000000000000000000000000000000000000
+          ports:
+            - name: METRICS_PORT
+              containerPort: 9100
+          readinessProbe:
+            httpGet:
+              host: 10.0.0.1
+              path: /
+              port: 7070
+          resources:
+            requests:
+              cpu: 100m
+              memory: 64Mi
+            limits:
+              memory: 64Mi
+          securityContext:
+            appArmorProfile:
+              type: Unconfined
+            procMount: Unmasked
+            readOnlyRootFilesystem: true

@@ -23,7 +23,7 @@ Targets were the newest stable releases on 2026-12-10.
 | TypeScript | Node 26, TypeScript 7, React 19, Astro 7, Effect 4.2, Zod 4.6 | Runtime: Node, Cloudflare Workers, Convex, Bun, browser, Expo (React Native), NitroUI (experimental). UI: React, Vue, Svelte, SolidJS, Effect UI (experimental). Framework: Astro, Next.js, TanStack Start, SvelteKit, Nuxt. Role: service, web app, mobile app, library, CLI. Style: Effect (recommended) or plain. | [typescript](atlases/typescript/README.md) |
 | HTML and CSS | HTML, HTMX 2, CSS, Tailwind 4 | Documents and templates; HTMX attributes; stylesheets. | [html-css](atlases/html-css/README.md) |
 | Markdown | Markdown, MDX | Docs, agent instruction files and skills. | not needed: rumdl, lychee and the skills checks hold it |
-| SQL | PostgreSQL first | Dialect: PostgreSQL, MySQL, SQLite. Kind: migrations, queries. | not started |
+| SQL | PostgreSQL first | Dialect: PostgreSQL, MySQL, SQLite. Kind: migrations, queries. | [sql](atlases/sql/README.md) |
 | Docker | Set by the atlas. | Dockerfiles, Compose files. | [docker](atlases/docker/README.md) |
 | Kubernetes | Set by the atlas. | Manifests, Helm charts. | [kubernetes](atlases/kubernetes/README.md) |
 | Terraform | Set by the atlas. | Modules, providers, plans. | [terraform](atlases/terraform/README.md) |
@@ -191,4 +191,5 @@ Nothing on this page is dropped. The order only says what is built first.
 | Shared core: one Go module, one [`kit`](cmd/kit) that runs with or without a `go.mod`, `kit audit` for the network checks | done |
 | Shared core: `kit sync` writes the agent harness, a CI workflow and branch rules | in progress |
 | Atlases: TypeScript, Docker, Kubernetes, Terraform, GitHub Actions, HTML and CSS, picks | done |
+| [SQL atlas](atlases/sql/README.md), with the owner's open questions (the migration runner first) | done |
 | Kits: TypeScript, Docker, Kubernetes, Terraform | in progress |

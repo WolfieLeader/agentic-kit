@@ -671,6 +671,12 @@ func (c *checker) matched(match func(string) bool) []string {
 
 // over runs a tool on the files that match, or skips when none does.
 func (c *checker) over(ctx context.Context, what string, match func(string) bool, name string, args ...string) error {
+	return c.overFrom(ctx, what, match, "", name, args...)
+}
+
+// overFrom is over for a tool that reads input, such as the kit's default
+// settings when the step names noSettings.
+func (c *checker) overFrom(ctx context.Context, what string, match func(string) bool, input, name string, args ...string) error {
 	files := c.matched(match)
 	if len(files) == 0 {
 		return inapplicable("the repository has no " + what)
@@ -681,13 +687,15 @@ func (c *checker) over(ctx context.Context, what string, match func(string) bool
 		files[i] = "./" + file
 	}
 
-	return tool(ctx, c.repo, name, append(args, files...)...)
+	_, err := outputFrom(ctx, c.repo, input, name, append(args, files...)...)
+
+	return err
 }
 
 // noSettings is what a step names as a tool's settings file when the
-// repository has none: the step writes settings that set nothing on the
-// tool's standard input. A tool that finds no file of the project goes on to
-// one of the user's, outside the repository.
+// repository has none: the step writes the kit's default settings, or none, on
+// the tool's standard input. A tool that finds no file of the project goes on
+// to one of the user's, outside the repository.
 const noSettings = "/dev/stdin"
 
 // topFile returns the first of the names that is a file at the top of the
@@ -934,9 +942,12 @@ func (c *checker) secrets(ctx context.Context) error {
 	return nil
 }
 
-// spelling hands typos the list of files: by itself it walks the folder and
-// leaves out every file and folder whose name begins with a dot. With
-// --force-exclude the project's typos.toml still takes files out.
+// spelling hands typos the prose files: by itself it walks the folder and
+// leaves out every file and folder whose name begins with a dot. Code is left
+// out: what typos reports there is mostly encoded data and fixtures that
+// misspell on purpose, and fixing those breaks them, while a typo in a name or
+// a comment is no bug. With --force-exclude the project's typos.toml still
+// takes files out.
 //
 // For each file, typos v1.53.0 reads the settings of the nearest folder above
 // it with a typos.toml, _typos.toml or .typos.toml, or a Cargo.toml or
@@ -945,14 +956,30 @@ func (c *checker) secrets(ctx context.Context) error {
 // replace the repository's for its files. With --isolated it reads none of
 // them, and the step names the file at the top.
 func (c *checker) spelling(ctx context.Context) error {
+	files := c.matched(prose)
+	if len(files) == 0 {
+		return inapplicable("the repository has no Markdown or text file")
+	}
+
 	args := []string{"--format", "brief", "--force-exclude", "--isolated", "--file-list", "-"}
 	if config := c.topFile("typos.toml", "_typos.toml", ".typos.toml", "Cargo.toml", "pyproject.toml"); config != "" {
 		args = append(args, "--config", config)
 	}
 
-	_, err := outputFrom(ctx, c.repo, strings.Join(c.files, "\n"), "typos", args...)
+	_, err := outputFrom(ctx, c.repo, strings.Join(files, "\n"), "typos", args...)
 
 	return err
+}
+
+// prose matches the files people read as text: Markdown, plain text and the
+// other documentation formats.
+func prose(file string) bool {
+	switch path.Ext(file) {
+	case ".md", ".mdx", ".markdown", ".txt", ".rst", ".adoc":
+		return true
+	}
+
+	return false
 }
 
 func workflow(file string) bool {
@@ -1436,10 +1463,20 @@ func makefile(file string) bool {
 
 // makefiles runs checkmake with checkmake.ini at the top of the repository
 // alone: without one it reads $HOME/checkmake.ini (cmd/checkmake/main.go,
-// v0.3.2).
+// v0.3.2), so the step gives it checkmakeDefaults instead.
 func (c *checker) makefiles(ctx context.Context) error {
-	return c.over(ctx, "Makefile", makefile, "checkmake", "--config", cmp.Or(c.topFile("checkmake.ini"), noSettings))
+	if config := c.topFile("checkmake.ini"); config != "" {
+		return c.over(ctx, "Makefile", makefile, "checkmake", "--config", config)
+	}
+
+	return c.overFrom(ctx, "Makefile", makefile, checkmakeDefaults, "checkmake", "--config", noSettings)
 }
+
+// checkmakeDefaults turns off the two rules whose fix makes a Makefile worse:
+// minphony asks for all, clean and test targets a project may not have, and
+// maxbodylength cuts a recipe up at five lines. checkmake v0.3.2 skips a rule
+// whose settings say disabled = true (validator/validator.go:29).
+const checkmakeDefaults = "[minphony]\ndisabled = true\n\n[maxbodylength]\ndisabled = true\n"
 
 func markdownFile(file string) bool {
 	return path.Ext(file) == ".md"

@@ -214,7 +214,7 @@ func TestCheckFindsOneDefectPerTool(t *testing.T) {
 		{"shellcheck", "my build.sh", "#!/bin/sh\nset -eu\n\ngo build $1\n"},
 		{"shellcheck", "--version", "#!/bin/sh\nset -eu\n\ngo build $1\n"},
 		{"shellcheck", ".github/actions/setup/action.yml", "name: Setup\ndescription: Setup\nruns:\n  using: composite\n  steps:\n    - run: go build $1\n      shell: bash\n"},
-		{"typos", ".env.example", "# The port the server rec" + "ieves on.\nPORT=8080\n"},
+		{"typos", "docs/notes.txt", "The port the server rec" + "ieves on.\n"},
 		{"hadolint", "tools/Dockerfile", "FROM scratch\nCOPY app /app\nRUN echo `date`\n"},
 		{"shfmt", "build.sh", "#!/bin/sh\nset -eu\n\nif [ \"${1:-}\" = fast ]; then\n    go build ./...\nfi\n"},
 		{"hadolint", "Dockerfile", "FROM ubuntu:latest\nCOPY app /app\nENTRYPOINT [\"/app\"]\n"},
@@ -297,8 +297,8 @@ func TestCheckReadsWhatTheToolsRead(t *testing.T) {
 	const (
 		// latest breaks DL3007.
 		latest = "FROM ubuntu:latest\nCOPY app /app\nENTRYPOINT [\"/app\"]\n"
-		// targetless has no all, clean or test target, and declares no phony one.
-		targetless = "build:\n\tgo build ./...\n"
+		// all has no recipe and is not declared .PHONY.
+		unphony    = "all: build\n\nbuild:\n\tgo build ./...\n"
 		makeQuiet  = "[minphony]\ndisabled = true\n[phonydeclared]\ndisabled = true\n"
 		brokenLink = "# app\n\nSee [missing](./nope.md).\n"
 		// The word is misspelled here in two halves, so that this file has no misspelling.
@@ -328,10 +328,10 @@ func TestCheckReadsWhatTheToolsRead(t *testing.T) {
 			},
 		},
 		{name: "the project's hadolint settings", step: "hadolint", files: map[string]string{".hadolint.yaml": "ignored: [DL3007]\n", "Dockerfile": latest}},
-		{name: "a makefile", step: "checkmake", files: map[string]string{"tools/makefile": targetless}, fails: true},
-		{name: "a .make file", step: "checkmake", files: map[string]string{"tools/rules.make": targetless}, fails: true},
-		{name: "the user's checkmake settings", step: "checkmake", home: map[string]string{"checkmake.ini": makeQuiet}, files: map[string]string{"Makefile": targetless}, fails: true},
-		{name: "the project's checkmake settings", step: "checkmake", files: map[string]string{"checkmake.ini": makeQuiet, "Makefile": targetless}},
+		{name: "a makefile", step: "checkmake", files: map[string]string{"tools/makefile": unphony}, fails: true},
+		{name: "a .make file", step: "checkmake", files: map[string]string{"tools/rules.make": unphony}, fails: true},
+		{name: "the user's checkmake settings", step: "checkmake", home: map[string]string{"checkmake.ini": makeQuiet}, files: map[string]string{"Makefile": unphony}, fails: true},
+		{name: "the project's checkmake settings", step: "checkmake", files: map[string]string{"checkmake.ini": makeQuiet, "Makefile": unphony}},
 		{
 			name: "a sqlc.json", step: "sqlc", fails: true,
 			files: map[string]string{
@@ -348,6 +348,10 @@ func TestCheckReadsWhatTheToolsRead(t *testing.T) {
 		{name: "typos settings in a folder below", step: "typos", files: map[string]string{"sub/pyproject.toml": "[tool.typos.default]\ncheck-file = false\n", "sub/a.txt": misspelled + "\n"}, fails: true},
 		{name: "typos settings above the repository", step: "typos", above: map[string]string{"_typos.toml": "[default]\ncheck-file = false\n"}, files: map[string]string{"a.txt": misspelled + "\n"}, fails: true},
 		{name: "the project's typos settings", step: "typos", files: map[string]string{"_typos.toml": "[default.extend-words]\n" + misspelled + " = \"" + misspelled + "\"\n", "a.txt": misspelled + "\n"}},
+		// A fixture misspells on purpose, and fixing it breaks the test.
+		{name: "a misspelling in code", step: "typos", files: map[string]string{"a.txt": "Notes.\n", "query_test.go": "package app\n\nconst bad = \"sel" + "ct;\"\n"}},
+		// Without all, clean and test targets, and with a recipe of six lines.
+		{name: "a Makefile of the project's own targets", step: "checkmake", files: map[string]string{"Makefile": ".PHONY: lint\nlint:\n" + strings.Repeat("\tgo vet ./...\n", 6)}},
 	}
 
 	for _, tt := range tests {
@@ -1058,7 +1062,7 @@ func TestFix(t *testing.T) {
 	alone(t)
 
 	dir := repository(t, ".", passing())
-	write(t, dir, ".golangci.yml", strings.Replace(read(t, dir, ".golangci.yml"), "    - godox\n", "", 1))
+	write(t, dir, ".golangci.yml", strings.Replace(read(t, dir, ".golangci.yml"), "    - errcheck\n", "", 1))
 	write(t, dir, "fmt.go", "package app\n\nimport (\n\t\"strings\"\n\t\"fmt\"\n)\n\n// Format joins a and b.\nfunc Format(a, b string) string {\n\treturn fmt.Sprint(strings.TrimSpace(a), b)\n}\n")
 	write(t, dir, "build.sh", "#!/bin/sh\nset -eu\n\nif [ \"${1:-}\" = fast ]; then\n    go build ./...\nfi\n")
 	write(t, dir, "README.md", "# app\n\n\nAdds numbers.\n")
@@ -1217,6 +1221,8 @@ func TestValidateCommitMessage(t *testing.T) {
 		name, message, want string
 	}{
 		{"conventional", "feat(go): add analyzer\n", ""},
+		{"a ticket key as the scope", "fix(ABC-123): handle empty input\n", ""},
+		{"an uppercase type", "Fix: handle empty input\n", "Conventional Commits"},
 		{"fixup", "fixup! feat(go): add analyzer\n", ""},
 		{"fixup of a fixup", "fixup! fixup! feat(go): add analyzer\n", ""},
 		{"squash", "squash! fix: handle empty input\n", ""},

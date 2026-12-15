@@ -124,11 +124,11 @@ func TestSync(t *testing.T) {
 	}
 
 	// Edited by hand.
-	write(t, dir, kit.ConfigFile, strings.Replace(synced, "    - godox\n", "", 1))
+	write(t, dir, kit.ConfigFile, strings.Replace(synced, "    - errcheck\n", "", 1))
 
 	_, err := kitSync(t, dir, "-check")
 	wantError(t, err, "is not what the kit renders")
-	wantError(t, err, `rendered:    "    - godox"`)
+	wantError(t, err, `rendered:    "    - errcheck"`)
 
 	if _, err = kitSync(t, dir); err != nil || read(t, dir, kit.ConfigFile) != synced {
 		t.Errorf("sync does not restore an edited configuration: %v", err)

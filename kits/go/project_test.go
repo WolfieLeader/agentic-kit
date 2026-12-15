@@ -177,6 +177,34 @@ func TestProjectRejects(t *testing.T) {
 			exception("import: google.golang.org/grpc\n      why: One reason.\n    - import: google.golang.org/grpc\n      why: Another reason."),
 			"exception 2 lifts what exception 1 lifts",
 		},
+		"a skip of every test": {
+			"go:\n  role: cli\n  skips:\n    - test: Test\n      why: They are slow.\n", `skips 1: test "Test" matches everything`,
+		},
+		"a skip with no reason": {
+			"go:\n  role: cli\n  skips:\n    - test: ^TestOnline$\n", "skips 1: why must be a sentence",
+		},
+		"dead code kept everywhere": {
+			"go:\n  role: cli\n  unreachable:\n    - func: example\n      why: It is all used.\n", `unreachable 1: func "example" matches everything`,
+		},
+		"a new release that is no version": {
+			"go:\n  role: cli\n  new-releases:\n    - module: golang.org/x/net\n      version: latest\n      why: It fixes a hole.\n", `new-releases 1: version "latest" is not a release`,
+		},
+		"a new release with no published time": {
+			"go:\n  role: cli\n  new-releases:\n    - module: golang.org/x/net\n      version: v0.50.1\n      why: It fixes a hole.\n", `new-releases 1: published is missing`,
+		},
+		"a test timeout that is no duration": {
+			"go:\n  role: cli\n  test-timeout:\n    duration: 2 minutes\n    why: The tests are slow.\n", `test-timeout: duration "2 minutes" is not a duration`,
+		},
+		"a layout with no folders": {
+			"go:\n  role: cli\n  layout:\n    slices: [internal/*]\n", "layout: folders is required",
+		},
+		"a layout folder above go.mod": {
+			"go:\n  role: cli\n  layout:\n    folders: [../shared]\n", `layout: folders: "../shared" is not a folder relative to go.mod`,
+		},
+		"an edge between folders that are no slices": {
+			"go:\n  role: cli\n  layout:\n    folders: [., internal/*]\n    slices: [internal/orders]\n    edges:\n      - from: internal/orders\n        to: internal/users\n        why: An order names its buyer.\n",
+			`layout: edges 1: "internal/users" is not a slice`,
+		},
 	} {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()

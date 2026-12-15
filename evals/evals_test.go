@@ -12,6 +12,7 @@ import (
 	"testing"
 
 	"github.com/WolfieLeader/agentic-kit/evals"
+	"go.uber.org/goleak"
 )
 
 // fakeClaude stands in for the claude CLI. It answers "ak/retry-flag" when
@@ -118,6 +119,12 @@ func options(t *testing.T, repo string) evals.Options {
 		Repo: repo, Cases: "cases.yaml", Model: "haiku", Effort: "low", Trials: 3, MaxCalls: 40, Days: 30, Jobs: 3,
 		Claude: claude, Today: "2026-12-15", Log: &bytes.Buffer{},
 	}
+}
+
+// TestMain fails the package when a test leaves a goroutine running, such
+// as a trial worker Run did not wait for.
+func TestMain(m *testing.M) {
+	goleak.VerifyTestMain(m)
 }
 
 // TestRunComparesTheArms runs every kind of case through a fake claude and

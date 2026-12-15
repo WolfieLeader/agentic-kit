@@ -30,6 +30,7 @@ require (
 	github.com/dgrijalva/jwt-go v0.0.0
 	github.com/doug-martin/goqu v0.0.0
 	github.com/form3tech-oss/jwt-go v0.0.0
+	github.com/fortytw2/leaktest v0.0.0
 	github.com/ghodss/yaml v0.0.0
 	github.com/gin-gonic/gin v0.0.0
 	github.com/go-chi/chi v0.0.0
@@ -108,6 +109,7 @@ require (
 	go.uber.org/automaxprocs v0.0.0
 	go.uber.org/dig v0.0.0
 	go.uber.org/fx v0.0.0
+	go.uber.org/goleak v0.0.0
 	go.uber.org/mock/gomock v0.0.0
 	go.uber.org/multierr v0.0.0
 	go.uber.org/zap v0.0.0

@@ -4,7 +4,7 @@ A kit is what an agent needs to write one language well, and what a person needs
 
 | Kit | State |
 | --- | --- |
-| [Go](go/README.md) | linters, stack, profiles, fixtures, sync, check, fix and hooks |
+| [Go](go/README.md) | linters, stack, profiles, fixtures, sync, check (test lanes, leaks, layout, dead code), audit (release age), fix, hooks and a route template |
 | [Docker](docker/README.md) | hadolint, ShellCheck and BuildKit decisions, own Dockerfile and Compose checks, fixtures, templates, check and audit (image scan) |
 | [Kubernetes](kubernetes/README.md) | kubeconform, kube-linter, Pod Security Standards, own checks, fixtures and check |
 | [GitHub Actions](github-actions/README.md) | every zizmor audit and actionlint check decided, picks, fixtures, check and audit |

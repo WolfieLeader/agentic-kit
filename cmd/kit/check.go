@@ -45,6 +45,9 @@ func steps() []step {
 		{"modules", true, (*checker).modules},
 		{"golangci-lint", true, goOnly((*checker).lint)},
 		{"kit-vet", true, goOnly((*checker).vet)},
+		{"test files", true, goOnly((*checker).testFiles)},
+		{"architecture", true, goOnly((*checker).architecture)},
+		{"deadcode", false, goOnly((*checker).deadCode)},
 		{"typescript toolchain", true, tsOnly((*checker).tsToolchain)},
 		{"oxfmt", true, tsOnly((*checker).oxfmt)},
 		{"oxlint", true, tsOnly((*checker).oxlint)},
@@ -93,6 +96,7 @@ func auditSteps() []step {
 		{"docker images", false, (*checker).dockerImages},
 		{"zizmor online", false, (*checker).workflowAuditOnline},
 		{"terraform init", false, terraformOnly((*checker).terraformInit)},
+		{"release age", false, goOnly((*checker).releaseAge)},
 	}
 }
 
@@ -113,6 +117,12 @@ func fixSteps() []step {
 type inapplicable string
 
 func (s inapplicable) Error() string { return string(s) }
+
+// note is what a step returns when it passed and has something to say, such
+// as an exception that has ended on its own.
+type note string
+
+func (n note) Error() string { return string(n) }
 
 // goOnly runs a step of the Go kit in a folder with a go.mod, and skips it
 // in any other.
@@ -226,12 +236,21 @@ func (c *checker) run(ctx context.Context, chosen []step, out io.Writer) error {
 	for _, s := range chosen {
 		err := s.run(c, ctx)
 
-		var nothing inapplicable
+		var (
+			nothing inapplicable
+			noted   note
+		)
 
 		switch {
 		case errors.As(err, &nothing):
 			if !c.quiet {
 				err = say(out, "skip  %s: %s\n", s.name, nothing)
+			} else {
+				err = nil
+			}
+		case errors.As(err, &noted):
+			if !c.quiet {
+				err = say(out, "note  %s\n%s\n", s.name, indent(string(noted)))
 			} else {
 				err = nil
 			}
@@ -1683,104 +1702,6 @@ func (c *checker) snapshot(ctx context.Context) (map[string]content, error) {
 	}
 
 	return files, root.Close()
-}
-
-// testZone is the local time zone the tests run in: 12:45 or 13:45 ahead of
-// UTC, so a test that reads local time as UTC, or as whole hours, fails on
-// every machine and not only on one abroad.
-const testZone = "Pacific/Chatham"
-
-// tests runs the tests in testZone, and fails a package whose tests did not
-// run. When a TestMain returns without calling m.Run, the test binary exits
-// with the code only m.Run sets, still 0 (go1.27.5,
-// src/cmd/go/internal/load/test.go:884), and go test reports ok. The events
-// of -json show whether a test ran.
-func (c *checker) tests(ctx context.Context) error {
-	stdout, stderr, err := execute(ctx, c.module, "", nil, "go", "test", "-json", "-race", "-count=1", "-shuffle=on", "-exec", "env TZ="+testZone, "./...")
-	text, unrun := readTests(stdout)
-
-	var problems []error
-
-	if err != nil {
-		problems = append(problems, failure(text, stderr, err))
-	}
-
-	for _, pkg := range unrun {
-		problems = append(problems, fmt.Errorf("%s: its TestMain returned before m.Run, so its tests did not run: call m.Run on every path through TestMain", pkg))
-	}
-
-	return errors.Join(problems...)
-}
-
-// testEvent is a line of go test -json: a test event (`go doc test2json`), or
-// a build event, which names its package in ImportPath (`go help buildjson`).
-type testEvent struct {
-	Action  string `json:"Action"`
-	Package string `json:"Package"`
-	Test    string `json:"Test"`
-	Output  string `json:"Output"`
-}
-
-// noTestsToRun is the line m.Run prints when it finds no test to run
-// (go1.27.5, src/testing/testing.go:2607). go test looks for the same line
-// (src/cmd/go/internal/test/test.go:1395).
-const noTestsToRun = "testing: warning: no tests to run\n"
-
-// readTests reads the events of go test -json. It returns the text plain go
-// test prints: the output of a test that failed, everything a package that
-// failed printed, the last line of every other package, and the build's
-// output. It also returns the packages that passed without running m.Run: no
-// test ran, and m.Run did not say it found none.
-func readTests(stream string) (string, []string) {
-	type key struct{ pkg, test string }
-
-	var (
-		events []testEvent
-		failed = map[key]bool{}
-		ran    = map[string]bool{}
-		last   = map[string]int{}
-		passed []string
-	)
-
-	for line := range strings.Lines(stream) {
-		var e testEvent
-		if json.Unmarshal([]byte(line), &e) != nil {
-			e = testEvent{Action: "output", Output: line}
-		}
-
-		switch {
-		case e.Action == "run", e.Output == noTestsToRun:
-			ran[e.Package] = true
-		case e.Action == "fail":
-			failed[key{e.Package, e.Test}] = true
-		case e.Action == "pass" && e.Test == "":
-			passed = append(passed, e.Package)
-		}
-
-		if e.Test == "" && e.Output != "" {
-			last[e.Package] = len(events)
-		}
-
-		events = append(events, e)
-	}
-
-	var text strings.Builder
-
-	for i, e := range events {
-		if e.Package == "" || failed[key{e.Package, e.Test}] || e.Test == "" && last[e.Package] == i {
-			text.WriteString(e.Output)
-		}
-	}
-
-	var unrun []string
-
-	for _, pkg := range passed {
-		if !ran[pkg] {
-			unrun = append(unrun, pkg)
-		}
-	}
-
-	return text.String(), unrun
 }
 
 // osvLockfiles are the lockfiles and manifests osv-scanner v2.7.1 reads by

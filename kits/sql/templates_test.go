@@ -7,7 +7,6 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
-	"time"
 )
 
 // postgresImages are the PostgreSQL releases the templates run on, pinned by
@@ -133,22 +132,13 @@ func startPostgres(t *testing.T, image string) postgres {
 		}
 	})
 
-	tick := time.NewTicker(time.Second)
-	defer tick.Stop()
-
-	deadline := time.After(2 * time.Minute)
-
-	for {
-		if exec.CommandContext(t.Context(), "docker", "exec", db.container, "pg_isready", "--host", "127.0.0.1", "--dbname", "app").Run() == nil {
-			return db
-		}
-
-		select {
-		case <-tick.C:
-		case <-deadline:
-			t.Fatalf("%s took no connection in 2 minutes", image)
-		}
+	// The wait runs in the container, under its own two-minute limit.
+	wait := "timeout 120 sh -c 'until pg_isready --host 127.0.0.1 --dbname app; do sleep 1; done'"
+	if out, err := exec.CommandContext(t.Context(), "docker", "exec", db.container, "sh", "-c", wait).CombinedOutput(); err != nil {
+		t.Fatalf("%s took no connection in 2 minutes: %v\n%s", image, err, out)
 	}
+
+	return db
 }
 
 // psql runs a script in the container's app database as a user, stopping at

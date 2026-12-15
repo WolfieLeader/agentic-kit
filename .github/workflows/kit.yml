@@ -29,9 +29,12 @@ jobs:
         run: |
           PREFIX="$RUNNER_TEMP/tools" sh tools/ubuntu.sh
           echo "$RUNNER_TEMP/tools/bin" >> "$GITHUB_PATH"
-      # kit-vet runs as the go.mod tool of the repository.
-      - name: Build kit
-        run: go build -o "$RUNNER_TEMP/tools/bin/kit" ./cmd/kit
+      # The repository runs kit-vet as its go.mod tool. The tests build
+      # projects of their own, which find kit-vet on PATH.
+      - name: Build kit and kit-vet
+        run: |
+          go build -o "$RUNNER_TEMP/tools/bin/kit" ./cmd/kit
+          go build -o "$RUNNER_TEMP/tools/bin/kit-vet" ./kits/go/analyzers/cmd/kit-vet
       # The kit checks itself with the command a project runs.
       - name: Check
         run: kit check

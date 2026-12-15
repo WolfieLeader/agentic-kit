@@ -28,10 +28,10 @@ func passing() map[string]string {
 		"README.md":            "# app\n\nAdds numbers.\n",
 		".rumdl.toml":          "[global]\ndisable = [\"MD013\"]\n",
 		"skills/demo/SKILL.md": "---\nname: demo\ndescription: Example skill.\n---\n\n# Demo\n\nBody.\n",
-		".github/workflows/ci.yml": "name: CI\n\non:\n  pull_request:\n\npermissions:\n  contents: read\n\njobs:\n  test:\n    name: Test\n" +
-			"    runs-on: ubuntu-24.04\n    steps:\n      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1\n" +
+		".github/workflows/ci.yml": "name: CI\n\non:\n  pull_request:\n\npermissions:\n  contents: read\n\n" +
+			"concurrency:\n  group: ${{ github.workflow }}-${{ github.ref }}\n  cancel-in-progress: true\n\njobs:\n  test:\n    name: Test\n" +
+			"    runs-on: ubuntu-24.04\n    timeout-minutes: 10\n    steps:\n      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1\n" +
 			"        with:\n          persist-credentials: false\n      - run: go test ./...\n",
-		".github/dependabot.yml":   "version: 2\nupdates:\n  - package-ecosystem: gomod\n    directory: /\n    schedule:\n      interval: weekly\n    cooldown:\n      default-days: 7\n",
 		"build.sh":                 "#!/bin/sh\nset -eu\n\nif [ \"${1:-}\" = fast ]; then\n\tgo build ./...\nfi\n",
 		"Dockerfile":               "FROM scratch\nCOPY app /app\nUSER 65532:65532\nENTRYPOINT [\"/app\"]\n",
 		".dockerignore":            "*\n!app\n",
@@ -213,7 +213,9 @@ func TestCheckFindsOneDefectPerTool(t *testing.T) {
 		{"zizmor", ".github/workflows/ci.yml", workflow + "        env:\n          TOKEN: ${{ secrets.DEPLOY_TOKEN }}\n"},
 		{"zizmor", ".github/workflows/ci.yml", strings.Replace(workflow, "run: go test ./...", "run: echo \"${{ github.sha }}\"", 1)},
 		{"zizmor", ".github/actions/setup/action.yml", "name: Setup\ndescription: Setup\nruns:\n  using: composite\n  steps:\n    - uses: actions/checkout@v4\n"},
-		{"zizmor", ".github/dependabot.yml", "version: 2\nupdates:\n  - package-ecosystem: gomod\n    directory: /\n    schedule:\n      interval: weekly\n"},
+		{"github actions", ".github/workflows/ci.yml", strings.Replace(workflow, "    timeout-minutes: 10\n", "", 1)},
+		{"github actions", ".github/dependabot.yml", "version: 2\nupdates:\n  - package-ecosystem: gomod\n    directory: /\n    schedule:\n      interval: weekly\n    cooldown:\n      default-days: 7\n"},
+		{"github actions", ".github/zizmor.yml", "rules:\n  artipacked:\n    disable: true\n"},
 		{"shellcheck", "build.sh", "#!/bin/sh\nset -eu\n\ngo build $1\n"},
 		{"shellcheck", "my build.sh", "#!/bin/sh\nset -eu\n\ngo build $1\n"},
 		{"shellcheck", "--version", "#!/bin/sh\nset -eu\n\ngo build $1\n"},
@@ -497,7 +499,7 @@ func TestCheckRunsTheProject(t *testing.T) {
 func TestCheckSkipsWhatIsNotThere(t *testing.T) {
 	files := passing()
 	for _, name := range []string{
-		".github/workflows/ci.yml", ".github/dependabot.yml", "build.sh", "Dockerfile", ".dockerignore", "Makefile",
+		".github/workflows/ci.yml", "build.sh", "Dockerfile", ".dockerignore", "Makefile",
 		"README.md", ".rumdl.toml", "skills/demo/SKILL.md", "migrations/001_init.sql", "sqlc.yaml", "proto/buf.yaml",
 		"testdata/sample/go.mod",
 	} {
@@ -513,7 +515,7 @@ func TestCheckSkipsWhatIsNotThere(t *testing.T) {
 		t.Fatalf("kit check -fast: %v\n%s", err, out.String())
 	}
 
-	for _, step := range []string{"modules", "lychee", "rumdl", "skills", "hidden text", "actionlint", "zizmor", "shellcheck", "shfmt", "docker", "checkmake", "squawk", "migration history", "sqlc", "buf"} {
+	for _, step := range []string{"modules", "lychee", "rumdl", "skills", "hidden text", "actionlint", "zizmor", "github actions", "shellcheck", "shfmt", "docker", "checkmake", "squawk", "migration history", "sqlc", "buf"} {
 		if !strings.Contains(out.String(), "skip  "+step+": ") {
 			t.Errorf("%s was not skipped:\n%s", step, out.String())
 		}
@@ -1494,5 +1496,27 @@ func TestCheckNeedsShellcheckForWorkflows(t *testing.T) {
 	err = c.run(t.Context(), only("actionlint"), &out)
 	if got := failures(out.String()); err == nil || !slices.Equal(got, []string{"actionlint"}) || !strings.Contains(out.String(), "shellcheck is not installed") {
 		t.Errorf("failed steps: %v (%v), want actionlint to need shellcheck\n%s", got, err, out.String())
+	}
+}
+
+// TestAuditNeedsAGitHubToken runs zizmor's online audits with no token and no
+// gh to ask for one. zizmor would skip the audits and pass; the step fails.
+func TestAuditNeedsAGitHubToken(t *testing.T) {
+	dir := repository(t, ".", passing())
+
+	c, err := newChecker(t.Context(), dir, true, false)
+	if err != nil {
+		t.Fatalf("read the repository: %v", err)
+	}
+
+	t.Setenv("GH_TOKEN", "")
+	t.Setenv("GITHUB_TOKEN", "")
+	t.Setenv("PATH", t.TempDir())
+
+	var out bytes.Buffer
+
+	err = c.run(t.Context(), only("zizmor online"), &out)
+	if got := failures(out.String()); err == nil || !slices.Equal(got, []string{"zizmor online"}) || !strings.Contains(out.String(), "need a GitHub token") {
+		t.Errorf("failed steps: %v (%v), want zizmor online to need a token\n%s", got, err, out.String())
 	}
 }

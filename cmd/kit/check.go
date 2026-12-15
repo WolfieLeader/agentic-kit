@@ -19,6 +19,7 @@ import (
 	"strings"
 	"time"
 
+	actions "github.com/WolfieLeader/agentic-kit/kits/github-actions"
 	kit "github.com/WolfieLeader/agentic-kit/kits/go"
 	"go.yaml.in/yaml/v4"
 )
@@ -52,6 +53,7 @@ func steps() []step {
 		{"hidden text", true, (*checker).hiddenText},
 		{"actionlint", true, (*checker).workflows},
 		{"zizmor", true, (*checker).workflowAudit},
+		{"github actions", true, (*checker).workflowChecks},
 		{"shellcheck", true, (*checker).shell},
 		{"shfmt", true, (*checker).shellFormat},
 		{"docker", true, (*checker).docker},
@@ -78,6 +80,7 @@ func auditSteps() []step {
 		{"govulncheck", false, goOnly((*checker).dependencies)},
 		{"osv-scanner", false, (*checker).lockfiles},
 		{"docker images", false, (*checker).dockerImages},
+		{"zizmor online", false, (*checker).workflowAuditOnline},
 		{"terraform init", false, terraformOnly((*checker).terraformInit)},
 	}
 }
@@ -994,41 +997,6 @@ func prose(file string) bool {
 	return false
 }
 
-func workflow(file string) bool {
-	ext := path.Ext(file)
-
-	return path.Dir(file) == ".github/workflows" && (ext == ".yml" || ext == ".yaml")
-}
-
-func action(file string) bool {
-	base := path.Base(file)
-
-	return strings.HasPrefix(file, ".github/actions/") && (base == "action.yml" || base == "action.yaml")
-}
-
-func githubAction(file string) bool {
-	return workflow(file) || action(file)
-}
-
-// zizmorInput is a file zizmor audits: a workflow, a composite action, or the
-// Dependabot configuration, whose updates need a cooldown.
-func zizmorInput(file string) bool {
-	return githubAction(file) || file == ".github/dependabot.yml" || file == ".github/dependabot.yaml"
-}
-
-func (c *checker) workflows(ctx context.Context) error {
-	// actionlint v1.7.12 checks the scripts of the workflows with
-	// shellcheck, and leaves them unchecked when it is not on PATH
-	// (linter.go:574).
-	if len(c.matched(workflow)) > 0 {
-		if err := installed("shellcheck"); err != nil {
-			return fmt.Errorf("actionlint checks the scripts of the workflows with shellcheck: %w", err)
-		}
-	}
-
-	return c.over(ctx, "workflow", workflow, "actionlint", "-no-color")
-}
-
 // shellExtensions make a file a shell script: shfmt's (mvdan.cc/sh/v3 v3.15.0,
 // fileutil/file.go:20) and shellcheck's (v0.12.0, src/ShellCheck/Data.hs:187-191),
 // which reads direnv's .envrc, a name that is all extension, as bash.
@@ -1160,7 +1128,7 @@ func (c *checker) shell(ctx context.Context) error {
 	}
 
 	// A run step's disable directive turns checks off as a script's does.
-	problems = append(problems, c.judgeLines(c.matched(action), shellcheckIgnore))
+	problems = append(problems, c.judgeLines(c.matched(actions.Action), shellcheckIgnore))
 
 	for _, step := range steps {
 		problems = append(problems, step.check(ctx, c.repo))
@@ -1210,7 +1178,7 @@ type actionStep struct {
 // refuses an action.yml, zizmor runs no shellcheck, and shfmt finds no script
 // in YAML.
 func (c *checker) actionSteps() ([]actionStep, error) {
-	files := c.matched(action)
+	files := c.matched(actions.Action)
 	if len(files) == 0 {
 		return nil, nil
 	}

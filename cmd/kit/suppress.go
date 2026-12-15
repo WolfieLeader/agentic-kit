@@ -52,7 +52,7 @@ func refused(pattern *regexp.Regexp, what, instead string) func(string) string {
 
 var (
 	zizmorIgnore = eachLine(refused(regexp.MustCompile(`(?i)#\s*zizmor:\s*ignore\b`),
-		"zizmor ignore", "zizmor.yml"))
+		"zizmor ignore", "the exceptions of the github-actions section of agentic-kit.yaml"))
 
 	bufIgnore = eachLine(refused(regexp.MustCompile(`buf:lint:ignore\b`),
 		"buf lint ignore", "lint.ignore_only in buf.yaml"))

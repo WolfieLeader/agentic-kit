@@ -1,0 +1,84 @@
+apiVersion: policy/v1
+kind: PodDisruptionBudget
+metadata:
+  name: web-max
+spec:
+  maxUnavailable: 0
+  selector:
+    matchLabels:
+      app: web
+---
+apiVersion: policy/v1
+kind: PodDisruptionBudget
+metadata:
+  name: web-min
+spec:
+  minAvailable: 100%
+  selector:
+    matchLabels:
+      app: web
+---
+apiVersion: autoscaling/v2
+kind: HorizontalPodAutoscaler
+metadata:
+  name: gone
+spec:
+  scaleTargetRef:
+    apiVersion: apps/v1
+    kind: Deployment
+    name: gone
+  minReplicas: 2
+  maxReplicas: 4
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRoleBinding
+metadata:
+  name: deployer
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: ClusterRole
+  name: cluster-admin
+subjects:
+  - kind: ServiceAccount
+    name: deployer
+    namespace: default
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata:
+  name: everything
+rules:
+  - apiGroups: [""]
+    resources: ["*"]
+    verbs: ["get"]
+---
+apiVersion: security.openshift.io/v1
+kind: SecurityContextConstraints
+metadata:
+  name: open
+allowPrivilegedContainer: true
+---
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: settings
+  annotations:
+    ignore-check.kube-linter.io/latest-tag: "the tag moves on purpose"
+data:
+  mode: one
+---
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: settings
+data:
+  mode: two
+---
+apiVersion: extensions/v1beta1
+kind: Ingress
+metadata:
+  name: old
+spec:
+  backend:
+    serviceName: web
+    servicePort: 80

@@ -1,0 +1,73 @@
+# The SQL kit's own checks: what squawk, goose and sqlc do not check, and what makes one runner
+# apply every migration. Each is on, says why in one sentence of fact, and prints its message, which
+# says what to write instead.
+#
+#   rule      the name kit check prints, and the name an exception in agentic-kit.yaml lifts.
+#   state     on or off.
+#   why       one sentence of fact.
+#   message   what kit check prints after the file and line.
+rules:
+  - rule: no-down
+    state: on
+    why: "The kit writes no down migrations (README.md, decision 3): a Down section is code no test runs, and running one on a database with data loses what was written since the Up section ran."
+    message: "a migration has no Down section: remove it, and undo a change with a new migration that goes forward"
+  - rule: transaction
+    state: on
+    why: "goose runs a file in one transaction unless it says NO TRANSACTION, and PostgreSQL refuses CREATE INDEX CONCURRENTLY, VACUUM and the other statements that cannot run in a transaction block, so the migration fails when it runs."
+    message: "this statement cannot run in a transaction: move it to a file of its own that starts with -- +goose Up and -- +goose NO TRANSACTION"
+  - rule: no-transaction
+    state: on
+    why: "goose runs a NO TRANSACTION file one statement at a time with nothing to roll back, so a second statement that fails leaves the first applied and the version unrecorded, and the next run applies the first again."
+    message: "a NO TRANSACTION file holds SET statements and one statement that cannot run in a transaction, and nothing else: move the rest to a file goose runs in a transaction"
+  - rule: migration-version
+    state: on
+    why: "goose takes a migration's version from the number before the first underscore of its name, and refuses to run a folder where two files have the same version."
+    message: "two migrations in this folder have the same version: give this one a version after the folder's newest"
+  - rule: table-rewrite
+    state: on
+    why: "VACUUM FULL and CLUSTER hold an ACCESS EXCLUSIVE lock for the whole rewrite, PostgreSQL 18 has no online form of either, and squawk's prefer-repack reports them only from 19 on (crates/squawk_linter/src/rules/prefer_repack.rs:61 at v2.75.0)."
+    message: "VACUUM FULL and CLUSTER block reads and writes for the whole rewrite: take it out of the migrations, or declare sql.postgres: 19 and write REPACK (CONCURRENTLY) in a NO TRANSACTION file"
+  - rule: postgres-19
+    state: on
+    why: "REPACK is new in PostgreSQL 19 (PostgreSQL 19 docs, REPACK), so on a project that declares 18, the oldest release it runs on, the migration fails with a syntax error."
+    message: "REPACK needs PostgreSQL 19: declare sql.postgres: 19 in agentic-kit.yaml once every database the project runs on is 19"
+  - rule: set-expression
+    state: on
+    why: "ALTER COLUMN ... SET EXPRESSION changes the values existing clients read, and on a STORED column rewrites the table under an ACCESS EXCLUSIVE lock (PostgreSQL 19 docs, ALTER TABLE)."
+    message: "SET EXPRESSION changes what existing clients read: add a new generated column with the new expression and move the readers to it"
+  - rule: drizzle-folder
+    state: on
+    why: "goose applies the migrations of a Drizzle project from the files the kit derives, so a drizzle-kit folder that no sql.drizzle entry names is never applied."
+    message: "drizzle-kit writes migrations here and no sql.drizzle entry in agentic-kit.yaml derives goose files from them: add one, then run kit fix"
+  - rule: drizzle-derived
+    state: on
+    why: "The goose files of a Drizzle project are derived from drizzle-kit's migrations, so one edited by hand, missing or left over differs from what drizzle-kit wrote and goose applies something else."
+    message: "the goose files differ from what the kit derives from drizzle-kit's migrations: run kit fix, and change the SQL in drizzle-kit's migration.sql, never in the goose folder"
+  - rule: drizzle-timestamptz
+    state: on
+    why: "Drizzle's timestamp() is timestamp without time zone unless withTimezone is true (drizzle-orm/src/pg-core/columns/timestamp.ts at v1.0.0-rc.6), and squawk's prefer-timestamp-tz would report it only in the generated SQL, after drizzle-kit wrote it."
+    message: "timestamp() without withTimezone: true stores a time with no offset: write timestamp(name, { withTimezone: true })"
+  - rule: drizzle-bigint
+    state: on
+    why: "Drizzle's integer(), smallint(), serial() and smallserial() are 32-bit and 16-bit columns (drizzle-orm/src/pg-core/columns at v1.0.0-rc.6), and squawk's prefer-bigint rules would report them only in the generated SQL, after drizzle-kit wrote it."
+    message: "a 32-bit or 16-bit column runs out of values: write bigint(name, { mode: 'number' }), with .generatedAlwaysAsIdentity() for a key"
+  - rule: drizzle-migrator
+    state: on
+    why: "Drizzle's migrator runs every pending migration in one transaction, so it cannot run CREATE INDEX CONCURRENTLY, and it takes no lock against a second runner (atlases/sql/open-questions.md, decision 1)."
+    message: "goose applies the migrations (README.md, decision 1): remove the drizzle-orm migrator import, and run goose up in the deploy's migrate job"
+  - rule: drizzle-kit-apply
+    state: on
+    why: "drizzle-kit migrate runs Drizzle's migrator, and drizzle-kit push changes the database from the schema with no migration file, so neither leaves a history goose can apply elsewhere."
+    message: "goose applies the migrations (README.md, decision 1): run drizzle-kit generate to write a migration, and goose up to apply it"
+  - rule: migration-runner
+    state: on
+    why: "A schema has one migration history, so one runner applies it; dbmate, Atlas and graphile-migrate each keep a history of their own that goose does not read."
+    message: "goose applies the migrations (README.md, decision 1): remove this runner"
+  - rule: goose-provider
+    state: on
+    why: "goose's package-level functions run with no lock, so two deploys that migrate at once apply the same migration twice; a Provider with WithSessionLocker holds a PostgreSQL advisory lock for the run (provider_run.go, initialize, at v3.30.2)."
+    message: "apply migrations with goose.NewProvider(goose.DialectPostgres, db, fsys, goose.WithSessionLocker(locker)), where locker comes from lock.NewPostgresSessionLocker"
+  - rule: squawk-settings
+    state: on
+    why: "kit check hands squawk the kit's decisions and the project's PostgreSQL release from agentic-kit.yaml, so a .squawk.toml would only mislead whoever reads it, and an editor that runs squawk with it."
+    message: "the SQL kit gives squawk its settings: remove this file, set sql.postgres and write exceptions under sql.exceptions in agentic-kit.yaml"

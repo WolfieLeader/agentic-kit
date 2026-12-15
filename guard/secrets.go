@@ -109,9 +109,28 @@ func (c *checker) isSecret(dir, p string) bool {
 }
 
 // unshared reports whether p, relative to dir, is a secret file that not
-// everyone who has its repository already has: see shared.
-func (c *checker) unshared(dir, p string) bool {
-	return c.isSecret(dir, p) && !c.shared(dir, p)
+// everyone who has its repository already has: see shared. A file it
+// lets by is noted, so that run can block the read when the command can
+// change the file first.
+func (c *checker) unshared(k *call, by, p string) bool {
+	if !c.isSecret(k.dir, p) {
+		return false
+	}
+
+	if !c.shared(k.dir, p) {
+		return true
+	}
+
+	c.sharedReads = append(c.sharedReads, sharedRead{k: k, by: by, p: p, path: abs(k.dir, p)})
+
+	return false
+}
+
+// sharedRead is a read of a secret file that its repository shares, by
+// the call k: by is its program, or "" for a redirect.
+type sharedRead struct {
+	k           *call
+	by, p, path string
 }
 
 // shared reports whether the file at p, relative to dir, holds after links
@@ -121,33 +140,137 @@ func (c *checker) unshared(dir, p string) bool {
 // in, as git-crypt's does, fail; so does any path git cannot answer for.
 // hash-object --no-filters hashes the bytes on disk as they are
 // (git-hash-object(1)), and HEAD:./name names the committed file in the
-// folder git runs in (gitrevisions(7)).
+// folder git runs in (gitrevisions(7)). Only the kinds a project commits
+// on purpose pass, and none in a repository whose top is the home folder,
+// which holds the user's own keys.
 func (c *checker) shared(dir, p string) bool {
 	full := abs(dir, p)
 	if full == "" {
 		return false
 	}
 
-	d, name := filepath.Split(realPath(full))
+	real := realPath(full)
+	r, ok := findRepo(filepath.Dir(real))
+
+	if !ok || r.top == c.home || r.top == realPath(c.home) || !c.shareable(full) || !c.shareable(real) {
+		return false
+	}
+
+	d, name := filepath.Split(real)
 	head, committed := c.git(d, "rev-parse", "--verify", "--quiet", "--end-of-options", "HEAD:./"+name)
 	disk, read := c.git(d, "hash-object", "--no-filters", "--", name)
 
 	return committed && read && head == disk
 }
 
+// shareable reports whether p is a kind of secret file that projects
+// commit on purpose, as fixtures and settings: .env files, .npmrc,
+// .envrc, and .pem, .key, and .tfvars files, outside a folder, such as
+// .ssh or .secrets, that marks every file in it secret.
+func (c *checker) shareable(p string) bool {
+	base := strings.ToLower(filepath.Base(p))
+	kind := base == ".npmrc" || base == ".envrc" || base == ".env" || strings.HasPrefix(base, ".env.") ||
+		slices.ContainsFunc([]string{".pem", ".key", ".tfvars"}, func(ext string) bool { return strings.HasSuffix(base, ext) })
+
+	return kind && !secretPath(c.home, filepath.Join(filepath.Dir(p), "plain.txt"))
+}
+
 // headBlob reports whether git's rev:path names the bytes HEAD commits at
 // path, as HEAD:.env does, and main:.env when main's .env is HEAD's. An
-// older commit, the index (:path), and a stash may hold others.
-func (c *checker) headBlob(dir, spec string) bool {
-	i := strings.Index(spec, ":")
-	if i < 0 || dir == "" {
+// older commit, the index (:path) when it differs, and a stash may hold
+// others.
+func (c *checker) headBlob(dir, spec, path string) bool {
+	if !strings.Contains(spec, ":") || dir == "" {
 		return false
 	}
 
 	blob, ok := c.git(dir, "rev-parse", "--verify", "--quiet", "--end-of-options", spec)
-	head, committed := c.git(dir, "rev-parse", "--verify", "--quiet", "--end-of-options", "HEAD:"+spec[i+1:])
+	head, committed := c.git(dir, "rev-parse", "--verify", "--quiet", "--end-of-options", "HEAD:"+path)
 
 	return ok && committed && blob == head
+}
+
+// gitElsewhere reports whether git may read another repository, index,
+// or object store than the one the folder holds, or run a textconv or
+// smudge filter, which turns a git-crypt file's blob into its plaintext
+// (git-cat-file(1) --textconv, --filters): a global option before the
+// subcommand, or a variable that moves the repository (git(1)
+// ENVIRONMENT).
+func gitElsewhere(k *call) bool {
+	a := k.args()
+	if hasWord(a, "--textconv", "--filters") {
+		return true
+	}
+
+	for _, w := range a {
+		if !w.known {
+			return true
+		}
+
+		if !strings.HasPrefix(w.s, "-") {
+			break // the subcommand
+		}
+
+		if slices.ContainsFunc(gitGlobals, func(g string) bool { return w.s == g || strings.HasPrefix(w.s, g+"=") }) {
+			return true
+		}
+	}
+
+	return slices.ContainsFunc(gitPlaces, func(v string) bool { _, set := k.vars[v]; return set })
+}
+
+// gitPlaces are the variables that point git at another repository, index,
+// or object store (git(1) ENVIRONMENT).
+var gitPlaces = []string{
+	"GIT_DIR", "GIT_WORK_TREE", "GIT_INDEX_FILE", "GIT_OBJECT_DIRECTORY", "GIT_ALTERNATE_OBJECT_DIRECTORIES", "GIT_COMMON_DIR",
+	"GIT_NAMESPACE", "GIT_CONFIG", "GIT_CONFIG_PARAMETERS", "GIT_CONFIG_COUNT",
+}
+
+// changedFirst blocks a read of a shared secret file when another part of
+// the command can change the file before the read, since shared judged it
+// as it is before the command runs: a program other than readOnly's, a
+// word the guard cannot read as a program, or a redirect that writes the
+// file or a file the guard cannot name.
+func (c *checker) changedFirst() error {
+	for _, r := range c.sharedReads {
+		other := slices.ContainsFunc(c.changers, func(k *call) bool { return k == nil || k != r.k })
+		if !other && !slices.ContainsFunc(c.written, func(p string) bool { return p == r.path || realPath(p) == realPath(r.path) }) {
+			continue
+		}
+
+		what := r.by + " reads " + r.p
+		if r.by == "" {
+			what = "reading " + r.p
+		}
+
+		return deny(famSecrets, "%s, a secret file, in a command that can change it first; read it in a command of its own", what)
+	}
+
+	return nil
+}
+
+// readOnly are the programs that neither write files nor run others, so a
+// committed secret file the command reads is still the committed one.
+var readOnly = strings.Fields("cat bat batcat head tail tac nl rev grep egrep fgrep jq gojq od hexdump strings diff colordiff " +
+	"cut paste column fold fmt pr expand wc ls stat file echo printf true false test [ : pwd cd pushd popd basename dirname")
+
+// gitReadOnly are the git subcommands that change no file but the index
+// when they run with no global option and no --output.
+var gitReadOnly = strings.Fields("status show log diff blame cat-file ls-files rev-parse")
+
+// readsOnly reports whether k is one of readOnly's programs, a git
+// command of gitReadOnly's, or openssl with no file to write.
+func readsOnly(k *call) bool {
+	a := k.args()
+
+	switch k.name() {
+	case "git":
+		return len(a) > 0 && slices.Contains(gitReadOnly, a[0].s) && !hasWord(a, "--output") && !hasPrefixWord(a, "--output=")
+	case "openssl":
+		return !hasWord(a, "-out", "-keyout", "-writerand") // openssl(1)
+	}
+
+	return slices.Contains(readOnly, k.name())
 }
 
 // picksSecrets reports whether a glob picks out secret files by name, such
@@ -225,10 +348,10 @@ func (c *checker) readsSecret(k *call) error {
 		spec := s
 		s = s[strings.LastIndex(s, "@")+1:]
 		if name == "git" {
-			s = s[strings.Index(s, ":")+1:]
+			s = gitPath(s)
 		}
 
-		if c.printsSecret(name, k.dir, spec, s) || len(w.pats) > 0 && slices.Contains(w.pats, s) && picksSecrets(s, false) {
+		if c.printsSecret(k, spec, s) || len(w.pats) > 0 && slices.Contains(w.pats, s) && picksSecrets(s, false) {
 			return deny(famSecrets, "%s reads %s, a secret file, and puts its values in the output%s", name, w.s, readInstead)
 		}
 	}
@@ -236,21 +359,43 @@ func (c *checker) readsSecret(k *call) error {
 	return nil
 }
 
-// printsSecret reports whether name puts the secret file s, relative to
-// dir, in the output; spec is the word as written, as git's rev:path. curl
-// sends the file elsewhere, and git can print versions other than the one
-// on disk, so only cat and the like may read a shared file.
-func (c *checker) printsSecret(name, dir, spec, s string) bool {
+// printsSecret reports whether k puts the secret file s, relative to its
+// folder, in the output; spec is the word as written, as git's rev:path.
+// curl sends the file elsewhere, and git can print versions other than
+// the one on disk, so only cat and the like may read a shared file.
+func (c *checker) printsSecret(k *call, spec, s string) bool {
+	name := k.name()
+
 	switch {
-	case !c.isSecret(dir, s):
+	case !c.isSecret(k.dir, s):
 		return false
 	case name == "curl":
 		return true
-	case name == "git":
-		return !c.headBlob(dir, spec)
+	case name != "git":
+		return c.unshared(k, name, s)
+	case gitElsewhere(k) || !c.headBlob(k.dir, spec, s):
+		return true
 	}
 
-	return !c.shared(dir, s)
+	c.sharedReads = append(c.sharedReads, sharedRead{k: k, by: name, p: spec, path: abs(k.dir, s)})
+
+	return false
+}
+
+// gitPath returns the path of git's rev:path, :path, or :<stage>:path, or
+// the word when it holds no colon (gitrevisions(7)).
+func gitPath(s string) string {
+	i := strings.Index(s, ":")
+	if i < 0 {
+		return s
+	}
+
+	p := s[i+1:]
+	if i == 0 && len(p) > 1 && p[0] >= '0' && p[0] <= '3' && p[1] == ':' {
+		return p[2:]
+	}
+
+	return p
 }
 
 // curlFiles returns the words of a curl command that send a file: @file
@@ -665,7 +810,7 @@ func (c *checker) fileTool(tool, p, glob string) error {
 		p = filepath.Join(c.home, p[2:])
 	}
 
-	if c.unshared(c.start, p) {
+	if c.unshared(&call{dir: c.start}, tool, p) {
 		return deny(famSecrets, "%s of %s, a secret file, puts its values in the conversation%s", tool, p, readInstead)
 	}
 

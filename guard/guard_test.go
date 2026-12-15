@@ -501,6 +501,23 @@ func TestCheckFile(t *testing.T) {
 	}
 }
 
+// TestHomeRepo checks that a repository whose top is the home folder,
+// such as one that holds dotfiles, shares none of its secret files.
+func TestHomeRepo(t *testing.T) {
+	t.Parallel()
+
+	f := newFixture(t)
+	opts := guard.Options{Cwd: f.dirs["pub"], Home: f.dirs["pub"], Guard: f.guard}
+
+	if v := guard.Check(t.Context(), "cat .npmrc", opts); v.Allowed {
+		t.Errorf("cat .npmrc in a home repository: allowed, want blocked")
+	}
+
+	if v := guard.CheckFile(t.Context(), "Read", f.dirs["pub"]+"/testdata/cert.pem", "", opts); v.Allowed {
+		t.Errorf("Read of testdata/cert.pem in a home repository: allowed, want blocked")
+	}
+}
+
 func FuzzCheck(f *testing.F) {
 	for _, r := range append(blockedRows(), allowedRows()...) {
 		f.Add(r.cmd)

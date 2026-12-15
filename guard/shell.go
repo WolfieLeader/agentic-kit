@@ -507,31 +507,36 @@ func (c *checker) literal(w *syntax.Word) (string, bool) {
 }
 
 // lead returns the literal text w starts with, up to its first expansion
-// or $'…' string.
+// or $'…' string, or "" when an expansion is not in double quotes: the
+// shell splits that into more words, and globs them, so build/$X can be
+// build/ and src (bash(1) Word Splitting).
 func lead(w *syntax.Word) string {
 	var b strings.Builder
+
+	done := false // past the first expansion
 
 	for _, p := range w.Parts {
 		switch p := p.(type) {
 		case *syntax.Lit:
-			b.WriteString(p.Value)
-		case *syntax.SglQuoted:
-			if p.Dollar {
-				return b.String()
+			if !done {
+				b.WriteString(p.Value)
 			}
-
-			b.WriteString(p.Value)
+		case *syntax.SglQuoted:
+			done = done || p.Dollar
+			if !done {
+				b.WriteString(p.Value)
+			}
 		case *syntax.DblQuoted:
 			for _, q := range p.Parts {
 				l, ok := q.(*syntax.Lit)
-				if !ok {
-					return b.String()
-				}
+				done = done || !ok
 
-				b.WriteString(l.Value)
+				if !done {
+					b.WriteString(l.Value)
+				}
 			}
 		default:
-			return b.String()
+			return ""
 		}
 	}
 
@@ -619,20 +624,31 @@ func (c *checker) redirects(s *syntax.Stmt, k *call) error {
 		case r.Op == syntax.WordHdoc:
 			k.input, _ = c.literal(r.Word)
 		case r.Op == syntax.RdrIn || r.Op == syntax.RdrInOut:
-			if p, ok := c.literal(r.Word); ok && c.unshared(k.dir, p) {
+			if p, ok := c.literal(r.Word); ok && c.unshared(k, "", p) {
 				return deny(famSecrets, "reading %s, a secret file, puts its values in the output%s", p, readInstead)
 			}
 		}
 
 		if slices.Contains(writeOps, r.Op) {
-			p, ok := c.literal(r.Word)
-			if err := c.wrote("a redirect", k.dir, []word{{s: p, known: ok}}); err != nil {
+			if err := c.redirectWrite(k.dir, r.Word); err != nil {
 				return err
 			}
 		}
 	}
 
 	return nil
+}
+
+// redirectWrite notes the file a redirect writes, and checks it.
+func (c *checker) redirectWrite(dir string, w *syntax.Word) error {
+	p, ok := c.literal(w)
+	if full := abs(dir, p); ok && full != "" {
+		c.written = append(c.written, full)
+	} else {
+		c.changers = append(c.changers, nil)
+	}
+
+	return c.wrote("a redirect", dir, []word{{s: p, known: ok}})
 }
 
 // writeOps are the redirects that write a file, and inputOps those that
@@ -672,8 +688,14 @@ func hdoc(w *syntax.Word) string {
 // command unwraps the programs that run another, such as sudo and xargs,
 // and checks the command they run.
 func (c *checker) command(k *call) error {
-	for range maxWraps {
+	for i := range maxWraps {
 		if len(k.argv) == 0 || !k.argv[0].known {
+			// A program the guard cannot read, or one a wrapper runs from
+			// words it cannot read, may change any file.
+			if len(k.argv) > 0 || i > 0 {
+				c.changers = append(c.changers, nil)
+			}
+
 			return nil
 		}
 
@@ -1066,6 +1088,10 @@ func (c *checker) cd(k *call) {
 
 // dispatch checks a command by its program.
 func (c *checker) dispatch(k *call) error {
+	if !readsOnly(k) {
+		c.changers = append(c.changers, k)
+	}
+
 	if rule := rules(k.name()); rule != nil {
 		if err := rule(c, k); err != nil {
 			return err

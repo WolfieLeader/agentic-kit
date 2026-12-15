@@ -65,6 +65,7 @@ const (
 	famParse   = "parse"
 	famGuard   = "guard"
 	maxReason  = 240
+	maxWord    = 64
 	gitTimeout = 2 * time.Second
 )
 
@@ -83,6 +84,7 @@ func Check(ctx context.Context, command string, opts Options) Verdict {
 	return verdict(func() error {
 		c := newChecker(ctx, opts)
 		c.run(command)
+		c.fail(c.changedFirst())
 
 		return c.err
 	})
@@ -116,9 +118,18 @@ func verdict(check func() error) (v Verdict) {
 	return Verdict{Family: famGuard, Reason: oneLine(err.Error())}
 }
 
-// oneLine keeps a reason on one printable line of bounded length.
+// oneLine keeps a reason on one printable line of bounded length. A word
+// past maxWord, such as a long path, keeps its end, which names the file,
+// so the reason after it still fits.
 func oneLine(s string) string {
-	s = strings.Join(strings.FieldsFunc(s, unicode.IsControl), " ")
+	words := strings.Split(strings.Join(strings.FieldsFunc(s, unicode.IsControl), " "), " ")
+	for i, w := range words {
+		if r := []rune(w); len(r) > maxWord {
+			words[i] = "…" + string(r[len(r)-maxWord+1:])
+		}
+	}
+
+	s = strings.Join(words, " ")
 	if r := []rune(s); len(r) > maxReason {
 		s = string(r[:maxReason-1]) + "…"
 	}
@@ -148,6 +159,12 @@ type checker struct {
 	// a pipe, a file, or a $( ) instead of the terminal; printing, that the
 	// words being walked are ones echo or printf prints there.
 	quiet, printing bool
+	// sharedReads are the reads of secret files that their repository
+	// shares, and written the files redirects write. changers are the
+	// calls that may change files, nil for one the guard cannot read.
+	sharedReads []sharedRead
+	written     []string
+	changers    []*call
 }
 
 // ls lists, relative to dir, the files git does not track and .gitignore

@@ -13,7 +13,7 @@ func (c *checker) rm(k *call) error {
 	}
 
 	for _, w := range operands(k.args(), "") {
-		if err := c.rmTree(k.dir, w, false); err != nil {
+		if err := c.rmTree(k.dir, w, false, k.name() == "rm"); err != nil {
 			return err
 		}
 	}
@@ -53,7 +53,7 @@ func (c *checker) find(k *call) error {
 	}
 
 	for _, r := range roots {
-		if err := c.rmTree(k.dir, r, narrowed); err != nil {
+		if err := c.rmTree(k.dir, r, narrowed, false); err != nil {
 			return err
 		}
 	}
@@ -112,12 +112,15 @@ func (c *checker) findExec(k *call, run, roots []word, narrowed bool) error {
 }
 
 // rmTree blocks a recursive delete of w. narrowed lets it delete some
-// files of the working directory or its parents.
-func (c *checker) rmTree(dir string, w word, narrowed bool) error {
+// files of the working directory or its parents. tail lets an unknown end
+// follow a named folder, for rm only: rm refuses a path that ends in ..
+// (rm(1): "It is an error to attempt to remove the files /, . or ..";
+// POSIX rm), but find -delete and rimraf delete build/.. whole.
+func (c *checker) rmTree(dir string, w word, narrowed, tail bool) error {
 	if !w.known {
 		// An unknown end, as in build/"$X", stays in a named folder inside
-		// the working directory, which it deletes when it is empty.
-		if d, ok := under(w.lead); ok {
+		// a known working directory, which it deletes when it is empty.
+		if d, ok := under(w.lead); ok && tail && dir != "" {
 			return c.rmPath(dir, w.s, d, false)
 		}
 
@@ -181,8 +184,13 @@ func (c *checker) tree(dir, p string) (why string, local bool) {
 
 	full := abs(dir, p)
 	if full == "" {
-		if strings.Trim(filepath.Clean(p), "./") == "" {
+		switch cp := filepath.Clean(p); {
+		case strings.Trim(cp, "./") == "":
 			return "the working directory or a parent of it", true
+		case !strings.Contains(cp, "/") || !filepath.IsLocal(cp):
+			// An empty variable makes cd go to the home folder, and Documents
+			// a folder directly in it.
+			return "what may be a folder in the home folder after a cd the guard cannot read", false
 		}
 
 		return "", false

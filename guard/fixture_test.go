@@ -269,6 +269,13 @@ func (f *fixture) pub(t testing.TB) string {
 		"prod.tfvars":       "region = \"us-east-1\"\n",
 		"testdata/cert.pem": "-----BEGIN CERTIFICATE-----\n",
 		"testdata/.env":     "PORT=3000\n",
+		// Committed, but not a kind that is committed on purpose, or in a
+		// folder that marks its files secret.
+		"id_rsa":            "not a real key\n",
+		"terraform.tfstate": "{}\n",
+		"credentials.json":  "{}\n",
+		".dev.vars":         "PORT=3000\n",
+		".secrets/app.pem":  "-----BEGIN CERTIFICATE-----\n",
 		".env.test":         "PORT=3000\n",
 		".env.crypt":        "api_token=not-a-real-token\n",
 	})

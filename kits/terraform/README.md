@@ -52,20 +52,36 @@ The checks read only what git tracks, and skip `testdata` folders.
 | `literal-pins` | A variable, local or function in a module's `source` or `version`, a provider requirement, or `required_version`. |
 | `secret-variables` | A `sensitive` or `ephemeral` variable with a default; a variable named like a secret (`password`, `token`, `api_key` …) that is neither. |
 | `state-in-git` | Tracked state, state backups, or files under `.terraform/`. |
-| `inline-suppression` | `tflint-ignore`, `trivy:ignore`, `tfsec:ignore`, `checkov:skip`, `bridgecrew:skip` and `kics-scan` comments. |
+| `inline-suppression` | `tflint-ignore`, `trivy:ignore`, `tfsec:ignore`, `checkov:skip`, `bridgecrew:skip`, `cortex:skip` and `kics-scan` comments. |
 | `tofu-files` | `.tofu`, `.tofu.json` and `.tofutest.hcl` files, which TFLint does not read. |
 | `validate` | Names `validate`'s findings, so an exception can lift one by its text. |
 
 An exception names one rule or one check, a `path` or a `text` pattern, and `why`. One that lifts nothing fails.
 
-## Why no security scanner
+## Security coverage
 
-None meets the bar: offline, maintained, every check listable so each can be decided, and ignore comments the kit can refuse.
+What holds today: `secret-variables`, `state-in-git`, `state-locking` and `inline-suppression` above, and gitleaks over every file in `kit check`. The pinned TFLint rulesets check that values are valid, not that they are safe. The on rules with a security bearing are few:
 
-- **Trivy** (`trivy config`, v0.77.0): it downloads remote modules and cannot be told not to (`docs/guide/coverage/iac/terraform.md:43` at v0.77.0). With the network blocked it skipped them and passed: 8 findings instead of 11, exit 0. It has no command that lists its checks. The project was compromised in March 2026 (GHSA-69fq-xp46-6x23), and the Docker and Kubernetes kits refuse it for that.
-- **tfsec** is deprecated in favor of Trivy; **Terrascan** and **Regula** are archived; **Checkov** and **KICS** publish no release binaries (Checkov is on PyPI alone).
+| Rule | What it stops |
+| --- | --- |
+| `aws_iam_policy_attachment_exclusive_attachment` | `aws_iam_policy_attachment` detaches the policy from every principal it does not list. |
+| `aws_lambda_function_deprecated_runtime` | A runtime past its deprecation date gets no security patches. |
+| `aws_iam_policy_too_long_policy`, `aws_iam_group_policy_too_long`, `aws_iam_policy_sid_invalid_characters` | An IAM policy AWS rejects at apply. |
+| `aws_s3_bucket_invalid_acl`, `aws_security_group_invalid_protocol`, `aws_security_group_rule_invalid_protocol` | An ACL or protocol AWS rejects at apply. |
+| `google_project_iam_{member,binding,policy,audit_config}_invalid_member` | An IAM member in a form Google rejects. |
 
-The `inline-suppression` check refuses their comments already, so a scanner added later starts with no hidden exceptions.
+### Not covered
+
+No scanner checks for insecure settings (public buckets, open ingress, missing encryption). One pass on 2026-12-15 found none that meets the bar: runs offline, lists every check so each is decided, lets the kit refuse its ignore comments, and is pinned by hash.
+
+| Candidate | What is missing |
+| --- | --- |
+| Checkov 3.4.15 (`uv tool install`) | Hashes: `uv tool install` 0.13.15 takes `--require-build-hashes` alone, so the 95 packages it pulls in install unpinned. It does run offline with `--skip-download` and lists 1,208 Terraform checks (`checkov -l`), most of them posture policies (7 fail on a plain `aws_s3_bucket`) that need a decision each. |
+| KICS v2.2.3 (image by digest) | A container runtime in every check: no release binaries since v1.5.2 (`docs/queries.md:202`). No command lists its 763 Terraform queries, and no doc says it runs offline. |
+| `trivy config` v0.77.0 in `kit audit` | A check list: no command prints one, and the checks come from an untagged `trivy-checks` pseudo-version (`go.mod:26`) that the tool replaces from a registry at run time unless `--skip-check-update`. Remote modules download and cannot be turned off (`docs/guide/coverage/iac/terraform.md:43`). The project was compromised in March 2026 (GHSA-69fq-xp46-6x23). |
+| tfsec, Terrascan, Regula | Deprecated into Trivy, or archived. |
+
+The `inline-suppression` check already refuses every candidate's comment (`checkov:skip`, `bridgecrew:skip`, `cortex:skip`, `trivy:ignore`, `tfsec:ignore`, `kics-scan`), so a scanner added later starts with no hidden exceptions.
 
 ## Known limits
 

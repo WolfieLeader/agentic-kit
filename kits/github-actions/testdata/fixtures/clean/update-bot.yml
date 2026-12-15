@@ -1,0 +1,5 @@
+// path: .github/renovate.json5
+{
+  extends: ['config:best-practices'],
+  minimumReleaseAge: '7 days',
+}

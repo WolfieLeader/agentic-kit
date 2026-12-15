@@ -4,6 +4,7 @@ import (
 	"encoding/json/jsontext"
 	"encoding/json/v2"
 	"fmt"
+	"strconv"
 	"strings"
 
 	"github.com/WolfieLeader/agentic-kit/guard"
@@ -13,17 +14,9 @@ const (
 	claudeSettingsFile = ".claude/settings.json"
 	settingsSchema     = "https://json.schemastore.org/claude-code-settings.json"
 
-	// claudeProject is the folder a Claude Code session started in. Claude
-	// Code reads the project's settings from there, so it is the project
-	// folder (code.claude.com/docs/en/settings).
-	claudeProject = "${CLAUDE_PROJECT_DIR}"
-
-	// guardTool and kitTool are the commands go tool runs: the versions the
-	// project's go.mod pins.
-	guardTool = "agent-guard"
-	kitTool   = "kit"
-	// stopCommand is the kit's Stop hook.
-	stopCommand = "hook-stop"
+	// guardCommand and stopCommand are the kit's commands that the hooks run.
+	guardCommand = "guard --grep-skips-ignored"
+	stopCommand  = "hook-stop"
 
 	// guardTimeout is the guard's budget in seconds, as guard/README.md
 	// wires it: it walks at most 20,000 entries for a recursive search.
@@ -35,6 +28,11 @@ const (
 
 	blockOnFailure    = "block"
 	continueOnFailure = "continue"
+
+	// blockExit blocks the call; warnExit is an error the agent shows and
+	// goes on (code.claude.com/docs/en/hooks#exit-code-output).
+	blockExit = 2
+	warnExit  = 1
 )
 
 type claudeFile struct {
@@ -73,23 +71,40 @@ type hookGroup struct {
 	Hooks   []hook `json:"hooks"`
 }
 
-// hook is a command hook in exec form: command and args, no shell, so
-// nothing in it is parsed twice (code.claude.com/docs/en/hooks).
+// hook is a command hook (code.claude.com/docs/en/hooks#command-hook-fields).
 type hook struct {
 	Type      string   `json:"type"`
 	Command   string   `json:"command"`
-	Args      []string `json:"args"`
+	Args      []string `json:"args,omitempty"`
 	Timeout   int      `json:"timeout"`
 	OnFailure string   `json:"onFailure"`
 }
 
-// claudeTool is a command hook that runs a tool the project's go.mod pins.
-// go -C moves to the project first, as the session may be in a folder below.
-func claudeTool(timeout int, onFailure string, args ...string) hook {
+// KitBinary is where kit sync and kit hooks put the kit, in git's common
+// folder, for the agent hooks to run.
+const KitBinary = "agentic-kit/bin/kit"
+
+// kitCommand is the shell command of a hook that runs the kit binary in
+// git's common folder, which every worktree of a clone shares
+// (git-scm.com/docs/git-rev-parse#Documentation/git-rev-parse.txt---git-common-dir).
+// It runs no go command, so neither a broken go.mod nor a go.work above
+// the project can stop it, and it starts in milliseconds. at is the git
+// option that finds the repository. Without the binary it says the one
+// command that installs it, and exits with missing: 2 blocks the call.
+func kitCommand(at string, missing int, command string) string {
+	return `kit="$(git ` + at + `rev-parse --path-format=absolute --git-common-dir 2>/dev/null)/` + KitBinary + `"; ` +
+		`[ -x "$kit" ] || { echo "agentic-kit: the kit the hooks run is not installed in this clone: run go tool kit hooks" >&2; exit ` + strconv.Itoa(missing) + `; }; ` +
+		`exec "$kit" ` + command
+}
+
+// claudeHook is a hook that runs the kit in the project of the session:
+// Claude Code sets CLAUDE_PROJECT_DIR for every hook, and the session may
+// be in a folder below (code.claude.com/docs/en/hooks#reference-scripts-by-path).
+// Shell form: it needs the shell to find the binary.
+func claudeHook(timeout, missing int, onFailure, command string) hook {
 	return hook{
 		Type:      "command",
-		Command:   "go",
-		Args:      append([]string{"-C", claudeProject, "tool"}, args...),
+		Command:   kitCommand(`-C "$CLAUDE_PROJECT_DIR" `, missing, command),
 		Timeout:   timeout,
 		OnFailure: onFailure,
 	}
@@ -98,10 +113,10 @@ func claudeTool(timeout int, onFailure string, args ...string) hook {
 func claudeSettings(p *Project) ([]byte, error) {
 	// --grep-skips-ignored: Claude Code's grep is an embedded ugrep that
 	// skips what .gitignore lists (guard/README.md).
-	guard := []hook{claudeTool(guardTimeout, blockOnFailure, guardTool, "--grep-skips-ignored")}
+	guard := []hook{claudeHook(guardTimeout, blockExit, blockOnFailure, guardCommand)}
 
 	file := claudeFile{
-		Comment: Marker,
+		Comment: MergeMarker,
 		Schema:  settingsSchema,
 		// A dependency's instruction files are not the project's, and Claude
 		// Code loads a folder's file when it reads there.
@@ -116,10 +131,10 @@ func claudeSettings(p *Project) ([]byte, error) {
 		Hooks: claudeHooks{
 			// The guard reads shell commands and the paths of the file tools
 			// that read. PowerShell commands it cannot read, so it blocks them.
-			PreToolUse: []hookGroup{{Matcher: "Bash|PowerShell|Read|NotebookRead|Grep", Hooks: guard}},
+			PreToolUse: []hookGroup{{Matcher: "Bash|PowerShell|Read|Grep", Hooks: guard}},
 			// A skill's injected commands skip PreToolUse.
 			PreSkillShellCommand: []hookGroup{{Matcher: "Bash|PowerShell", Hooks: guard}},
-			Stop:                 []hookGroup{{Hooks: []hook{claudeTool(stopTimeout, continueOnFailure, kitTool, stopCommand)}}},
+			Stop:                 []hookGroup{{Hooks: []hook{claudeHook(stopTimeout, warnExit, continueOnFailure, stopCommand)}}},
 		},
 	}
 
@@ -171,11 +186,12 @@ func secretReads() []string {
 	return rules
 }
 
-// editDenies keep Claude Code's Edit and Write tools away from git's hooks
-// and its configuration, where core.hooksPath turns the hooks off. The guard
-// blocks shell writes there, and lets Edit and Write pass.
+// editDenies keep Claude Code's Edit and Write tools away from git's hooks,
+// its configuration, where core.hooksPath turns the hooks off, and the kit
+// the agent hooks run. The guard blocks shell writes there, and lets Edit
+// and Write pass.
 func editDenies() []string {
-	return []string{"Edit(//**/.git/hooks/**)", "Edit(//**/.git/config)"}
+	return []string{"Edit(//**/.git/hooks/**)", "Edit(//**/.git/config)", "Edit(//**/.git/agentic-kit/**)"}
 }
 
 func (p *Project) allowRules() []string {

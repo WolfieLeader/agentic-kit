@@ -721,21 +721,12 @@ func (c *checker) topFile(names ...string) string {
 	return ""
 }
 
-func (c *checker) synced(context.Context) error {
-	return c.runSync(true)
+func (c *checker) synced(ctx context.Context) error {
+	return sync(ctx, c.module, true, io.Discard)
 }
 
-func (c *checker) syncConfig(context.Context) error {
-	return c.runSync(false)
-}
-
-func (c *checker) runSync(checkOnly bool) error {
-	root, err := os.OpenRoot(c.module)
-	if err != nil {
-		return fmt.Errorf("open the project folder: %w", err)
-	}
-
-	return errors.Join(sync(root, checkOnly, io.Discard), syncTerraform(root, checkOnly, io.Discard), root.Close())
+func (c *checker) syncConfig(ctx context.Context) error {
+	return sync(ctx, c.module, false, io.Discard)
 }
 
 // modules finds the Go modules of the repository that no run of the checks

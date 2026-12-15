@@ -128,10 +128,16 @@ func TestMain(m *testing.M) {
 		panic(err)
 	}
 
-	build := exec.CommandContext(context.Background(), "go", "build", "-o", bin, "../../kits/go/analyzers/cmd/kit-vet")
-	if said, buildErr := build.CombinedOutput(); buildErr != nil {
-		panic(fmt.Sprintf("build kit-vet: %v\n%s", buildErr, said))
+	// The kit itself too: sync installs it for the agent hooks, and the
+	// test binary is not the kit.
+	for _, pkg := range []string{"../../kits/go/analyzers/cmd/kit-vet", "."} {
+		build := exec.CommandContext(context.Background(), "go", "build", "-o", bin, pkg)
+		if said, buildErr := build.CombinedOutput(); buildErr != nil {
+			panic(fmt.Sprintf("build %s: %v\n%s", pkg, buildErr, said))
+		}
 	}
+
+	kitExecutable = func() (string, error) { return filepath.Join(bin, "kit"), nil }
 
 	if err = os.Setenv("PATH", bin+string(os.PathListSeparator)+os.Getenv("PATH")); err != nil {
 		panic(err)

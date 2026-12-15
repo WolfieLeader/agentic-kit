@@ -7,12 +7,13 @@ import (
 
 const codexConfigFile = ".codex/config.toml"
 
-// codexTool is the shell command of a Codex hook that runs a tool the
-// project's go.mod pins. Codex runs a hook in the session's folder, through
-// a shell, and its docs resolve repository hooks from the git root
-// (developers.openai.com/codex/hooks).
-func codexTool(args ...string) string {
-	return `go -C "$(git rev-parse --show-toplevel)" tool ` + strings.Join(args, " ")
+// codexHook is the shell command of a Codex hook that runs the kit. Codex
+// runs a hook in the session's folder, through a shell, and its docs
+// resolve repository hooks from the git root
+// (developers.openai.com/codex/hooks), so git finds the repository from
+// there.
+func codexHook(missing int, command string) string {
+	return kitCommand("", missing, command)
 }
 
 // codexConfig renders .codex/config.toml. Codex reads it only in a project
@@ -33,7 +34,7 @@ func codexConfig(p *Project) []byte {
 	line("")
 	line("[[hooks.PreToolUse.hooks]]")
 	line(`type = "command"`)
-	line("command = " + tomlString(codexTool(guardTool)))
+	line("command = " + tomlString(codexHook(blockExit, "guard")))
 	line("timeout = " + strconv.Itoa(guardTimeout))
 	line("")
 	line("# kit check -fast on a changed tree, handed back once.")
@@ -41,7 +42,7 @@ func codexConfig(p *Project) []byte {
 	line("")
 	line("[[hooks.Stop.hooks]]")
 	line(`type = "command"`)
-	line("command = " + tomlString(codexTool(kitTool, stopCommand)))
+	line("command = " + tomlString(codexHook(warnExit, stopCommand)))
 	line("timeout = " + strconv.Itoa(stopTimeout))
 
 	for _, s := range p.servers() {

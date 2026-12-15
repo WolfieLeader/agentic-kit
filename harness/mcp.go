@@ -90,7 +90,7 @@ type mcpServer struct {
 // mcpConfig renders .mcp.json, which Claude Code reads for the project's MCP
 // servers. Each person approves a project's server once.
 func mcpConfig(servers []Server) ([]byte, error) {
-	file := mcpServers{Comment: Marker, Servers: map[string]mcpServer{}}
+	file := mcpServers{Comment: MergeMarker, Servers: map[string]mcpServer{}}
 
 	for _, s := range servers {
 		file.Servers[s.Name] = mcpServer{Command: s.Command, Args: s.Args}

@@ -7,10 +7,12 @@
 // migrations, Protocol Buffers) read the whole repository, with or without a
 // go.mod. Run from the project's folder:
 //
-//	kit sync           writes .golangci.yml, and at the top of a repository
-//	                   the agent harness: Claude Code's and Codex's settings
-//	                   and hooks, .mcp.json, the kit's section of AGENTS.md,
-//	                   the CI workflows, and the branch rules
+//	kit sync           writes .golangci.yml, and when agentic-kit.yaml at the
+//	                   top of the repository has a harness section, the agent
+//	                   harness there: Claude Code's and Codex's settings and
+//	                   hooks, .mcp.json, the kit's section of AGENTS.md, the
+//	                   CI workflows, and the branch rules; and it installs
+//	                   the kit the agent hooks run in git's common folder
 //	kit sync -check    fails when a file is not what sync would write,
 //	                   when a directive goes around agentic-kit.yaml,
 //	                   or when golangci-lint skips code that agentic-kit.yaml
@@ -24,8 +26,11 @@
 //	                   vulnerabilities in the dependencies
 //	kit fix            syncs .golangci.yml and applies safe mechanical fixes
 //	kit hooks          writes git hooks: check -fast before a commit,
-//	                   commit-msg hygiene, and protected-branch + full check
-//	                   before a push
+//	                   commit-msg hygiene, protected-branch + full check
+//	                   before a push, and a fresh install of the kit the
+//	                   agent hooks run after a checkout, merge or rebase;
+//	                   it installs that kit too
+//	kit guard          the agent guard, as the agent hooks run it
 //	kit findings       counts the Finding: trailers in the history, most
 //	                   repeated first; -classes lists the classes
 //	kit verify-binary  verifies a built Go binary's Go version, CGO, trimpath,
@@ -46,6 +51,7 @@ import (
 	"strconv"
 	"strings"
 
+	guardhook "github.com/WolfieLeader/agentic-kit/guard/hook"
 	"github.com/WolfieLeader/agentic-kit/harness"
 	kit "github.com/WolfieLeader/agentic-kit/kits/go"
 )
@@ -53,6 +59,11 @@ import (
 const usage = "usage: kit sync [-check] | kit check [-fast] [-quiet] | kit audit [-quiet] | kit fix | kit hooks | kit findings [-classes] | kit verify-binary [-allow-cgo] [-allow-dirty] <binary>"
 
 func main() {
+	// The guard answers with its exit code: 2 blocks the agent's call.
+	if len(os.Args) > 1 && os.Args[1] == "guard" {
+		os.Exit(guardhook.Run(context.Background(), os.Args[2:], os.Stdin, os.Stderr))
+	}
+
 	if err := run(context.Background(), os.Args[1:], ".", os.Stdout); err != nil {
 		fmt.Fprintln(os.Stderr, "kit:", err)
 		os.Exit(1)
@@ -102,6 +113,8 @@ func run(ctx context.Context, args []string, dir string, out io.Writer) error {
 		return hookPrePush(ctx, dir, os.Stdin, out)
 	case "hook-stop":
 		return hookStop(ctx, dir, os.Stdin, out)
+	case "hook-install":
+		return hookInstall(ctx, dir, out)
 	default:
 		return errors.New(usage)
 	}
@@ -123,18 +136,23 @@ func run(ctx context.Context, args []string, dir string, out io.Writer) error {
 		return findingCounts(ctx, dir, *classesFlag, out)
 	}
 
+	return sync(ctx, dir, *checkFlag, out)
+}
+
+// sync writes what every kit in use renders, and the agent harness at the
+// top of the repository, or with check compares them with the files.
+func sync(ctx context.Context, dir string, check bool, out io.Writer) error {
 	root, err := os.OpenRoot(dir)
 	if err != nil {
 		return fmt.Errorf("open the project folder: %w", err)
 	}
 
-	return errors.Join(sync(root, *checkFlag, out), syncTerraform(root, *checkFlag, out), root.Close())
-}
+	// Every kit reads the file; one error says it is missing.
+	if _, _, err = projectFile(root); err != nil {
+		return errors.Join(err, root.Close())
+	}
 
-// sync writes what every kit in use renders, and the agent harness, or with
-// check compares them with the files in the folder.
-func sync(root *os.Root, check bool, out io.Writer) error {
-	return errors.Join(syncGo(root, check, out), syncHarness(root, check, out))
+	return errors.Join(syncGo(root, check, out), syncTerraform(root, check, out), syncHarness(ctx, dir, check, out), root.Close())
 }
 
 // syncGo renders the project's configuration and writes it, or with check

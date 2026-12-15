@@ -4,40 +4,55 @@
 
 **Why:** a project gets the guard, the secret denies, a check at the end of every turn, and a required CI check with no setup, and they stay the same in every project that uses the kit.
 
-**The one rule:** the kit owns these files. Change them through the `harness` section of `agentic-kit.yaml`, never by hand.
+**The one rule:** the kit's part of these files changes through the `harness` section of `agentic-kit.yaml`, never by hand.
 
 ## When it is written
 
-At the top of a git repository whose `go.mod` lists the kit and the guard as tools:
+When the `agentic-kit.yaml` at the top of a git repository has a `harness` section, `harness: {}` at the least. Sync writes it there from any folder of the repository: the top, or a Go module below it. It needs no `go.mod` at the top, so a repository with no Go has it too.
 
-```sh
-go get -tool github.com/WolfieLeader/agentic-kit/cmd/kit
-go get -tool github.com/WolfieLeader/agentic-kit/guard/cmd/agent-guard
-```
+- A `harness` section in an `agentic-kit.yaml` below the top is an error: the harness is the repository's.
+- With no section, sync and `sync -check` fail while a file the kit wrote is still there: agents would go on running its hooks. Add the section back, or take the kit's files, section and entries out.
 
-The hooks and workflows run both with `go tool`, at the version `go.mod` pins. Without the kit in `go.mod`, sync writes no harness. With the kit and not the guard it fails: the guard hook would block every tool call.
+## The kit the hooks run
+
+The hooks run no `go` command. `kit sync` and `kit hooks` copy the running kit to `agentic-kit/bin/kit` in git's common folder, which every worktree of the clone shares, and the git hooks `post-checkout`, `post-merge` and `post-rewrite` copy it again, as a checkout may change its version. A hook finds the copy with `git rev-parse --path-format=absolute --git-common-dir` ([git](https://git-scm.com/docs/git-rev-parse#Documentation/git-rev-parse.txt---git-common-dir), Git 2.31 or later):
+
+- A `go.mod` in a merge conflict, or a `go.work` above the project that leaves it out, makes every `go` command fail. A guard run with `go tool` then blocked every call, the ones that would fix `go.mod` too. The copy runs either way.
+- A guarded call costs about 30 ms warm and 0.2 s on the first run of a new copy, where `go tool` cost 0.1 to 0.8 s warm and 11.7 s cold, past the 10 s timeout.
+- Without the copy, the guard blocks with the one command that installs it: `go tool kit hooks`.
+- The guard refuses writes to its own binary, and `Edit` is denied under `.git/agentic-kit/`.
 
 ## The files
 
 | File | What it holds |
 | --- | --- |
-| `.claude/settings.json` | Secret-read denies, the guard and Stop hooks, attribution off. |
+| `.claude/settings.json` | Secret-read denies, the guard and Stop hooks, attribution off. Shared with the project. |
 | `.codex/config.toml` | The guard and Stop hooks, the MCP servers with their decided tools. |
-| `.mcp.json` | The MCP servers for Claude Code: `gopls` for Go. |
+| `.mcp.json` | The MCP servers for Claude Code: `gopls` for Go. Shared with the project. |
 | `AGENTS.md` | The kit's section between `<!-- agentic-kit:begin` and `<!-- agentic-kit:end -->`. The project's text around it stays. |
 | `CLAUDE.md` | Written as `@AGENTS.md` when missing. A project's own must keep that line, or be a link to `AGENTS.md`. |
 | `.github/workflows/kit.yml` | `go tool kit check` on every pull request: the required status `Check`. |
 | `.github/workflows/audit.yml` | `go tool kit audit` daily and when a lockfile changes. |
 | `.github/rulesets/main.json` | The branch rules for the default branch. |
 
-Each file carries the marker `Written by kit sync` in its first two lines. Sync replaces a marked file and refuses one without the marker: move what the project needs into `agentic-kit.yaml`, delete the file, and run sync again.
+Each file carries the marker `Written by kit sync` in its first two lines. Sync replaces a marked file and refuses one without the marker: move it aside, run sync, and bring back what the project needs through `agentic-kit.yaml`.
+
+`.claude/settings.json` and `.mcp.json` are shared. The kit writes its entries into them and keeps the project's: its own keys such as `env`, its permission rules, its hooks and its MCP servers.
+
+- The `"//kit"` key is the manifest: for each list the kit shares, how many entries at its head are the kit's, and for `mcpServers`, the names of the kit's servers. Claude Code's settings allow keys of their own at the top and not inside a rule or a hook, so the marks sit apart ([schema](https://www.schemastore.org/claude-code-settings.json)).
+- The kit's entries come first, the project's after them. Sync replaces the kit's, drops one the kit no longer writes, keeps the project's, and drops a project entry that repeats one of the kit's. A second sync changes nothing, and `sync -check` fails when the kit's part differs.
+- A project server with the name of one of the kit's is an error, not overwritten.
+- The kit owns `$schema` and `attribution` whole.
+
+Sync writes nothing when one file fails: a refused file leaves the others as they were.
 
 ### Claude Code
 
 - **Secret denies.** `Read(...)` deny rules for every secret file the guard knows (`guard.Secrets()`), so the Read tool, `@` mentions and Edit refuse what the guard refuses in a shell. `.env` and `.dev.vars` rules are relative so that `Read(!**/*.example)` and the other templates carve out of them; the rest are anchored at `//`, so they hold outside the project too ([permissions](https://code.claude.com/docs/en/permissions)).
-- **Git's own files.** `Edit` is denied on `.git/hooks/` and `.git/config`, where `core.hooksPath` would turn the hooks off.
-- **Guard hook.** `PreToolUse` on `Bash|PowerShell|Read|NotebookRead|Grep` and `PreSkillShellCommand` run `go -C ${CLAUDE_PROJECT_DIR} tool agent-guard --grep-skips-ignored` in exec form, with `onFailure: "block"`: a guard that fails to start blocks the call instead of letting it run ([hooks](https://code.claude.com/docs/en/hooks)).
-- **Stop hook.** `go tool kit hook-stop`: when the work tree has changes and `kit check -fast -quiet` fails, it answers `{"decision":"block"}` with the last 40 lines, once. On the next stop (`stop_hook_active`) it lets the turn end, so an agent cannot loop on a check it cannot fix.
+- **Git's own files.** `Edit` is denied on `.git/hooks/` and `.git/config`, where `core.hooksPath` would turn the hooks off, and on `.git/agentic-kit/`, where the kit the hooks run is.
+- **Guard hook.** `PreToolUse` on `Bash|PowerShell|Read|Grep` and `PreSkillShellCommand` run `kit guard --grep-skips-ignored` from git's common folder, in shell form, with `onFailure: "block"`: a guard that fails to start blocks the call instead of letting it run ([hooks](https://code.claude.com/docs/en/hooks#block-the-action-when-a-hook-fails)).
+- **Version.** Claude Code v2.1.332 or later: before v2.1.295 a guard that fails lets the call through (`onFailure`), and before v2.1.332 a skill's injected commands skip it (`PreSkillShellCommand`, [hooks](https://code.claude.com/docs/en/hooks#preskillshellcommand)). `requiredMinimumVersion` would enforce it, and it holds in managed settings only ([settings](https://code.claude.com/docs/en/settings-reference#requiredminimumversion)), so the kit's section of `AGENTS.md` states it.
+- **Stop hook.** `kit hook-stop`: when the work tree has changes and `kit check -fast -quiet` fails, it answers `{"decision":"block"}` with the last 40 lines, once. On the next stop (`stop_hook_active`) it lets the turn end, so an agent cannot loop on a check it cannot fix.
 - **Attribution off** in the object form (`commit`, `pr` empty, `sessionUrl` false). `"attribution": false` needs v2.1.281, and an older Claude Code skips the whole file.
 - **`claudeMdExcludes`** keeps a dependency's `CLAUDE.md` and `AGENTS.md` under `node_modules` and `vendor` out of the context.
 - **MCP tools.** Each tool of a kit's server is allowed or denied with a reason. gopls's `go_vulncheck` is denied: it asks `vuln.go.dev`, and `kit audit` runs govulncheck.
@@ -64,7 +79,7 @@ harness:
   budget: 24000
 ```
 
-`deny` and `ask` only tighten. Each `allow` loosens the kit, so it says why. Claude Code merges these lists with a person's own settings, so a person's `.claude/settings.local.json` still adds to them.
+`deny` and `ask` only tighten. Each `allow` loosens the kit, so it says why. Claude Code merges these lists with a person's own settings, so a person's `.claude/settings.local.json` still adds to them. A rule the project writes straight into `.claude/settings.json`, after the kit's, stays too, with no reason asked.
 
 ## Branch rules
 
@@ -79,6 +94,8 @@ They require a pull request and the `Check` status from GitHub Actions, and refu
 
 ## Not done
 
-- A project without a `go.mod` gets no harness: the kit runs as a Go tool. The TypeScript kit decides how it runs there.
+- In a repository with no `go.mod` at the top, the agent hooks work, and the CI workflows and the commands the section names still run `go tool kit` from the top. The TypeScript kit decides how the kit runs there.
+- A Go module below the top gets the harness, without its picks or `gopls`: the harness renders the kits of the `agentic-kit.yaml` at the top.
+- The hooks run in `sh`. On Windows, Claude Code runs them in Git Bash, or in PowerShell without it, where they fail and block.
 - Codex's guard covers shell commands only: its `apply_patch` edits and file reads are not checked.
 - A leak scan of private names before a push, and the guard rows for self-approval and AI attribution in PR bodies, are left for later.

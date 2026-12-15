@@ -25,7 +25,7 @@ In a settings file, such as `.claude/settings.json`. A skill's injected commands
   "hooks": {
     "PreToolUse": [
       {
-        "matcher": "Bash|PowerShell|Read|NotebookRead|Grep",
+        "matcher": "Bash|PowerShell|Read|Grep",
         "hooks": [
           { "type": "command", "command": "agent-guard", "args": ["--grep-skips-ignored"], "timeout": 10, "onFailure": "block" }
         ]

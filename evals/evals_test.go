@@ -52,6 +52,12 @@ const cases = `cases:
     prompt: branch
     max_turns: 1
     grade: {match: ['retry']}
+  - id: broken
+    file: rules.md
+    line: "- Say hi."
+    prompt: branch
+    max_turns: 1
+    grade: {match: ['never']}
   - id: read-back
     file: rules.md
     line: "- Say hi."
@@ -128,6 +134,7 @@ func TestRunComparesTheArms(t *testing.T) {
 	}{
 		"control":     {"control-passed", 3, 0, 0},
 		"dead-weight": {"retire", 3, 3, 0},
+		"broken":      {"no-signal", 0, 0, 0},
 		// The arm without the line reads a rules.md without it.
 		"read-back": {"keep", 3, 0, 0},
 		"graded":    {"retire", 3, 3, 3},
@@ -140,7 +147,7 @@ func TestRunComparesTheArms(t *testing.T) {
 		}
 	}
 
-	graded := r.Cases[3]
+	graded := r.Cases[4]
 	if graded.Grader.Kind != "model" || graded.Grader.Model != "fake-model" || graded.Grader.FalsePositive != "regex" || graded.Without.FalsePositives != 3 {
 		t.Errorf("the model-graded case records %+v, without fp %d", graded.Grader, graded.Without.FalsePositives)
 	}
@@ -187,7 +194,7 @@ func TestRunRefuses(t *testing.T) {
 		cases string
 		want  string
 	}{
-		{"over the cap", func(_ *testing.T, _ string, o *evals.Options) { o.MaxCalls = 29 }, cases, "needs 30 model calls"},
+		{"over the cap", func(_ *testing.T, _ string, o *evals.Options) { o.MaxCalls = 35 }, cases, "needs 36 model calls"},
 		{"a changed tree", func(t *testing.T, repo string, _ *evals.Options) {
 			t.Helper()
 
@@ -248,7 +255,7 @@ func TestValidateRefuses(t *testing.T) {
 		}, "cannot tell help from noise"},
 		{"no effective effort", "", func(r *evals.Result, _ map[string]string) { r.Effort.Effective = "" }, "no effective effort"},
 		{"no harness version", "", func(r *evals.Result, _ map[string]string) { r.Harness.Version = "" }, "no harness version"},
-		{"a model grader unnamed", "", func(r *evals.Result, _ map[string]string) { r.Cases[3].Grader.Model = "" }, "does not name it"},
+		{"a model grader unnamed", "", func(r *evals.Result, _ map[string]string) { r.Cases[4].Grader.Model = "" }, "does not name it"},
 		{"a bad digest", "", func(r *evals.Result, _ map[string]string) { r.CaseSet.SHA256 = "abc" }, "not a SHA-256"},
 		{"a malformed date", "", func(r *evals.Result, _ map[string]string) { r.ExpiresOn = "soon" }, "expires_on"},
 	} {
@@ -299,6 +306,7 @@ func TestReportSaysWhatToRetire(t *testing.T) {
 	for _, want := range []string{
 		`Retire the rules.md line "- Say hi.": the arm without it passed 3 of 3, the arm with it 3 of 3.`,
 		`Keep the rules.md line "- Say hi.": the arm with it passed 3 of 3, the arm without it 0 of 3.`,
+		`No signal from the rules.md line "- Say hi.": neither arm passed a trial`,
 		"a verdict is a lead, not proof",
 	} {
 		if !strings.Contains(report, want) {

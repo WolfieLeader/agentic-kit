@@ -4,7 +4,7 @@
 
 **Why.** Instructions load on every turn. A line that does not change what the model does costs context and buys nothing, and some lines make answers worse. An eval is how a line earns its place.
 
-**The one rule.** A line or skill is **retired** when the arm without it scores at least as well: as many passes, and no more false positives.
+**The one rule.** A line or skill is **retired** when the arm without it scores at least as well: as many passes, and no more false positives. A case that no trial of either arm passed gives **no signal**: its task or its grade is wrong, and a line is never retired on a broken case.
 
 ## Run
 

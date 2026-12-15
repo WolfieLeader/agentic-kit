@@ -19,10 +19,13 @@ const graderModel = "model"
 
 // Verdicts. A control passes when the arm with its line wins. Any other case
 // is kept when the arm with it wins, and retired when the arm without it
-// scores at least as well.
+// scores at least as well. A case that no trial of either arm passed gives no
+// signal: the task or its grade is wrong, and the line would be retired for
+// a broken case.
 const (
 	verdictKeep          = "keep"
 	verdictRetire        = "retire"
+	verdictNoSignal      = "no-signal"
 	verdictControlPassed = "control-passed"
 	verdictControlFailed = "control-failed"
 )
@@ -126,6 +129,8 @@ func verdict(control bool, with, without Arm) string {
 		return verdictControlPassed
 	case control:
 		return verdictControlFailed
+	case with.Passes == 0 && without.Passes == 0:
+		return verdictNoSignal
 	case without.Passes >= with.Passes && without.FalsePositives <= with.FalsePositives:
 		return verdictRetire
 	default:
@@ -338,6 +343,8 @@ func Report(r *Result) string {
 		case verdictKeep:
 			_, _ = fmt.Fprintf(&b, "Keep %s: the arm with it passed %d of %d, the arm without it %d of %d.\n",
 				subject, c.With.Passes, r.Trials, c.Without.Passes, r.Trials)
+		case verdictNoSignal:
+			_, _ = fmt.Fprintf(&b, "No signal from %s: neither arm passed a trial, so the case cannot say whether it helps. Check the grade against the answers.\n", subject)
 		case verdictControlFailed:
 			_, _ = fmt.Fprintf(&b, "The control %s did not separate the arms: no verdict of this run stands.\n", c.ID)
 		}

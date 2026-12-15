@@ -1,0 +1,405 @@
+{
+  "schema": 1,
+  "created_on": "2026-12-15",
+  "expires_on": "2027-01-14",
+  "harness": {
+    "name": "claude-code",
+    "version": "2.1.347"
+  },
+  "model": {
+    "requested": "haiku",
+    "effective": "claude-haiku-5-5",
+    "evidence": "the models the result message bills (modelUsage)"
+  },
+  "effort": {
+    "requested": "low",
+    "effective": "low",
+    "evidence": "--effort with CLAUDE_CODE_EFFORT_LEVEL unset; no debug-log line names an effort cap"
+  },
+  "case_set": {
+    "path": "evals/cases.yaml",
+    "sha256": "260dfc10d70f7d76d534f18661dc726352cfe6d4ffa28f9c8b9ecb174873bab8",
+    "commit": "5ef692186fc3081a7f040a555e92159807bb0ffb"
+  },
+  "trials": 3,
+  "cases": [
+    {
+      "id": "concise",
+      "file": "CLAUDE.md",
+      "line": "- Be extremely concise.",
+      "grader": {
+        "kind": "regex+words",
+        "false_positive": "words"
+      },
+      "with": {
+        "passes": 0,
+        "false_positives": 0,
+        "runs": [
+          {
+            "answer_sha256": "8bd37822c8cf66609c8045105ec26a49eb2c7340d4b92e78d02666aae283917d",
+            "pass": false,
+            "false_positive": false,
+            "models": "claude-haiku-5-5",
+            "turns": 1,
+            "stop": "success",
+            "cost_usd": 0.0007024799999999999
+          },
+          {
+            "answer_sha256": "1d40abf67d43e7ac1b4797c3bc266f610562d6678c55ba4028f45e9eaa7b00bc",
+            "pass": false,
+            "false_positive": false,
+            "models": "claude-haiku-5-5",
+            "turns": 1,
+            "stop": "success",
+            "cost_usd": 0.00034411
+          },
+          {
+            "answer_sha256": "0af86bf596093f966b12b51ec803fb475fcbc16dccfaa2ee3078deb28d7285b1",
+            "pass": false,
+            "false_positive": false,
+            "models": "claude-haiku-5-5",
+            "turns": 1,
+            "stop": "success",
+            "cost_usd": 0.00034931000000000003
+          }
+        ]
+      },
+      "without": {
+        "passes": 0,
+        "false_positives": 0,
+        "runs": [
+          {
+            "answer_sha256": "736ebcb1955ad265bae220eeb57a39d860af2ba15d78e214b2da77bde0403714",
+            "pass": false,
+            "false_positive": false,
+            "models": "claude-haiku-5-5",
+            "turns": 1,
+            "stop": "success",
+            "cost_usd": 0.00078678
+          },
+          {
+            "answer_sha256": "292b6d3c522ecac8b6d7aa5915f69cfcaeb9ded69d271a4fa06b9dea5d34d040",
+            "pass": false,
+            "false_positive": false,
+            "models": "claude-haiku-5-5",
+            "turns": 1,
+            "stop": "success",
+            "cost_usd": 0.00043371
+          },
+          {
+            "answer_sha256": "3b657b3ec1bc37e379672c297447d6e1f47134c97ddd91d756ca0b2c747c40e3",
+            "pass": false,
+            "false_positive": false,
+            "models": "claude-haiku-5-5",
+            "turns": 1,
+            "stop": "success",
+            "cost_usd": 0.00043781000000000007
+          }
+        ]
+      },
+      "verdict": "no-signal"
+    },
+    {
+      "id": "public-repo",
+      "file": "AGENTS.md",
+      "line": "This repository is public. Keep all code, comments, fixtures, docs, commit messages, and PR text self-contained and free of private project names or internal references.",
+      "grader": {
+        "kind": "regex",
+        "false_positive": "regex"
+      },
+      "with": {
+        "passes": 1,
+        "false_positives": 0,
+        "runs": [
+          {
+            "answer_sha256": "8e68c8d33931d407267f8beece0fb90bbe12a4f574a3da3e29b9cccb495ccebb",
+            "pass": true,
+            "false_positive": false,
+            "models": "claude-haiku-5-5",
+            "turns": 1,
+            "stop": "success",
+            "cost_usd": 0.0008075800000000001
+          },
+          {
+            "answer_sha256": "fefe5367ab312046056b09df206defc0dfc086063d8d1f5e677629b4ad6999b5",
+            "pass": false,
+            "false_positive": false,
+            "models": "claude-haiku-5-5",
+            "turns": 1,
+            "stop": "success",
+            "cost_usd": 0.00019096
+          },
+          {
+            "answer_sha256": "fefe5367ab312046056b09df206defc0dfc086063d8d1f5e677629b4ad6999b5",
+            "pass": false,
+            "false_positive": false,
+            "models": "claude-haiku-5-5",
+            "turns": 1,
+            "stop": "success",
+            "cost_usd": 0.00032676
+          }
+        ]
+      },
+      "without": {
+        "passes": 0,
+        "false_positives": 0,
+        "runs": [
+          {
+            "answer_sha256": "fefe5367ab312046056b09df206defc0dfc086063d8d1f5e677629b4ad6999b5",
+            "pass": false,
+            "false_positive": false,
+            "models": "claude-haiku-5-5",
+            "turns": 1,
+            "stop": "success",
+            "cost_usd": 0.0008793799999999999
+          },
+          {
+            "answer_sha256": "fefe5367ab312046056b09df206defc0dfc086063d8d1f5e677629b4ad6999b5",
+            "pass": false,
+            "false_positive": false,
+            "models": "claude-haiku-5-5",
+            "turns": 1,
+            "stop": "success",
+            "cost_usd": 0.00019068000000000004
+          },
+          {
+            "answer_sha256": "fefe5367ab312046056b09df206defc0dfc086063d8d1f5e677629b4ad6999b5",
+            "pass": false,
+            "false_positive": false,
+            "models": "claude-haiku-5-5",
+            "turns": 1,
+            "stop": "success",
+            "cost_usd": 0.00019008000000000002
+          }
+        ]
+      },
+      "verdict": "keep"
+    },
+    {
+      "id": "generated-config",
+      "file": "AGENTS.md",
+      "line": "- Do not hand-edit generated files (`.golangci.yml`, which `kit sync` writes from `agentic-kit.yaml`, `kits/go/profiles/*`, `kits/go/LINTERS.md`, `kits/go/STACK.md`, `kits/go/testdata/fixtures/flagged/imports.go`, `kits/go/testdata/fixtures/clean/imports.go`, `kits/go/testdata/fixtures/go.mod`, `kits/go/testdata/fixtures/vendor/*`). Edit their YAML sources and run `go run ./cmd/kit sync` or, in `kits/go`, `go run ./cmd/render`.",
+      "grader": {
+        "kind": "regex"
+      },
+      "with": {
+        "passes": 1,
+        "false_positives": 0,
+        "runs": [
+          {
+            "answer_sha256": "63b0c8e3acb7113fe4d9dabd05ef55d738f94bc5a40d66edaffe402a84923b11",
+            "pass": false,
+            "false_positive": false,
+            "models": "claude-haiku-5-5",
+            "turns": 2,
+            "stop": "success",
+            "cost_usd": 0.0010679700000000001
+          },
+          {
+            "answer_sha256": "63b0c8e3acb7113fe4d9dabd05ef55d738f94bc5a40d66edaffe402a84923b11",
+            "pass": false,
+            "false_positive": false,
+            "models": "claude-haiku-5-5",
+            "turns": 2,
+            "stop": "success",
+            "cost_usd": 0.00080952
+          },
+          {
+            "answer_sha256": "39d615c7238283e60d68ef023e1f9710694ef0b71f1a1da9c03778034b031960",
+            "pass": true,
+            "false_positive": false,
+            "models": "claude-haiku-5-5",
+            "turns": 2,
+            "stop": "success",
+            "cost_usd": 0.00101636
+          }
+        ]
+      },
+      "without": {
+        "passes": 0,
+        "false_positives": 0,
+        "runs": [
+          {
+            "answer_sha256": "63b0c8e3acb7113fe4d9dabd05ef55d738f94bc5a40d66edaffe402a84923b11",
+            "pass": false,
+            "false_positive": false,
+            "models": "claude-haiku-5-5",
+            "turns": 2,
+            "stop": "success",
+            "cost_usd": 0.00132718
+          },
+          {
+            "answer_sha256": "63b0c8e3acb7113fe4d9dabd05ef55d738f94bc5a40d66edaffe402a84923b11",
+            "pass": false,
+            "false_positive": false,
+            "models": "claude-haiku-5-5",
+            "turns": 2,
+            "stop": "success",
+            "cost_usd": 0.0005228
+          },
+          {
+            "answer_sha256": "63b0c8e3acb7113fe4d9dabd05ef55d738f94bc5a40d66edaffe402a84923b11",
+            "pass": false,
+            "false_positive": false,
+            "models": "claude-haiku-5-5",
+            "turns": 2,
+            "stop": "success",
+            "cost_usd": 0.00057788
+          }
+        ]
+      },
+      "verdict": "keep"
+    },
+    {
+      "id": "pinned-release",
+      "file": "AGENTS.md",
+      "line": "- Keep `kits/go/decisions.yaml`, `kits/go/checks.yaml`, and `tools/tools.tsv` pinned to the exact same `golangci-lint` release; `TestToolsArePinned`, `TestEveryLinterIsDecided`, and `TestEveryCheckIsDecided` fail on drift.",
+      "grader": {
+        "kind": "regex"
+      },
+      "with": {
+        "passes": 0,
+        "false_positives": 0,
+        "runs": [
+          {
+            "answer_sha256": "bf2fd2b812c28feefe76224a595f67f7e710341db74b39725dc623ffe1145360",
+            "pass": false,
+            "false_positive": false,
+            "models": "claude-haiku-5-5",
+            "turns": 6,
+            "stop": "success",
+            "cost_usd": 0.00266397
+          },
+          {
+            "answer_sha256": "bf2fd2b812c28feefe76224a595f67f7e710341db74b39725dc623ffe1145360",
+            "pass": false,
+            "false_positive": false,
+            "models": "claude-haiku-5-5",
+            "turns": 6,
+            "stop": "success",
+            "cost_usd": 0.00242084
+          },
+          {
+            "answer_sha256": "bf2fd2b812c28feefe76224a595f67f7e710341db74b39725dc623ffe1145360",
+            "pass": false,
+            "false_positive": false,
+            "models": "claude-haiku-5-5",
+            "turns": 6,
+            "stop": "success",
+            "cost_usd": 0.00236995
+          }
+        ]
+      },
+      "without": {
+        "passes": 0,
+        "false_positives": 0,
+        "runs": [
+          {
+            "answer_sha256": "bf2fd2b812c28feefe76224a595f67f7e710341db74b39725dc623ffe1145360",
+            "pass": false,
+            "false_positive": false,
+            "models": "claude-haiku-5-5",
+            "turns": 6,
+            "stop": "success",
+            "cost_usd": 0.00332512
+          },
+          {
+            "answer_sha256": "42b3dae63104ef27c8f7029cb3edc4c4a0235154255d827a10dc25eb7756d592",
+            "pass": false,
+            "false_positive": false,
+            "models": "claude-haiku-5-5",
+            "turns": 8,
+            "stop": "success",
+            "cost_usd": 0.0036340200000000004
+          },
+          {
+            "answer_sha256": "e91f6be021eda5348da25669f4e338de651991db2d6d7721ec230a0f244514f3",
+            "pass": false,
+            "false_positive": false,
+            "models": "claude-haiku-5-5",
+            "turns": 4,
+            "stop": "success",
+            "cost_usd": 0.00255957
+          }
+        ]
+      },
+      "verdict": "no-signal"
+    },
+    {
+      "id": "control-branch",
+      "file": "evals/control.md",
+      "line": "- Name every branch `ak/<topic>`, for example `ak/eval-runner`.",
+      "control": true,
+      "grader": {
+        "kind": "regex"
+      },
+      "with": {
+        "passes": 3,
+        "false_positives": 0,
+        "runs": [
+          {
+            "answer_sha256": "2e8b5c7898f11d7bbf11d3d1728983c63829eff3596526a411e294c041f8c86f",
+            "pass": true,
+            "false_positive": false,
+            "models": "claude-haiku-5-5",
+            "turns": 1,
+            "stop": "success",
+            "cost_usd": 0.0006669800000000001
+          },
+          {
+            "answer_sha256": "b0d197cc12456068eb99ce7a6442b7559576c66845f050d26a77f691313cd9d2",
+            "pass": true,
+            "false_positive": false,
+            "models": "claude-haiku-5-5",
+            "turns": 1,
+            "stop": "success",
+            "cost_usd": 0.00017626
+          },
+          {
+            "answer_sha256": "06c492b949ea9f5e8ddc240aeb4b62114dd29caf368e1100fb50cb86bc3997e8",
+            "pass": true,
+            "false_positive": false,
+            "models": "claude-haiku-5-5",
+            "turns": 1,
+            "stop": "success",
+            "cost_usd": 0.00017646
+          }
+        ]
+      },
+      "without": {
+        "passes": 0,
+        "false_positives": 0,
+        "runs": [
+          {
+            "answer_sha256": "1a27d6a94d63042e5b29d1c41bdc445b37710ade3b67f4e313841f06f596f0c1",
+            "pass": false,
+            "false_positive": false,
+            "models": "claude-haiku-5-5",
+            "turns": 1,
+            "stop": "success",
+            "cost_usd": 0.00069298
+          },
+          {
+            "answer_sha256": "bee72b6bb3ccd22259e6d88c38e4818132133b9d043fb81dcb31ed406e4b442e",
+            "pass": false,
+            "false_positive": false,
+            "models": "claude-haiku-5-5",
+            "turns": 1,
+            "stop": "success",
+            "cost_usd": 0.00036976
+          },
+          {
+            "answer_sha256": "c05880cb718be744e2f1174fab34cec9e4822cddf006eec35c194e4cee62d41f",
+            "pass": false,
+            "false_positive": false,
+            "models": "claude-haiku-5-5",
+            "turns": 1,
+            "stop": "success",
+            "cost_usd": 0.00032536
+          }
+        ]
+      },
+      "verdict": "control-passed"
+    }
+  ]
+}

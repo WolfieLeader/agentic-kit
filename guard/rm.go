@@ -160,8 +160,13 @@ func (c *checker) tree(dir, p string) (why string, local bool) {
 
 	full := abs(dir, p)
 	if full == "" {
-		if strings.Trim(filepath.Clean(p), "./") == "" {
+		switch cp := filepath.Clean(p); {
+		case strings.Trim(cp, "./") == "":
 			return "the working directory or a parent of it", true
+		case !strings.Contains(cp, "/") || !filepath.IsLocal(cp):
+			// An empty variable makes cd go to the home folder, and Documents
+			// a folder directly in it.
+			return "what may be a folder in the home folder after a cd the guard cannot read", false
 		}
 
 		return "", false
@@ -241,9 +246,14 @@ func (c *checker) writes(k *call) error {
 // and the repository's git hooks.
 func (c *checker) wrote(by, dir string, targets []word) error {
 	for _, t := range targets {
+		// written notes each file, "" for one the guard cannot name.
 		if !t.known || t.s == "" {
+			c.written = append(c.written, "")
+
 			continue
 		}
+
+		c.written = append(c.written, abs(dir, t.s))
 
 		p := abs(dir, t.s)
 		if p == "" {

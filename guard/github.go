@@ -1,9 +1,11 @@
 package guard
 
 import (
+	"encoding/json"
 	"os"
 	"regexp"
 	"slices"
+	"strconv"
 	"strings"
 )
 
@@ -39,7 +41,7 @@ func (c *checker) gh(k *call) error {
 	a := k.args()
 	ops := operands(a, toolValues["gh"])
 
-	if len(ops) == 0 || !ops[0].known || hasWord(a, "--help") {
+	if len(ops) == 0 || hasWord(a, "--help") {
 		return nil
 	}
 
@@ -47,9 +49,9 @@ func (c *checker) gh(k *call) error {
 		return err
 	}
 
-	group, sub := ops[0].s, ""
-	if len(ops) > 1 {
-		sub = ops[1].s
+	group, sub, err := ghCommand(ops)
+	if err != nil {
+		return err
 	}
 
 	if err := ghLabels(group, sub, a, ops); err != nil {
@@ -59,9 +61,15 @@ func (c *checker) gh(k *call) error {
 	switch {
 	case group == "api":
 		return c.ghAPI(k)
+	case group == "auth" && (sub == "token" || sub == "git-credential" || sub == "status" && hasOpt(a, "-t|--show-token")):
+		// table blocks these to the terminal; to a pipe, a file, or a $( )
+		// the token reaches curl, which the gh rules do not see.
+		return deny(famSecrets, "gh auth %s %s; use gh commands, which the guard checks", sub, ghToken)
+	case group == "alias" && (sub == "set" || sub == "import"), group == "extension" && sub == "exec":
+		return deny(famGitHub, "gh %s %s runs commands the guard cannot see; run the gh command itself", group, sub)
 	case group == "ruleset" && sub != "" && !slices.Contains(ghRulesetReads, sub):
 		return deny(famGitHub, "gh ruleset %s changes the repository's rules; ask the user to do it", sub)
-	case group == "pr" && sub == "review" && flag(a, "a", "bFcrR", "--approve"):
+	case group == "pr" && sub == "review" && approves(a):
 		// pkg/cmd/pr/review/review.go:182 at gh v2.107.0.
 		return deny(famGitHub, "gh pr review --approve %s; review with --comment, and let the user approve", approvesAs)
 	case slices.Contains([]string{"pr", "issue", "discussion"}, group) && slices.Contains(ghPosts, sub):
@@ -75,10 +83,88 @@ func (c *checker) gh(k *call) error {
 	return nil
 }
 
+// ghToken ends the denial of a command that hands out gh's token.
+const ghToken = "hands the user's GitHub token to the command, which can approve, label, or merge with it where the guard cannot see"
+
+// ghGroups are gh's commands at gh v2.107.0 (pkg/cmd/root/root.go:136-181
+// and its help topics), each alias mapped to its name: rs
+// (pkg/cmd/ruleset/ruleset.go:20), cs, ext and extensions, at, a11y,
+// skills, and agent, agents, and agent-tasks. Any other word is an alias
+// or an extension, which runs what the guard cannot see.
+var ghGroups = map[string]string{
+	"rs": "ruleset", "cs": "codespace", "ext": "extension", "extensions": "extension", "at": "attestation",
+	"a11y": "accessibility", "skills": "skill", "agent": "agent-task", "agents": "agent-task", "agent-tasks": "agent-task",
+}
+
+// ghNames are gh's command names, which ghGroups' aliases map to.
+var ghNames = strings.Fields("accessibility actions agent-task alias api attestation auth browse cache codespace completion " +
+	"config copilot credits discussion event extension gist gpg-key help issue label licenses org pr preview project release " +
+	"repo ruleset run search secret send-telemetry skill ssh-key status variable version workflow " +
+	"environment exit-codes formatting mintty reference telemetry")
+
+// ghSubs are the subcommand aliases of gh v2.107.0, mapped to their
+// names: new is create (pkg/cmd/pr/create/create.go:284,
+// pkg/cmd/issue/create/create.go:123, pkg/cmd/release/create/create.go:161),
+// ls is list, and co is checkout (pkg/cmd/pr/checkout/checkout.go:64).
+var ghSubs = map[string]string{"new": "create", "ls": "list", "co": "checkout"}
+
+// ghCommand returns a gh command's group and subcommand by their names,
+// or blocks one the guard cannot read or does not know. gh api's endpoint
+// and gh browse's target may be any word.
+func ghCommand(ops []word) (group, sub string, err error) {
+	group = ops[0].s
+	if g, ok := ghGroups[group]; ok {
+		group = g
+	}
+
+	switch {
+	case !ops[0].known:
+		return "", "", deny(famGitHub, "cannot read the gh command %s; name it", ops[0].s)
+	case len(ops) > 1 && !ops[1].known && group != "api" && group != "browse" && group != "help":
+		return "", "", deny(famGitHub, "cannot read the gh command %s %s; name it", group, ops[1].s)
+	case !slices.Contains(ghNames, group):
+		return "", "", deny(famGitHub, "gh %s is not a gh command the guard knows; an alias or an extension runs what it cannot see, so run the gh command itself", group)
+	case len(ops) > 1:
+		sub = ops[1].s
+		if s, ok := ghSubs[sub]; ok {
+			sub = s
+		}
+	}
+
+	return group, sub, nil
+}
+
+// approves reports whether gh pr review approves: -a, --approve, or a
+// value attached with = that pflag reads as true (strconv.ParseBool, at
+// pflag v1.1.0's bool.go:31, which gh v2.107.0 uses). A value the guard
+// cannot read may be true.
+func approves(a []word) bool {
+	var rest []word
+
+	for _, w := range a {
+		v, ok := strings.CutPrefix(w.s, "--approve=")
+		if !ok {
+			v, ok = strings.CutPrefix(w.s, "-a=")
+		}
+
+		if !ok {
+			rest = append(rest, w)
+
+			continue
+		}
+
+		if b, err := strconv.ParseBool(v); !w.known || err != nil || b {
+			return true
+		}
+	}
+
+	return flag(rest, "a", "bFcrR", "--approve")
+}
+
 // ghRulesetReads are the gh ruleset subcommands, which only read
 // (pkg/cmd/ruleset at gh v2.107.0: list, alias ls, view, check). Any other
 // is a later gh's, and may write.
-var ghRulesetReads = []string{"list", "ls", "view", "check"}
+var ghRulesetReads = []string{"list", "view", "check"}
 
 // ghCritical ends the denial of a change to the critical label, which
 // marks that the owner has read the diff.
@@ -225,25 +311,52 @@ func (c *checker) postedFile(k *call, w word) (string, error) {
 		return "", deny(famGitHub, unread, w.s)
 	}
 
-	c.posted = append(c.posted, posted{shown: w.s, path: p})
+	c.posted = append(c.posted, posted{k: k, shown: w.s, path: p})
 
 	return text, nil
 }
 
-// posted is a file gh posts, as the command names it and its path.
-type posted struct{ shown, path string }
+// posted is a file gh posts, by the call k: as the command names it, and
+// its path.
+type posted struct {
+	k           *call
+	shown, path string
+}
 
-// bodyChanged blocks a gh command that posts a file the same command
-// writes first, or after a write to a file the guard cannot name: the
-// guard read the file as it was before the command ran.
+// bodyChanged blocks a gh command that posts a file when another part of
+// the command may change it first, since the guard read the file as it
+// was before the command ran: a program other than readOnly's, a word the
+// guard cannot read as a program, or a redirect that writes the file or a
+// file the guard cannot name.
 func (c *checker) bodyChanged() error {
 	for _, b := range c.posted {
-		if slices.ContainsFunc(c.written, func(p string) bool { return p == "" || p == b.path || realPath(p) == realPath(b.path) }) {
-			return deny(famGitHub, "the command writes %s before gh posts it, so the guard cannot check it for AI attribution; write it in a command of its own", b.shown)
+		if slices.ContainsFunc(c.changers, func(k *call) bool { return k == nil || k != b.k }) ||
+			slices.ContainsFunc(c.written, func(p string) bool { return p == "" || p == b.path || realPath(p) == realPath(b.path) }) {
+			return deny(famGitHub, "the command can change %s before gh posts it, so the guard cannot check it for AI attribution; run gh in a command of its own", b.shown)
 		}
 	}
 
 	return nil
+}
+
+// readOnly are the programs that neither write files nor run others, so a
+// file the command posts is still the one the guard read.
+var readOnly = strings.Fields("cat bat batcat head tail tac nl rev grep egrep fgrep jq gojq od hexdump strings diff colordiff " +
+	"cut paste column fold fmt pr expand wc ls stat file echo printf true false test [ : pwd cd pushd popd basename dirname")
+
+// gitReadOnly are the git subcommands that change no file but the index
+// when they run with no global option and no --output.
+var gitReadOnly = strings.Fields("status show log diff blame cat-file ls-files rev-parse")
+
+// readsOnly reports whether k is one of readOnly's programs or a git
+// command of gitReadOnly's.
+func readsOnly(k *call) bool {
+	a := k.args()
+	if k.name() == "git" {
+		return len(a) > 0 && slices.Contains(gitReadOnly, a[0].s) && !hasWord(a, "--output") && !hasPrefixWord(a, "--output=")
+	}
+
+	return slices.Contains(readOnly, k.name())
 }
 
 // optValues returns every value of an option: -x v, -xv, --long v, and
@@ -275,8 +388,9 @@ func optValues(a []word, short, long string) []word {
 var ghApprovals = []string{"addPullRequestReview", "submitPullRequestReview"}
 
 // approveEvent matches the APPROVE review event of the REST and GraphQL
-// APIs (docs.github.com/en/rest/pulls/reviews).
-var approveEvent = regexp.MustCompile(`\bAPPROVE\b`)
+// APIs as a value, in any case: event=approve, event: APPROVE, or a
+// variable's value (docs.github.com/en/rest/pulls/reviews).
+var approveEvent = regexp.MustCompile(`(?im)[=:]\s*"?approve"?\s*([,)}\]]|$)`)
 
 // ghAPI blocks gh api calls that delete, merge, dispatch workflows, move
 // a branch, approve, or change branch protection, rulesets, or the
@@ -296,8 +410,7 @@ func (c *checker) ghAPI(k *call) error {
 		return deny(famGitHub, "cannot read the endpoint gh api %s writes to; name it", method)
 	}
 
-	p, _, _ := strings.Cut(path.s, "?")
-	p = strings.Trim(p, "/")
+	p := apiPath(path.s)
 
 	if err := ghEndpoint(method, p, fields); err != nil {
 		return err
@@ -309,7 +422,16 @@ func (c *checker) ghAPI(k *call) error {
 			return err
 		}
 
-		fields += text + "\n"
+		fields += text + "\n" + jsonText(text)
+	}
+
+	// GraphQL and JSON strings take \u escapes, which spell any word.
+	if strings.Contains(fields, `\u`) {
+		fields += "\n" + unescaped.ReplaceAllStringFunc(fields, func(m string) string {
+			r, _ := strconv.ParseUint(m[2:], 16, 32)
+
+			return string(rune(r))
+		})
 	}
 
 	if err := apiLabels(method, p, fields); err != nil {
@@ -329,6 +451,57 @@ func (c *checker) ghAPI(k *call) error {
 	}
 
 	return ghEndpoint(method, p, fields) // a mutation in an --input file
+}
+
+// unescaped matches a \u escape of GraphQL and JSON strings.
+var unescaped = regexp.MustCompile(`\\u[0-9a-fA-F]{4}`)
+
+// apiPath returns a gh api endpoint as a path from the API's root. gh
+// takes a full URL as it is (pkg/cmd/api/http.go:19 at gh v2.107.0), and
+// GitHub Enterprise Server serves REST under /api/v3/ and GraphQL at
+// /api/graphql (internal/ghinstance/host.go:46-69).
+func apiPath(s string) string {
+	p, _, _ := strings.Cut(s, "?")
+	if _, rest, ok := strings.Cut(p, "://"); ok {
+		_, p, _ = strings.Cut(rest, "/")
+	}
+
+	p = strings.TrimPrefix(strings.Trim(p, "/"), "api/v3/")
+	if p == "api/graphql" {
+		p = "graphql"
+	}
+
+	return p
+}
+
+// jsonText returns the strings of a JSON body as key=value lines, so that
+// the checks see them decoded, or "" when the body is not JSON.
+func jsonText(body string) string {
+	var v any
+	if json.Unmarshal([]byte(body), &v) != nil {
+		return ""
+	}
+
+	var b strings.Builder
+
+	var walk func(key string, v any)
+	walk = func(key string, v any) {
+		switch v := v.(type) {
+		case map[string]any:
+			for k, x := range v {
+				walk(k, x)
+			}
+		case []any:
+			for _, x := range v {
+				walk(key, x)
+			}
+		case string:
+			b.WriteString(key + "=" + v + "\n")
+		}
+	}
+	walk("", v)
+
+	return b.String()
 }
 
 // ghEndpoint blocks a gh api write that merges, dispatches, moves a

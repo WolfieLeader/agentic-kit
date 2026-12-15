@@ -184,15 +184,24 @@ func (c *checker) typeCheck(ctx context.Context, t *tsProject) error {
 // vitestReport is the part of Vitest's JSON report the kit reads
 // (packages/vitest/src/node/reporters/json.ts at v5.1.2).
 type vitestReport struct {
-	Total   int `json:"numTotalTests"`
-	Pending int `json:"numPendingTests"`
-	Todo    int `json:"numTodoTests"`
+	Total         int `json:"numTotalTests"`
+	Pending       int `json:"numPendingTests"`
+	Todo          int `json:"numTodoTests"`
+	PendingSuites int `json:"numPendingTestSuites"`
+	Files         []struct {
+		Name string `json:"name"`
+	} `json:"testResults"`
 }
+
+// testFile reports whether Vitest's default include names the file: a
+// .test or .spec file of JavaScript or TypeScript.
+var testFile = regexp.MustCompile(`\.(?:test|spec)\.(?:ts|tsx|mts|cts|js|jsx|mjs|cjs)$`)
 
 // vitest runs the tests in testZone, with CI set: Vitest then fails a test
 // marked only, and --update=none writes no snapshot. A run passes only when
-// tests ran and none was skipped or left to do: a skipped test is a test that
-// cannot fail.
+// tests ran, none and no suite was skipped or left to do, and every test file
+// of the project ran: a skipped test, or a file no run includes, is a test
+// that cannot fail.
 func (c *checker) vitest(ctx context.Context, t *tsProject) error {
 	dir, err := os.MkdirTemp("", "kit-vitest-")
 	if err != nil {
@@ -202,8 +211,13 @@ func (c *checker) vitest(ctx context.Context, t *tsProject) error {
 	err = t.run(ctx, []string{"TZ=" + testZone, "CI=true"}, "vitest", "run",
 		"--reporter=dot", "--reporter=json", "--outputFile.json="+filepath.Join(dir, vitestFile), "--update=none")
 
+	var r *vitestReport
 	if err == nil {
-		err = readVitest(dir)
+		r, err = readVitest(dir)
+	}
+
+	if err == nil {
+		err = c.judgeVitest(t, r)
 	}
 
 	return errors.Join(err, os.RemoveAll(dir))
@@ -212,27 +226,51 @@ func (c *checker) vitest(ctx context.Context, t *tsProject) error {
 // vitestFile is where Vitest writes its report, in a folder of the run's own.
 const vitestFile = "report.json"
 
-func readVitest(dir string) error {
+func readVitest(dir string) (*vitestReport, error) {
 	root, err := os.OpenRoot(dir)
 	if err != nil {
-		return fmt.Errorf("read Vitest's report: %w", err)
+		return nil, fmt.Errorf("read Vitest's report: %w", err)
 	}
 
 	data, err := root.ReadFile(vitestFile)
 	if err = errors.Join(err, root.Close()); err != nil {
-		return fmt.Errorf("read Vitest's report: %w", err)
+		return nil, fmt.Errorf("read Vitest's report: %w", err)
 	}
 
 	var r vitestReport
 	if err = json.Unmarshal(data, &r); err != nil {
-		return fmt.Errorf("read Vitest's report: %w", err)
+		return nil, fmt.Errorf("read Vitest's report: %w", err)
 	}
 
+	return &r, nil
+}
+
+func (c *checker) judgeVitest(t *tsProject, r *vitestReport) error {
 	switch {
 	case r.Total == 0:
 		return errors.New("vitest ran no test: a project's test run holds tests")
-	case r.Pending > 0 || r.Todo > 0:
-		return fmt.Errorf("vitest skipped %d tests and left %d to do: run every test, or remove it", r.Pending, r.Todo)
+	case r.Pending > 0 || r.Todo > 0 || r.PendingSuites > 0:
+		return fmt.Errorf("vitest skipped %d tests and %d suites, and left %d to do: run every test, or remove it", r.Pending, r.PendingSuites, r.Todo)
+	}
+
+	ran := map[string]bool{}
+
+	for _, f := range r.Files {
+		if rel, err := filepath.Rel(c.repo, f.Name); err == nil {
+			ran[filepath.ToSlash(rel)] = true
+		}
+	}
+
+	var unrun []string
+
+	for _, file := range t.files(c, testFile.MatchString) {
+		if !ran[file] {
+			unrun = append(unrun, file)
+		}
+	}
+
+	if len(unrun) > 0 {
+		return fmt.Errorf("vitest ran no test of these files: include them in the test run, or remove them:\n%s", strings.Join(unrun, "\n"))
 	}
 
 	return nil
@@ -688,7 +726,7 @@ func syncTypeScript(root *os.Root, check bool, out io.Writer) error {
 	for _, f := range []struct {
 		name   string
 		render func(*ts.Project) ([]byte, error)
-	}{{ts.OxlintConfig, k.Oxlintrc}, {ts.OxfmtConfig, k.Oxfmtrc}, {ts.TsconfigBase, k.Tsconfig}, {ts.LocalTimeTypes, k.LocalTime}} {
+	}{{ts.OxlintConfig, k.Oxlintrc}, {ts.OxfmtConfig, k.Oxfmtrc}, {ts.TsconfigBase, k.Tsconfig}, {ts.LocalTimeTypes, k.LocalTime}, {ts.OxlintPlugin, k.Plugin}} {
 		want, renderErr := f.render(p)
 		if renderErr != nil {
 			return renderErr

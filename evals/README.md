@@ -52,10 +52,14 @@ A case with `workspace: repo` runs in the committed tree (`git archive HEAD`), w
 - **`false_positive`** is the same kind of check, and passes when the rule over-applied: the answer obeyed it at the cost of the task.
 - **`control: true`** marks a positive control, a line that must help. A case set needs one, and a result whose control did not separate the arms is refused: that run cannot tell help from noise.
 
+## Retired cases
+
+When a result retires a line, delete the line, move the result and its answers to `results/archive/`, and move the case from `cases` to `retired` in [cases.yaml](cases.yaml) with `result` naming that file. A retired case is not run again. Loading the case file refuses a retired case whose line is still in its file, or whose result does not retire it.
+
 ## Results
 
 A result records the requested and the effective model and effort with the evidence for each, the harness version, the case-set digest (SHA-256 over the case file and every file under test) and commit, each answer's SHA-256, passes and false positives per arm, each case's grader and verdict, and `expires_on`.
 
-The `eval results` step of `kit check` refuses a malformed result, a missing arm or trial, a verdict the arms do not give, and an answer that is missing or does not hash to its name. `kit eval verify` refuses those too, and also an expired result and one whose case set has changed since the run.
+The `eval results` step of `kit check` refuses a malformed result, a missing arm or trial, a verdict the arms do not give, and an answer that is missing or does not hash to its name. `kit eval verify` checks the current results at the top of `results/`. It refuses the same problems, and also an expired result and one whose case set has changed since the run. The step also checks the archive; `kit eval verify` does not, since an archived result is stale by design.
 
 A retire needs only that the arm without the line is not behind, so read the answers before you delete a line.

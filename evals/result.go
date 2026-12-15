@@ -185,9 +185,11 @@ func choose(n, k int) float64 {
 	return c
 }
 
-// ResultFile says whether a repository file is an eval result.
+// ResultFile says whether a repository file is an eval result: the current
+// ones in evals/results, and older ones kept in folders below it as the
+// record of a retirement.
 func ResultFile(name string) bool {
-	return path.Dir(name) == resultsPath && path.Ext(name) == ".json" && !strings.HasSuffix(name, answersSuffix)
+	return strings.HasPrefix(name, resultsPath+"/") && path.Ext(name) == ".json" && !strings.HasSuffix(name, answersSuffix)
 }
 
 const answersSuffix = ".answers.json"

@@ -127,6 +127,61 @@ func (c Check) modelCalls() int {
 	return 0
 }
 
+// Retired is a case whose line a result retired. It is not run again: the
+// line is gone, and the result that retired it stays as the record.
+type Retired struct {
+	ID   string `yaml:"id"`
+	File string `yaml:"file"`
+	Line string `yaml:"line"`
+	// Result is the result that retired the line, relative to the
+	// repository.
+	Result string `yaml:"result"`
+}
+
+// validate refuses a retired case whose line is still in its file, or whose
+// result does not hold the case with the verdict retire.
+func (r Retired) validate(root *os.Root, set *CaseSet) error {
+	if slices.ContainsFunc(set.Cases, func(c Case) bool { return c.ID == r.ID }) {
+		return errors.New("the case is still in cases")
+	}
+
+	text, err := root.ReadFile(r.File)
+	if err != nil {
+		return err
+	}
+
+	if r.Line == "" || countLine(string(text), r.Line) > 0 {
+		return fmt.Errorf("the line is still in %s: delete it", r.File)
+	}
+
+	data, err := root.ReadFile(r.Result)
+	if err != nil {
+		return err
+	}
+
+	answers, err := root.ReadFile(AnswersFile(r.Result))
+	if err != nil {
+		return err
+	}
+
+	result, held, err := Parse(data, answers)
+	if err != nil {
+		return err
+	}
+
+	if err = Validate(result, held, ""); err != nil {
+		return fmt.Errorf("%s: %w", r.Result, err)
+	}
+
+	for _, o := range result.Cases {
+		if o.ID == r.ID && o.File == r.File && o.Line == r.Line && o.Verdict == verdictRetire {
+			return nil
+		}
+	}
+
+	return fmt.Errorf("%s does not retire this line", r.Result)
+}
+
 // CaseSet is a loaded case file: its cases, the text of each arm, and the
 // digest of everything a run reads from the repository.
 type CaseSet struct {
@@ -153,7 +208,8 @@ func Load(repo, name string) (*CaseSet, error) {
 	}
 
 	var file struct {
-		Cases []Case `yaml:"cases"`
+		Cases   []Case    `yaml:"cases"`
+		Retired []Retired `yaml:"retired"`
 	}
 
 	decoder := yaml.NewDecoder(bytes.NewReader(data))
@@ -167,6 +223,12 @@ func Load(repo, name string) (*CaseSet, error) {
 
 	if err = set.validate(root); err != nil {
 		return nil, fmt.Errorf("%s: %w", name, err)
+	}
+
+	for _, r := range file.Retired {
+		if err = r.validate(root, set); err != nil {
+			return nil, fmt.Errorf("%s: retired %q: %w", name, r.ID, err)
+		}
 	}
 
 	set.Digest = digest(name, data, set.files)

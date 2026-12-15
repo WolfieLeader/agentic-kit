@@ -108,7 +108,8 @@ func evalRun(ctx context.Context, args []string, repo string, out io.Writer) err
 	return evals.Validate(r, answers, today)
 }
 
-// evalVerify validates results: by default every one under evals/results.
+// evalVerify validates results: by default the current ones, at the top of
+// evals/results; the archive below it records past retirements.
 // Unlike the kit check step, it also refuses an expired result and one whose
 // case set has changed since it ran.
 func evalVerify(_ context.Context, args []string, repo string, out io.Writer) error {

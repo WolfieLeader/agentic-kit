@@ -21,4 +21,3 @@ Run from `kits/go`:
 ## Landmines
 
 - Do not hand-edit generated files (`.golangci.yml`, which `kit sync` writes from `agentic-kit.yaml`, `kits/go/profiles/*`, `kits/go/LINTERS.md`, `kits/go/STACK.md`, `kits/go/testdata/fixtures/flagged/imports.go`, `kits/go/testdata/fixtures/clean/imports.go`, `kits/go/testdata/fixtures/go.mod`, `kits/go/testdata/fixtures/vendor/*`). Edit their YAML sources and run `go run ./cmd/kit sync` or, in `kits/go`, `go run ./cmd/render`.
-- Keep `kits/go/decisions.yaml`, `kits/go/checks.yaml`, and `tools/tools.tsv` pinned to the exact same `golangci-lint` release; `TestToolsArePinned`, `TestEveryLinterIsDecided`, and `TestEveryCheckIsDecided` fail on drift.

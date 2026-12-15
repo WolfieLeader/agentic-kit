@@ -858,7 +858,7 @@ func (c *checker) vet(ctx context.Context) error {
 }
 
 // roleEnv names the variable that tells kit-vet the project's role
-// (analyzers.RoleEnv; a test holds the two equal).
+// (analyzers.RoleEnv; TestVetPassesTheRole fails when the two differ).
 const roleEnv = "AGENTIC_KIT_ROLE"
 
 // buildTags returns the project's build tags, as -tags takes them.

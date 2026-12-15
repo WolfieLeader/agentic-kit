@@ -69,11 +69,9 @@ func TestVetPassesTheRole(t *testing.T) {
 		"agentic-kit.yaml": "go:\n  role: cli\n",
 	})}
 
+	// The fake kit-vet reads the variable by the analyzers' name, so this also
+	// fails when kit check sets another one.
 	if err := c.vet(t.Context()); err != nil {
 		t.Errorf("vet = %v, want kit-vet to run with %s=cli", err, analyzers.RoleEnv)
-	}
-
-	if roleEnv != analyzers.RoleEnv {
-		t.Errorf("kit check sets %s, kit-vet reads %s", roleEnv, analyzers.RoleEnv)
 	}
 }

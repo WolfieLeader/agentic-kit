@@ -127,17 +127,24 @@ func checkReached(pass *analysis.Pass, call *ast.CallExpr, t types.Type, seen ma
 				}
 
 				walk(field.Type())
-
-				if u.Obj().Pkg() != pass.Pkg && !seen[field] && durationWithoutFormat(field, st.Tag(i)) {
-					seen[field] = true
-					pass.Reportf(call.Pos(), "encoding/json/v2 fails at run time on %s.%s: a time.Duration with no format option; "+
-						"add one to the field's json tag (e.g. json:\"...,format:nano\" or format:iso8601)", u.Obj().Name(), field.Name())
-				}
+				reportField(pass, call, u, field, st.Tag(i), seen)
 			}
 		}
 	}
 
 	walk(t)
+}
+
+// reportField reports field of another package's struct owner once, when it
+// is a time.Duration with no format option.
+func reportField(pass *analysis.Pass, call *ast.CallExpr, owner *types.Named, field *types.Var, tag string, seen map[*types.Var]bool) {
+	if owner.Obj().Pkg() == pass.Pkg || seen[field] || !durationWithoutFormat(field, tag) {
+		return
+	}
+
+	seen[field] = true
+	pass.Reportf(call.Pos(), "encoding/json/v2 fails at run time on %s.%s: a time.Duration with no format option; "+
+		"add one to the field's json tag (e.g. json:\"...,format:nano\" or format:iso8601)", owner.Obj().Name(), field.Name())
 }
 
 // durationWithoutFormat says whether v2 marshals field, a time.Duration, with

@@ -28,10 +28,8 @@ func passing() map[string]string {
 		"app.go":           "package app\n\n// Add returns the sum of a and b.\nfunc Add(a, b int) int { return a + b }\n",
 		"app_test.go": "package app_test\n\nimport (\n\t\"testing\"\n\n\t\"example.com/app\"\n)\n\n" +
 			"func TestAdd(t *testing.T) {\n\tt.Parallel()\n\n\tif got := app.Add(1, 2); got != 3 {\n\t\tt.Errorf(\"Add(1, 2) = %d, want 3\", got)\n\t}\n}\n",
-		"README.md":                      "# app\n\nAdds numbers.\n",
-		"evals/results/run.json":         sampleResult,
-		"evals/results/run.answers.json": sampleAnswers,
-		".rumdl.toml":                    "[global]\ndisable = [\"MD013\"]\n",
+		"README.md":   "# app\n\nAdds numbers.\n",
+		".rumdl.toml": "[global]\ndisable = [\"MD013\"]\n",
 		".github/workflows/ci.yml": "name: CI\n\non:\n  pull_request:\n\npermissions:\n  contents: read\n\n" +
 			"concurrency:\n  group: ${{ github.workflow }}-${{ github.ref }}\n  cancel-in-progress: true\n\njobs:\n  test:\n    name: Test\n" +
 			"    runs-on: ubuntu-24.04\n    timeout-minutes: 10\n    steps:\n      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1\n" +
@@ -544,7 +542,7 @@ func TestCheckSkipsWhatIsNotThere(t *testing.T) {
 	files := passing()
 	for _, name := range []string{
 		".github/workflows/ci.yml", "build.sh", "Dockerfile", ".dockerignore", "Makefile",
-		"README.md", ".rumdl.toml", "evals/results/run.json", "evals/results/run.answers.json", "migrations/001_init.sql", "db/schema.ts", "sqlc.yaml", "proto/buf.yaml",
+		"README.md", ".rumdl.toml", "migrations/001_init.sql", "db/schema.ts", "sqlc.yaml", "proto/buf.yaml",
 		"testdata/sample/go.mod",
 	} {
 		delete(files, name)
@@ -559,7 +557,7 @@ func TestCheckSkipsWhatIsNotThere(t *testing.T) {
 		t.Fatalf("kit check -fast: %v\n%s", err, out.String())
 	}
 
-	for _, step := range []string{"modules", "lychee", "rumdl", "eval results", "actionlint", "zizmor", "github actions", "shellcheck", "shfmt", "docker", "checkmake", "squawk", "goose", "drizzle", "migration history", "sqlc", "buf"} {
+	for _, step := range []string{"modules", "lychee", "rumdl", "actionlint", "zizmor", "github actions", "shellcheck", "shfmt", "docker", "checkmake", "squawk", "goose", "drizzle", "migration history", "sqlc", "buf"} {
 		if !strings.Contains(out.String(), "skip  "+step+": ") {
 			t.Errorf("%s was not skipped:\n%s", step, out.String())
 		}

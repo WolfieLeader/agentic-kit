@@ -931,10 +931,6 @@ linters:
       text: ^G204
     - linters:
       - gosec
-      path: ^evals/run\.go$
-      text: ^G204
-    - linters:
-      - gosec
       path: ^kits/kubernetes/run\.go$
       text: ^G204
     - linters:

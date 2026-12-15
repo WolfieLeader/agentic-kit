@@ -60,7 +60,6 @@ func steps() []step {
 		{"typos", true, (*checker).spelling},
 		{"lychee", true, (*checker).links},
 		{"rumdl", true, (*checker).markdown},
-		{"eval results", true, (*checker).evalResults},
 		{"actionlint", true, (*checker).workflows},
 		{"zizmor", true, (*checker).workflowAudit},
 		{"github actions", true, (*checker).workflowChecks},

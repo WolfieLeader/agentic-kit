@@ -7,7 +7,6 @@ This repository is public. Keep all code, comments, fixtures, docs, commit messa
 The repository is one Go module and runs the kit on itself: the kit's commands are in its section below. Also, from the root:
 
 - `KIT_ONLINE=1 go test ./...` — also verifies third-party paths in `kits/go/picks.yaml` against `proxy.golang.org`, the `govulncheck` tests, and the MCP tools of the pinned gopls. The Online workflow runs it.
-- `go run ./cmd/kit eval run` — two-arm evals of instruction lines and skills (`evals/README.md`). It calls the model: a manual lane, never in `kit check` or CI.
 - `sh tools/check.sh` — verify `tools/tools.tsv`, `tools/Brewfile`, `tools/macos.sh`, and `kits/go/decisions.yaml` agree.
 - In `kits/go`: `go run ./cmd/render` — regenerate `profiles/`, `LINTERS.md`, `STACK.md`, and generated fixtures after changing `decisions.yaml`, `checks.yaml`, `picks.yaml`, or `settings.yaml`.
 - In `harness`: `go test -update` — rewrite `testdata/render` after changing what the harness renders.

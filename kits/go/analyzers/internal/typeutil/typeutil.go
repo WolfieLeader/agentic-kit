@@ -5,6 +5,7 @@ import (
 	"go/ast"
 	"go/token"
 	"go/types"
+	"os"
 	"reflect"
 	"slices"
 	"strconv"
@@ -23,6 +24,16 @@ func RunInspect(pass *analysis.Pass, fn func(*inspector.Inspector)) (any, error)
 	}
 
 	return nil, nil
+}
+
+// RoleEnv names the environment variable that holds the project's role
+// (service, library or cli). `kit check` sets it from agentic-kit.yaml; it is
+// empty when kit-vet runs by hand, and then no analyzer skips a role.
+const RoleEnv = "AGENTIC_KIT_ROLE"
+
+// Role returns the project's role, or "" when it is unknown.
+func Role() string {
+	return os.Getenv(RoleEnv)
 }
 
 // IsGenerated reports whether f carries a standard Go generated-file header.

@@ -5,6 +5,8 @@ import (
 	"os"
 	"strings"
 	"testing"
+
+	"github.com/WolfieLeader/agentic-kit/kits/go/analyzers"
 )
 
 // fakeTools puts scripts on a PATH of their own: each name runs its script.
@@ -53,5 +55,23 @@ func TestVetRunsTheProjectsKitVet(t *testing.T) {
 
 	if err := c.vet(t.Context()); err != nil {
 		t.Errorf("vet with kit-vet in go.mod = %v, want go tool kit-vet to run", err)
+	}
+}
+
+// TestVetPassesTheRole checks that kit-vet learns the project's role, which
+// an outer environment cannot change.
+func TestVetPassesTheRole(t *testing.T) {
+	fakeTools(t, map[string]string{"kit-vet": `[ "$` + analyzers.RoleEnv + `" = cli ]`})
+	t.Setenv(analyzers.RoleEnv, "service")
+
+	c := &checker{module: folder(t, map[string]string{
+		"go.mod":           "module example.com/app\n\ngo 1.27\n",
+		"agentic-kit.yaml": "go:\n  role: cli\n",
+	})}
+
+	// The fake kit-vet reads the variable by the analyzers' name, so this also
+	// fails when kit check sets another one.
+	if err := c.vet(t.Context()); err != nil {
+		t.Errorf("vet = %v, want kit-vet to run with %s=cli", err, analyzers.RoleEnv)
 	}
 }

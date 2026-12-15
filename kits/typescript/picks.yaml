@@ -1,0 +1,39 @@
+# One pick per job. A pick names what to use and refuses the rest: each refused import is banned by
+# `no-restricted-imports` in the layers the pick names (every layer when none is named), and the ban's message
+# names the pick. A refused package is reported by `kit check` wherever a manifest of the project names it.
+# Open picks are jobs the owner has not settled: the kit enforces only the refusals both candidates share.
+picks:
+  - id: schema
+    job: Validating data that crosses a boundary (requests, files, environment, queues)
+    effect: Effect Schema (`import { Schema } from "effect"`) or zod
+    plain: zod
+    why: One validator per project keeps one error shape and one way to derive types; zod 4.6.6 and later fix a memory exhaustion on oversized collections (GHSA-mrhx-c7xc-m3w5), and the Effect style may use Effect's own Schema.
+    packages: [yup, joi, superstruct, valibot, arktype, io-ts, runtypes, "@sinclair/typebox", ajv, class-validator, "@effect/schema"]
+    imports: [yup, joi, superstruct, valibot, arktype, io-ts, runtypes, "@sinclair/typebox", ajv, class-validator, "@effect/schema"]
+  - id: sql
+    job: Querying PostgreSQL
+    use: drizzle-orm 1.0.0-rc.6 with `drizzle-orm/postgres`, its pool set to TLS on and idle connections bounded
+    why: The owner picked Drizzle; one query builder keeps one migration history and one way to write a transaction.
+    packages: [prisma, "@prisma/client", typeorm, sequelize, mikro-orm, "@mikro-orm/core", knex, kysely, objection, pg-promise, slonik, "@neondatabase/serverless", "@vercel/postgres"]
+    imports: [prisma, "@prisma/client", typeorm, sequelize, "@mikro-orm/core", knex, kysely, objection, pg-promise, slonik, "@neondatabase/serverless", "@vercel/postgres", drizzle-orm/node-postgres, drizzle-orm/postgres-js, drizzle-orm/neon-http, drizzle-orm/neon-serverless, drizzle-orm/vercel-postgres, drizzle-orm/pg-proxy]
+  - id: http-server
+    job: Serving HTTP
+    use: Hono 5 (recommended); Effect's `effect/http` is the other candidate
+    why: The owner has not chosen between Hono and Effect HTTP yet; both candidates refuse the older frameworks, which bring their own middleware model and a second way to route.
+    open: true
+    layers: [service]
+    packages: [express, fastify, koa, "@hapi/hapi", restify, "@nestjs/core", "@nestjs/common"]
+    imports: [express, fastify, koa, "@hapi/hapi", restify, "@nestjs/*"]
+  - id: http-client
+    job: Calling HTTP APIs
+    use: the built-in `fetch` with an `AbortSignal.timeout` deadline (recommended); Effect's `HttpClient` in the Effect style is the other candidate
+    why: The owner has not chosen the client yet; both candidates refuse the wrappers around `fetch` and Node's sockets, which add a second timeout and retry model.
+    open: true
+    packages: [axios, node-fetch, got, request, superagent, ky, undici, cross-fetch, isomorphic-fetch]
+    imports: [axios, node-fetch, got, request, superagent, ky, undici, cross-fetch, isomorphic-fetch]
+  - id: test-runner
+    job: Running tests
+    use: Vitest
+    why: One runner per project; oxlint's vitest rules, `@effect/vitest` and the Workers pool all plug into Vitest.
+    packages: [jest, "@jest/globals", ts-jest, mocha, ava, jasmine, tap, uvu]
+    imports: [jest, "@jest/globals", mocha, ava, jasmine, tap, uvu, node:test]

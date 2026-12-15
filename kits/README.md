@@ -8,6 +8,7 @@ A kit is what an agent needs to write one language well, and what a person needs
 | [Kubernetes](kubernetes/README.md) | kubeconform, kube-linter, Pod Security Standards, own checks, fixtures and check |
 | [GitHub Actions](github-actions/README.md) | every zizmor audit and actionlint check decided, picks, fixtures, check and audit |
 | [Terraform](terraform/README.md) | every TFLint rule decided (4 rulesets), the kit's own checks, fixtures, sync, check (fmt, TFLint, validate) and audit (init) |
+| [TypeScript](typescript/README.md) | first slice: base, Node, Workers, Effect, plain, service, library and CLI; rules, picks, sync, check and fix. UI layers in progress |
 
 ## What every kit holds
 

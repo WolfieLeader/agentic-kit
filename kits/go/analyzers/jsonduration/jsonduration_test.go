@@ -11,5 +11,5 @@ import (
 func TestAnalyzer(t *testing.T) {
 	t.Parallel()
 
-	analysistest.Run(t, analysistest.TestData(), jsonduration.Analyzer, "a", "v1")
+	analysistest.Run(t, analysistest.TestData(), jsonduration.Analyzer, "a", "v1", "dep", "use")
 }

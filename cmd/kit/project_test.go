@@ -2,6 +2,7 @@ package main
 
 import (
 	"bytes"
+	"os"
 	"path/filepath"
 	"slices"
 	"strings"
@@ -108,5 +109,37 @@ func TestAuditFindsLockfiles(t *testing.T) {
 
 	if want := "skip  osv-scanner: the repository has no lockfile osv-scanner reads, other than go.mod\n"; out.String() != want {
 		t.Errorf("got %q, want %q", out.String(), want)
+	}
+}
+
+// TestAuditIgnoresOSVSettings plants an osv-scanner.toml that ignores every
+// known vulnerability of lodash 4.17.20: exceptions live in agentic-kit.yaml
+// alone, so the scan still fails.
+func TestAuditIgnoresOSVSettings(t *testing.T) {
+	if os.Getenv("KIT_ONLINE") == "" {
+		t.Skip("needs the network: set KIT_ONLINE=1")
+	}
+
+	var ignored strings.Builder
+	for _, id := range []string{"GHSA-29mw-wpgm-hmr9", "GHSA-35jh-r3h4-6jhm", "GHSA-r5fr-rjxr-66jc", "GHSA-xxjr-mmjv-4gpg"} {
+		ignored.WriteString("[[IgnoredVulns]]\nid = \"" + id + "\"\n\n")
+	}
+
+	dir := repository(t, ".", map[string]string{
+		kit.ProjectFile:    "",
+		"osv-scanner.toml": ignored.String(),
+		"package-lock.json": `{"name":"app","lockfileVersion":3,"requires":true,"packages":{` +
+			`"":{"name":"app","dependencies":{"lodash":"4.17.20"}},` +
+			`"node_modules/lodash":{"version":"4.17.20","resolved":"https://registry.npmjs.org/lodash/-/lodash-4.17.20.tgz"}}}` + "\n",
+	})
+
+	c, err := newChecker(t.Context(), dir, false, false)
+	if err != nil {
+		t.Fatalf("read the repository: %v", err)
+	}
+
+	var out bytes.Buffer
+	if err = c.run(t.Context(), only("osv-scanner"), &out); err == nil || !strings.Contains(out.String(), "GHSA-35jh-r3h4-6jhm") {
+		t.Errorf("want the vulnerability reported despite osv-scanner.toml: %v\n%s", err, out.String())
 	}
 }

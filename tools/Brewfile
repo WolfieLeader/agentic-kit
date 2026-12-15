@@ -26,6 +26,8 @@ brew "scc"
 brew "helm"
 brew "kubeconform"
 brew "kube-linter"
+brew "node"
+brew "pnpm"
 # direct: squawk
 # direct: terraform
 # direct: opentofu

@@ -45,6 +45,10 @@ func steps() []step {
 		{"modules", true, (*checker).modules},
 		{"golangci-lint", true, goOnly((*checker).lint)},
 		{"kit-vet", true, goOnly((*checker).vet)},
+		{"typescript toolchain", true, tsOnly((*checker).tsToolchain)},
+		{"oxfmt", true, tsOnly((*checker).oxfmt)},
+		{"oxlint", true, tsOnly((*checker).oxlint)},
+		{"type check", true, tsOnly((*checker).typeCheck)},
 		{"gitleaks", true, (*checker).secrets},
 		{"typos", true, (*checker).spelling},
 		{"lychee", true, (*checker).links},
@@ -70,6 +74,7 @@ func steps() []step {
 		{"go mod tidy", false, goOnly((*checker).tidy)},
 		{"go generate", false, goOnly((*checker).generated)},
 		{"go test", false, goOnly((*checker).tests)},
+		{"vitest", false, tsOnly((*checker).vitest)},
 	}
 }
 
@@ -89,6 +94,8 @@ func fixSteps() []step {
 	return []step{
 		{"kit sync", true, (*checker).syncConfig},
 		{"golangci-lint", true, goOnly((*checker).lintFix)},
+		{"oxlint", true, tsOnly((*checker).oxlintFix)},
+		{"oxfmt", true, tsOnly((*checker).oxfmtFix)},
 		{"shfmt", true, (*checker).shellFix},
 		{"buf", true, (*checker).protosFix},
 		{"rumdl", true, (*checker).markdownFix},
@@ -836,17 +843,21 @@ func (c *checker) vet(ctx context.Context) error {
 		command = []string{"kit-vet", "./..."}
 	}
 
-	tags, err := c.buildTags()
+	project, err := c.project()
 	if err != nil {
 		return err
 	}
 
+	// Some analyzers skip what a role does on purpose, such as a cli that
+	// catches only SIGINT. An environment variable, not a flag: a kit-vet
+	// pinned at an older release ignores it instead of failing.
+	env := []string{roleEnv + "=" + project.Role}
+
 	// kit-vet takes -tags and does nothing with it (x/tools v0.54.0,
 	// go/analysis/internal/analysisflags/flags.go:86). The go command it
 	// loads the packages with takes the tags from GOFLAGS.
-	var env []string
-	if tags != "" {
-		env = []string{"GOFLAGS=-tags=" + tags}
+	if len(project.Tags) > 0 {
+		env = append(env, "GOFLAGS=-tags="+strings.Join(project.Tags, ","))
 	}
 
 	stdout, stderr, err := execute(ctx, c.module, "", env, command[0], command[1:]...)
@@ -857,19 +868,33 @@ func (c *checker) vet(ctx context.Context) error {
 	return nil
 }
 
+// roleEnv names the variable that tells kit-vet the project's role
+// (analyzers.RoleEnv; TestVetPassesTheRole fails when the two differ).
+const roleEnv = "AGENTIC_KIT_ROLE"
+
 // buildTags returns the project's build tags, as -tags takes them.
 func (c *checker) buildTags() (string, error) {
-	root, err := os.OpenRoot(c.module)
+	project, err := c.project()
 	if err != nil {
-		return "", fmt.Errorf("open the project folder: %w", err)
-	}
-
-	project, _, _, err := render(root)
-	if err = errors.Join(err, root.Close()); err != nil {
 		return "", err
 	}
 
 	return strings.Join(project.Tags, ","), nil
+}
+
+// project reads the project's agentic-kit.yaml.
+func (c *checker) project() (*kit.Project, error) {
+	root, err := os.OpenRoot(c.module)
+	if err != nil {
+		return nil, fmt.Errorf("open the project folder: %w", err)
+	}
+
+	project, _, _, err := render(root)
+	if err = errors.Join(err, root.Close()); err != nil {
+		return nil, err
+	}
+
+	return project, nil
 }
 
 func (c *checker) hasGoModTool(name string) bool {
@@ -1868,7 +1893,9 @@ func (c *checker) lockfiles(ctx context.Context) error {
 		return inapplicable("the repository has no lockfile osv-scanner reads, other than go.mod")
 	}
 
-	args := []string{"scan", "source", "--format=table"}
+	// Empty settings override every osv-scanner.toml, whose ignores would lift
+	// findings outside agentic-kit.yaml (pkg/osvscanner/osvscanner.go:179 at v2.7.1).
+	args := []string{"scan", "source", "--format=table", "--config", noSettings}
 	for _, file := range files {
 		args = append(args, "--lockfile=./"+file)
 	}

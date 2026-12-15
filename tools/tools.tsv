@@ -9,6 +9,9 @@
 # release's checksums.txt). The helm and kubeconform rows match the publishers' checksum files
 # (get.helm.sh/*.sha256sum, kubeconform's CHECKSUMS); kube-linter publishes none, and its rows match
 # GitHub's digests for the assets. All three were checked on 2026-12-15.
+# The node rows (2026-12-15) are from nodejs.org's SHASUMS256.txt; the pnpm rows match GitHub's digest for each
+# asset, and the amd64 one was computed from the download too. pnpm's archive holds the pnpm binary and the dist
+# folder beside it, so ubuntu.sh installs it as a tree, as it does Go.
 go	go1.27.5	amd64	https://go.dev/dl/go1.27.5.linux-amd64.tar.gz	174b28eaedab04ef98bf14ee72d24122d14f66fcde618c76028b61d9f88fff91	go
 go	go1.27.5	arm64	https://go.dev/dl/go1.27.5.linux-arm64.tar.gz	6646f0fca41f88090aef3ebbfc2b93a80b33c329f16f8a140302809eea0ebbdb	go
 ripgrep	16.0.0	amd64	https://github.com/BurntSushi/ripgrep/releases/download/16.0.0/ripgrep-16.0.0-x86_64-unknown-linux-musl.tar.gz	54268ab4643c00a290a29b0086066d64b3f56236dd805ec64629a86f9bd29fd0	ripgrep-16.0.0-x86_64-unknown-linux-musl/rg
@@ -75,3 +78,7 @@ tflint-ruleset-google	0.41.0	amd64	https://github.com/terraform-linters/tflint-r
 tflint-ruleset-google	0.41.0	arm64	https://github.com/terraform-linters/tflint-ruleset-google/releases/download/v0.41.0/tflint-ruleset-google_linux_arm64.zip	d6a527cf803feb46d50e2052f85f5497875a6807040e56e64c26637cfa14b13d	tflint-ruleset-google
 tflint-ruleset-azurerm	0.33.0	amd64	https://github.com/terraform-linters/tflint-ruleset-azurerm/releases/download/v0.33.0/tflint-ruleset-azurerm_linux_amd64.zip	cd372389bd9ef17096ed7a9fbd856c0122521df141301685e974b269322819a8	tflint-ruleset-azurerm
 tflint-ruleset-azurerm	0.33.0	arm64	https://github.com/terraform-linters/tflint-ruleset-azurerm/releases/download/v0.33.0/tflint-ruleset-azurerm_linux_arm64.zip	defe24ecc0b7d86629e1e9cb949e95b8cafc775bacd8d916f6d67a1b8c5b0928	tflint-ruleset-azurerm
+node	v26.15.0	amd64	https://nodejs.org/dist/v26.15.0/node-v26.15.0-linux-x64.tar.gz	a531f5c08156828506cb0db029ef0ed4c4411482a2961763bcb1408ff2dbc0c0	node-v26.15.0-linux-x64/bin/node
+node	v26.15.0	arm64	https://nodejs.org/dist/v26.15.0/node-v26.15.0-linux-arm64.tar.gz	7fee839b2ac4e5f1ed4cf56c2e484b317e9ca8e06b7829fa10ba465a98251e67	node-v26.15.0-linux-arm64/bin/node
+pnpm	v12.29.0	amd64	https://github.com/pnpm/pnpm/releases/download/v12.29.0/pnpm-linux-x64.tar.gz	a53b536f534d100d1b1d7e7409495910bd52b2014a73156ae1dd463db8b61eaf	pnpm
+pnpm	v12.29.0	arm64	https://github.com/pnpm/pnpm/releases/download/v12.29.0/pnpm-linux-arm64.tar.gz	62da1af9a1f23233c9871b5501cfc5ba380d985f9e584018871314d7359780e2	pnpm

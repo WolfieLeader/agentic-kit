@@ -1,0 +1,305 @@
+# Every rule of oxlint's typescript plugin (oxlint 1.98.0), on or off with its reason. Rules marked type-aware
+# run on tsrs-lint. Counts are from testdata/survey.md; type-aware rules were not surveyed (the four projects'
+# dependencies were not installed).
+plugin: typescript
+tool: "oxlint"
+rules:
+  adjacent-overload-signatures:
+    off: Ordering is the author's; TypeScript resolves overloads in declaration order wherever they sit.
+  array-type:
+    off: 'Taste: both forms run the same, so a finding is a rewrite with no bug behind it.'
+  await-thenable:
+    on: [base]
+    why: '`await` on a value that is not a promise does nothing, so the code reads as waiting and does not; a missing call (`await fetchUser`) looks like this.'
+  ban-ts-comment:
+    on: [base]
+    why: A `@ts-ignore` or `@ts-nocheck` silences every error on its line or file, including the ones nobody has seen yet.
+    options:
+      ts-expect-error: {value: allow-with-description, why: 'An expected error with its reason fails once the error is gone, so it cannot outlive its cause.'}
+      ts-ignore: {value: true, why: '`@ts-expect-error` does the same and fails when the error is gone.'}
+      ts-nocheck: {value: true, why: 'A file the checker skips hides every error in it.'}
+      ts-check: {value: false, why: '`@ts-check` turns checking on, never off.'}
+      minimumDescriptionLength: {value: 10, why: 'A reason shorter than a few words names nothing.'}
+  ban-tslint-comment:
+    off: TSLint is refused, so its comments do nothing.
+  ban-types:
+    off: Deprecated upstream and split into `no-empty-object-type`, `no-unsafe-function-type` and `no-wrapper-object-types`, which the kit turns on.
+  class-literal-property-style:
+    off: 'Taste: both forms run the same, so a finding is a rewrite with no bug behind it.'
+  consistent-generic-constructors:
+    off: 'Taste: both forms run the same, so a finding is a rewrite with no bug behind it.'
+  consistent-indexed-object-style:
+    off: 'Taste: both forms run the same, so a finding is a rewrite with no bug behind it.'
+  consistent-return:
+    off: '`noImplicitReturns` makes TypeScript report a path that returns nothing (TS7030).'
+  consistent-type-assertions:
+    off: '`typescript/no-unsafe-type-assertion` reports every assertion that narrows, such as `{} as User`; the spelling of the rest is taste.'
+  consistent-type-definitions:
+    off: 'Taste: both forms run the same, so a finding is a rewrite with no bug behind it.'
+  consistent-type-exports:
+    on: [base]
+    why: Marks a type-only re-export so the bundler drops it; layers that keep `verbatimModuleSyntax` off still get the mark. Its fix is safe.
+  consistent-type-imports:
+    on: [base]
+    why: Marks a type-only import so the bundler drops it and a server module never reaches a client bundle through a type; layers that keep `verbatimModuleSyntax` off still get the mark. Its fix is safe.
+  dot-notation:
+    off: 'Taste: both forms run the same, so a finding is a rewrite with no bug behind it.'
+  explicit-function-return-type:
+    off: TypeScript infers return types; writing every one restates the body, 12,363 findings in effect.
+  explicit-member-accessibility:
+    off: 'Taste: both forms run the same, so a finding is a rewrite with no bug behind it.'
+  explicit-module-boundary-types:
+    off: The library layer sets `isolatedDeclarations`, which makes TypeScript require the types a declaration file needs.
+  method-signature-style:
+    on: [base]
+    why: A method signature is checked bivariantly even under `strictFunctionTypes`, so a handler that accepts a narrower parameter type passes; a property signature is checked soundly.
+  no-array-delete:
+    on: [base]
+    why: '`delete arr[i]` leaves a hole and keeps the length; `splice` removes the element.'
+  no-base-to-string:
+    on: [base]
+    why: An object in a string prints `[object Object]`; the value the reader expects is lost.
+  no-confusing-non-null-assertion:
+    on: [base]
+    why: '`a! == b` reads as `a !== b`.'
+  no-confusing-void-expression:
+    on: [base]
+    why: A void call used as a value (`return log(x)` or `expect(save())`) passes `undefined` where something was meant.
+    options:
+      ignoreArrowShorthand: {value: true, why: '`() => close()` hands back nothing anyone reads, and braces would add nothing.'}
+  no-deprecated:
+    on: [base]
+    why: A `@deprecated` API is on its way out; the kit's local-time types use the same mark to refuse local-time `Date` methods.
+  no-duplicate-enum-values:
+    off: '`erasableSyntaxOnly` refuses enums, value namespaces and parameter properties (TS1294), the only code this rule reads.'
+  no-duplicate-type-constituents:
+    on: [base]
+    why: '`A | A` or `A & A` is a leftover; the intended second type is often missing. Its fix is safe.'
+  no-dynamic-delete:
+    off: Deleting a computed key is how a record drops an entry; `Map` is better, but the rewrite reaches every reader of the record.
+  no-empty-interface:
+    off: '`typescript/no-empty-object-type` reports empty interfaces too.'
+  no-empty-object-type:
+    on: [base]
+    why: The type `{}` accepts every value except null and undefined, numbers and strings included, which is never what an empty object meant.
+    options:
+      allowInterfaces: {value: with-single-extends, why: '`interface Props extends Base {}` names a type for a later extension and accepts what `Base` does.'}
+  no-explicit-any:
+    on: [base]
+    why: '`any` turns off checking for every value it touches, and spreads through inference.'
+  no-extra-non-null-assertion:
+    on: [base]
+    why: '`a!!` asserts twice; one was a typo.'
+  no-extraneous-class:
+    off: A class of only static members works like a module; this is taste.
+  no-floating-promises:
+    on: [base]
+    why: A promise nobody awaits loses its rejection, so a failure ends as an unhandled rejection or not at all.
+  no-for-in-array:
+    on: [base]
+    why: '`for...in` over an array walks string indices and inherited keys; `for...of` walks the elements.'
+  no-generated-empty-object-type:
+    off: It reports `Record<never, never>`, the spelling `no-empty-object-type` leaves for an intended empty type, and generic types whose argument is still open.
+  no-implied-eval:
+    on: [base]
+    why: '`setTimeout("code")` and `new Function("code")` run a string as code, the root of code injection.'
+  no-import-type-side-effects:
+    on: [base]
+    why: '`import { type A } from "x"` still loads `x` under `verbatimModuleSyntax`; `import type { A }` does not. Its fix is safe.'
+  no-inferrable-types:
+    off: 'Taste: both forms run the same, so a finding is a rewrite with no bug behind it.'
+  no-invalid-void-type:
+    off: Effect writes `void` in type arguments and unions on purpose, 1,100 findings in effect.
+  no-meaningless-void-operator:
+    on: [base]
+    why: '`void` on an expression that is already void is a leftover that hides what the code meant.'
+  no-misused-new:
+    on: [base]
+    why: A `new` in an interface or a `constructor` method on a type declares a constructor nothing can implement.
+  no-misused-promises:
+    on: [base]
+    why: A promise passed where a boolean or a void callback is expected is always truthy or never awaited, so its failure is lost.
+  no-misused-spread:
+    on: [base]
+    why: Spreading a string splits it into characters, and spreading a promise or a class instance drops its methods.
+  no-mixed-enums:
+    off: '`erasableSyntaxOnly` refuses enums, value namespaces and parameter properties (TS1294), the only code this rule reads.'
+  no-namespace:
+    off: '`erasableSyntaxOnly` refuses a namespace that holds values (TS1294); a `declare namespace` merges into a global, which the kit''s local-time types do.'
+  no-non-null-asserted-nullish-coalescing:
+    on: [base]
+    why: '`a! ?? b` asserts `a` is defined and then handles it being undefined; one of them is wrong.'
+  no-non-null-asserted-optional-chain:
+    on: [base]
+    why: '`a?.b!` asserts the result of a chain that may stop at `a`, so it throws where the chain was meant to protect.'
+  no-non-null-assertion:
+    off: Under `noUncheckedIndexedAccess` most `!` assert an index the code just checked; the fix is a throw no test can reach, the forced-assertion harm the Go kit removed.
+  no-redundant-type-constituents:
+    on: [base]
+    why: '`string | "a"` or `unknown | T` collapses to the wider type, so the narrower member documents nothing.'
+  no-require-imports:
+    off: '`import/no-commonjs` reports `require`, and `import x = require()` is refused by `erasableSyntaxOnly` (TS1294).'
+  no-restricted-types:
+    off: The kit bans modules, globals and properties; a project adds its own type bans.
+  no-this-alias:
+    off: A generator function cannot be an arrow, so `const self = this` is how one reads the outer `this`.
+  no-unnecessary-boolean-literal-compare:
+    on: [base]
+    why: '`flag === true` on a boolean is a leftover of a looser type; its fix is safe.'
+  no-unnecessary-condition:
+    on: [base]
+    why: A check the types say is always true or always false is dead code; its fix removes the defensive branch rather than adding one. Nursery in oxlint 1.98.0; each upgrade rechecks its findings.
+  no-unnecessary-parameter-property-assignment:
+    off: '`erasableSyntaxOnly` refuses enums, value namespaces and parameter properties (TS1294), the only code this rule reads.'
+  no-unnecessary-qualifier:
+    off: '`erasableSyntaxOnly` refuses enums, value namespaces and parameter properties (TS1294), the only code this rule reads.'
+  no-unnecessary-template-expression:
+    on: [base]
+    why: '`${"text"}` or `${name}` alone in a template is a string written the long way; its fix is safe.'
+  no-unnecessary-type-arguments:
+    on: [base]
+    why: A type argument equal to the parameter's default is noise; its fix is safe.
+  no-unnecessary-type-assertion:
+    on: [base]
+    why: An assertion to the type the value already has hides the next real type change; its fix is safe.
+  no-unnecessary-type-constraint:
+    on: [base]
+    why: '`T extends unknown` constrains nothing.'
+  no-unnecessary-type-conversion:
+    on: [base]
+    why: '`String(str)` or `Number(num)` converts a value to its own type.'
+  no-unnecessary-type-parameters:
+    on: [base]
+    why: 'A type parameter used once is an unchecked cast in disguise (`parse<T>(): T`).'
+  no-unsafe-argument:
+    on: [base]
+    why: An `any` passed as an argument escapes the parameter's type.
+  no-unsafe-assignment:
+    on: [base]
+    why: An `any` assigned to a typed binding escapes the binding's type.
+  no-unsafe-call:
+    on: [base]
+    why: Calling an `any` skips every check on the call.
+  no-unsafe-class-instance-assignment:
+    on: [base]
+    why: An object literal assigned to a class type passes the type check without being an instance, so `instanceof` and private fields fail at run time.
+  no-unsafe-declaration-merging:
+    on: [base]
+    why: A class and an interface of the same name merge, so the interface's members look implemented and are not.
+  no-unsafe-enum-assignment:
+    on: [base]
+    why: A number assigned to a dependency's enum passes the type check without being a member.
+  no-unsafe-enum-comparison:
+    on: [base]
+    why: Comparing a dependency's enum to a raw literal breaks when the enum's values change.
+  no-unsafe-function-type:
+    on: [base]
+    why: The `Function` type accepts any callable and returns `any`.
+  no-unsafe-member-access:
+    on: [base]
+    why: Reading a member of an `any` skips every check on the read.
+  no-unsafe-return:
+    on: [base]
+    why: Returning an `any` from a typed function escapes its return type.
+  no-unsafe-type-assertion:
+    on: [base]
+    why: An assertion that narrows (`data as User`) tells the checker something nobody checked; a schema or a type guard checks it.
+  no-unsafe-unary-minus:
+    on: [base]
+    why: '`-x` on a non-number coerces it and usually yields NaN.'
+  no-useless-default-assignment:
+    on: [base]
+    why: A default for a parameter that is never undefined is dead code, or the parameter's type is wrong.
+  no-useless-empty-export:
+    on: [base]
+    why: '`export {}` in a file that already exports is a leftover; its fix is safe.'
+  no-var-requires:
+    off: '`import/no-commonjs` reports `require`.'
+  no-wrapper-object-types:
+    on: [base]
+    why: '`String`, `Number` and `Boolean` as types accept wrapper objects, which compare and test differently from primitives.'
+  non-nullable-type-assertion-style:
+    off: 'Taste: both forms run the same, so a finding is a rewrite with no bug behind it.'
+  only-throw-error:
+    on: [base]
+    why: A thrown string or object has no stack, so the failure cannot be traced.
+  parameter-properties:
+    off: '`erasableSyntaxOnly` refuses enums, value namespaces and parameter properties (TS1294), the only code this rule reads.'
+  prefer-as-const:
+    on: [base]
+    why: '`"a" as "a"` repeats the literal, and the two drift apart; `as const` cannot.'
+  prefer-enum-initializers:
+    off: '`erasableSyntaxOnly` refuses enums, value namespaces and parameter properties (TS1294), the only code this rule reads.'
+  prefer-find:
+    on: [base]
+    why: '`filter(f)[0]` walks the whole array to read one element.'
+  prefer-for-of:
+    off: 'Taste: both forms run the same, so a finding is a rewrite with no bug behind it.'
+  prefer-function-type:
+    off: 'Taste: both forms run the same, so a finding is a rewrite with no bug behind it.'
+  prefer-includes:
+    off: '`includes` also finds NaN where `indexOf` does not, so the rewrite is not always the same code; the rest is taste.'
+  prefer-literal-enum-member:
+    off: '`erasableSyntaxOnly` refuses enums, value namespaces and parameter properties (TS1294), the only code this rule reads.'
+  prefer-namespace-keyword:
+    off: TypeScript 7 refuses `module X {}` for a namespace (TS1540).
+  prefer-nullish-coalescing:
+    off: Its fix changes behaviour for `0`, `""` and `false`, which `||` treats as missing on purpose as often as by mistake.
+  prefer-optional-chain:
+    off: Its fix changes the result when the left side is a falsy non-null value (`0 && x.y` is 0, `0?.y` is undefined).
+  prefer-promise-reject-errors:
+    on: [base]
+    why: A promise rejected with a string or object has no stack, so the failure cannot be traced.
+  prefer-readonly:
+    off: 'Taste: both forms run the same, so a finding is a rewrite with no bug behind it.'
+  prefer-readonly-parameter-types:
+    off: It wants every parameter deeply readonly, which no library's types allow.
+  prefer-reduce-type-parameter:
+    off: 'Taste: both forms run the same, so a finding is a rewrite with no bug behind it.'
+  prefer-regexp-exec:
+    off: 'Taste: both forms run the same, so a finding is a rewrite with no bug behind it.'
+  prefer-return-this-type:
+    off: 'Taste: both forms run the same, so a finding is a rewrite with no bug behind it.'
+  prefer-string-starts-ends-with:
+    off: 'Taste: both forms run the same, so a finding is a rewrite with no bug behind it.'
+  prefer-ts-expect-error:
+    off: '`typescript/ban-ts-comment` refuses `@ts-ignore` itself.'
+  promise-function-async:
+    off: A function that returns a promise from another call needs no `async`; this is taste.
+  related-getter-setter-pairs:
+    on: [base]
+    why: A getter whose type the setter does not accept reads back a different type than was written.
+  require-array-sort-compare:
+    on: [base]
+    why: '`[10, 9, 1].sort()` sorts as strings and gives `[1, 10, 9]`.'
+  require-await:
+    off: An `async` method that implements a promise-returning interface needs no `await`, and dropping `async` makes a synchronous throw escape instead of rejecting.
+  restrict-plus-operands:
+    on: [base]
+    why: '`1 + "1"` is `"11"`; `+` on a number and a string concatenates.'
+  restrict-template-expressions:
+    on: [base]
+    why: An object, `null` or `undefined` in a template prints `[object Object]`, `null` or `undefined` into the text.
+  return-await:
+    on: [base]
+    why: '`return promise` inside `try` returns before the promise settles, so its rejection skips the `catch` and the `finally` runs early.'
+  strict-boolean-expressions:
+    off: Its easiest fix is `=== true` and `!== undefined` on every condition, and the code reads worse.
+  strict-void-return:
+    off: Its real bug, an async callback where a void one is expected, is `no-misused-promises`' `checksVoidReturn`; the rest is `forEach((x) => out.push(x))`, which is harmless.
+  switch-exhaustiveness-check:
+    on: [base]
+    why: A switch over a union that misses a member does nothing for it, and TypeScript accepts that.
+    options:
+      considerDefaultExhaustiveForUnions: {value: true, why: 'A `default` is the author''s choice to handle the rest; demanding every member of a dependency''s union anyway is the harm the Go kit removed from `exhaustive`.'}
+  triple-slash-reference:
+    on: [base]
+    why: '`/// <reference path>` pulls a file in outside the module graph; an import does it inside.'
+  unbound-method:
+    on: [base]
+    why: '`const f = obj.method` loses `this`, so the call throws or reads the wrong object.'
+  unified-signatures:
+    off: 'Taste: both forms run the same, so a finding is a rewrite with no bug behind it.'
+  use-unknown-in-catch-callback-variable:
+    on: [base]
+    why: '`.catch((error) => ...)` types the error as `any`; `useUnknownInCatchVariables` covers only `catch` clauses.'

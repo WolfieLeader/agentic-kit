@@ -56,3 +56,15 @@ go:
       version: v12.29.0
       published: 2026-12-10T00:48:31Z
       why: The TypeScript kit targets pnpm 12.29.0 (kits/typescript/toolchain.yaml), and each download matches GitHub's digest.
+    - module: k8s.io/api
+      version: v0.37.4
+      published: 2026-12-09T03:36:29Z
+      why: The Kubernetes kit checks against Kubernetes v1.37.4 (kits/kubernetes/decisions.yaml), and k8s.io/api v0.37.4 is that release's API types.
+    - module: k8s.io/apimachinery
+      version: v0.37.4
+      published: 2026-12-09T03:20:51Z
+      why: The Kubernetes kit checks against Kubernetes v1.37.4 (kits/kubernetes/decisions.yaml), and k8s.io/apimachinery v0.37.4 is that release's object machinery.
+    - module: k8s.io/pod-security-admission
+      version: v0.37.4
+      published: 2026-12-09T08:28:20Z
+      why: The Kubernetes kit checks against Kubernetes v1.37.4 (kits/kubernetes/decisions.yaml), and k8s.io/pod-security-admission v0.37.4 is that release's Pod Security Standards.

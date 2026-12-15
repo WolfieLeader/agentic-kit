@@ -150,7 +150,7 @@ func (c *checker) requiredModules(ctx context.Context) ([]string, error) {
 // pinnedTools reads the release of each row of tools/tools.tsv from its URL.
 // A Go toolchain from go.dev/dl is the golang.org/toolchain module version the
 // go command downloads, as path@version. A GitHub release is its repository
-// and tag, and so is a HashiCorp or Node.js one, which their publishers
+// and tag, and so is a HashiCorp, Helm or Node.js one, which their publishers
 // release on GitHub too.
 func (c *checker) pinnedTools() (toolchains []string, github []modVersion, err error) {
 	if !slices.Contains(c.files, toolsFile) {
@@ -180,7 +180,7 @@ func (c *checker) pinnedTools() (toolchains []string, github []modVersion, err e
 		switch {
 		case !ok:
 			unknown = append(unknown, fmt.Sprintf("%s:%d: kit audit cannot tell when %s was published: "+
-				"pin a GitHub release, a HashiCorp or Node.js release, or a Go toolchain from go.dev/dl", toolsFile, i+1, fields[3]))
+				"pin a GitHub release, a HashiCorp, Helm or Node.js release, or a Go toolchain from go.dev/dl", toolsFile, i+1, fields[3]))
 		case toolchain != "" && !slices.Contains(toolchains, toolchain):
 			toolchains = append(toolchains, toolchain)
 		case release.Path != "" && !slices.Contains(github, release):
@@ -212,6 +212,10 @@ func releaseOf(download string) (toolchain string, release modVersion, ok bool) 
 		return "", modVersion{Path: "github.com/hashicorp/" + parts[0], Version: "v" + parts[1]}, true
 	case u.Host == "nodejs.org" && len(parts) >= 3 && parts[0] == "dist":
 		return "", modVersion{Path: "github.com/nodejs/node", Version: parts[1]}, true
+	case u.Host == "get.helm.sh" && len(parts) == 1 && strings.HasPrefix(parts[0], "helm-v"):
+		version, _, ok := strings.Cut(strings.TrimPrefix(parts[0], "helm-"), "-")
+
+		return "", modVersion{Path: "github.com/helm/helm", Version: version}, ok
 	case u.Host == "go.dev" && len(parts) == 2 && parts[0] == "dl":
 		name := strings.TrimSuffix(strings.TrimSuffix(parts[1], ".tar.gz"), ".zip")
 		if !strings.HasPrefix(name, "go") || name == parts[1] {

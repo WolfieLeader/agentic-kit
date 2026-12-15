@@ -404,6 +404,13 @@ func TestReleaseOf(t *testing.T) {
 		"https://nodejs.org/dist/v26.15.0/node-v26.15.0-linux-x64.tar.gz": {
 			release: modVersion{Path: "github.com/nodejs/node", Version: "v26.15.0"}, ok: true,
 		},
+		"https://get.helm.sh/helm-v4.3.3-linux-amd64.tar.gz": {
+			release: modVersion{Path: "github.com/helm/helm", Version: "v4.3.3"}, ok: true,
+		},
+		"https://get.helm.sh/helm-v4.3.3-linux-amd64.tar.gz.sha256sum": {
+			release: modVersion{Path: "github.com/helm/helm", Version: "v4.3.3"}, ok: true,
+		},
+		"https://get.helm.sh/index.yaml":                                 {},
 		"https://go.dev/dl/go1.27.5.linux-arm64.tar.gz":                  {toolchain: "golang.org/toolchain@v0.0.1-go1.27.5.linux-arm64", ok: true},
 		"https://example.com/tool.tar.gz":                                {},
 		"http://github.com/cli/cli/releases/download/v2.107.0/gh.tar.gz": {},

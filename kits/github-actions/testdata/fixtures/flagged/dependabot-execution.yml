@@ -1,0 +1,11 @@
+# path: .github/dependabot.yml
+# lift: update-bot
+version: 2
+updates:
+  - package-ecosystem: bundler
+    directory: /
+    insecure-external-code-execution: allow
+    schedule:
+      interval: weekly
+    cooldown:
+      default-days: 7

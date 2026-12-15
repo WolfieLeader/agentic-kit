@@ -1867,7 +1867,9 @@ func (c *checker) lockfiles(ctx context.Context) error {
 		return inapplicable("the repository has no lockfile osv-scanner reads, other than go.mod")
 	}
 
-	args := []string{"scan", "source", "--format=table"}
+	// Empty settings override every osv-scanner.toml, whose ignores would lift
+	// findings outside agentic-kit.yaml (pkg/osvscanner/osvscanner.go:179 at v2.7.1).
+	args := []string{"scan", "source", "--format=table", "--config", noSettings}
 	for _, file := range files {
 		args = append(args, "--lockfile=./"+file)
 	}

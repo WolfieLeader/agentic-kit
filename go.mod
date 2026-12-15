@@ -5,6 +5,7 @@ go 1.27.5
 require (
 	github.com/hashicorp/hcl/v2 v2.25.0
 	github.com/zclconf/go-cty v1.20.0
+	go.uber.org/goleak v1.3.0
 	go.yaml.in/yaml/v4 v4.0.0
 	golang.org/x/tools v0.54.0
 	k8s.io/api v0.37.4
@@ -28,6 +29,8 @@ require (
 	golang.org/x/mod v0.44.0 // indirect
 	golang.org/x/net v0.65.0 // indirect
 	golang.org/x/sync v0.25.0 // indirect
+	golang.org/x/sys v0.51.0 // indirect
+	golang.org/x/telemetry v0.0.0-20261209163622-71384a4e5764 // indirect
 	golang.org/x/text v0.45.0 // indirect
 	gopkg.in/inf.v0 v0.9.1 // indirect
 	k8s.io/component-base v0.37.4 // indirect
@@ -39,4 +42,7 @@ require (
 	sigs.k8s.io/structured-merge-diff/v6 v6.4.2 // indirect
 )
 
-tool github.com/WolfieLeader/agentic-kit/kits/go/analyzers/cmd/kit-vet
+tool (
+	github.com/WolfieLeader/agentic-kit/kits/go/analyzers/cmd/kit-vet
+	golang.org/x/tools/cmd/deadcode
+)

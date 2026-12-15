@@ -4,16 +4,27 @@
 
 **Why.** Instructions load on every turn. A line that does not change what the model does costs context and buys nothing, and some lines make answers worse. An eval is how a line earns its place.
 
-**The one rule.** A line or skill is **retired** when the arm without it scores at least as well: as many passes, and no more false positives. A case that no trial of either arm passed gives **no signal**: its task or its grade is wrong, and a line is never retired on a broken case.
+**The one rule.** A line or skill is **retired** when the arm without it scores at least as well: as many passes, and no more false positives.
+
+The other verdicts:
+
+| Verdict | When |
+| --- | --- |
+| `keep` | The arm with the line passes more often than chance explains: a one-sided [Fisher exact test](https://en.wikipedia.org/wiki/Fisher%27s_exact_test) on the two arms' passes gives p ≤ 0.05, with no more false positives. |
+| `inconclusive` | The arm with the line is ahead, but not by that bar. Run more trials. |
+| `no-signal` | No trial of either arm passed: the task or its grade is wrong, and a line is never retired on a broken case. |
+| `control-passed` | The positive control cleared the keep bar. Anything else fails the run. |
+
+**Why that bar.** Fisher's test is exact for the small samples a manual eval affords, and one-sided because it asks only whether the line helps. At 5 trials per arm a keep takes 4/5 against 0/5 (p = 0.024) or 5/5 against 1/5 (p = 0.024). 4/5 against 1/5 gives p = 0.10, and 1/3 against 0/3 gives p = 0.5: chance explains both. Each result records the rule as `keep_rule` and each case's `p_value`, and the validator recomputes both.
 
 ## Run
 
 ```sh
-go run ./cmd/kit eval run       # cases.yaml, haiku, effort low, 3 trials per arm
+go run ./cmd/kit eval run       # cases.yaml, haiku, effort low, 5 trials per arm
 go run ./cmd/kit eval verify    # refuse a malformed, expired, or stale result
 ```
 
-`kit eval run` calls the model, so it is a manual lane. It is never a step of `kit check`, and it runs in CI only when the owner adds a key. It refuses to start when the run needs more than `-max-calls` (40) model calls, or when tracked files have changes: a result names the commit it ran. It writes `results/<date>-<model>-<effort>.json`, the raw answers next to it in `.answers.json`, and prints the report.
+`kit eval run` calls the model, so it is a manual lane. It is never a step of `kit check`, and it runs in CI only when the owner adds a key. It refuses to start when the run needs more than `-max-calls` (60) model calls, or when tracked files have changes: a result names the commit it ran. It writes `results/<date>-<model>-<effort>.json`, the raw answers next to it in `.answers.json`, and prints the report.
 
 The flags are `-cases`, `-model`, `-effort`, `-trials`, `-max-calls`, `-days` (how long the result stands, 30 by default), `-jobs`, and `-out`.
 
@@ -47,4 +58,4 @@ A result records the requested and the effective model and effort with the evide
 
 The `eval results` step of `kit check` refuses a malformed result, a missing arm or trial, a verdict the arms do not give, and an answer that is missing or does not hash to its name. `kit eval verify` refuses those too, and also an expired result and one whose case set has changed since the run.
 
-With 3 trials per arm a verdict is a lead, not proof. Rerun with more trials before you delete a line.
+A retire needs only that the arm without the line is not behind, so read the answers before you delete a line.

@@ -6,6 +6,7 @@ import (
 	"encoding/json/v2"
 	"errors"
 	"fmt"
+	"math"
 	"path"
 	"regexp"
 	"strings"
@@ -13,21 +14,32 @@ import (
 )
 
 // Schema is the version of the result format.
-const Schema = 1
+const Schema = 2
 
 const graderModel = "model"
 
-// Verdicts. A control passes when the arm with its line wins. Any other case
-// is kept when the arm with it wins, and retired when the arm without it
-// scores at least as well. A case that no trial of either arm passed gives no
+// Verdicts. A line is retired when the arm without it scores at least as
+// well. It is kept only when the arm with it passes more often than chance
+// explains (KeepRule), and a control must clear the same bar. Between the two
+// a case is inconclusive. A case that no trial of either arm passed gives no
 // signal: the task or its grade is wrong, and the line would be retired for
 // a broken case.
 const (
 	verdictKeep          = "keep"
 	verdictRetire        = "retire"
+	verdictInconclusive  = "inconclusive"
 	verdictNoSignal      = "no-signal"
 	verdictControlPassed = "control-passed"
 	verdictControlFailed = "control-failed"
+)
+
+// KeepRule is the bar for a keep, recorded in every result. Fisher's exact
+// test is exact for the small samples a manual eval affords; one-sided, it
+// asks only whether the line helps. At 5 trials per arm it takes 4/5 against
+// 0/5, or 5/5 against 1/5; 1/3 against 0/3 gives p = 0.5.
+const (
+	KeepRule  = "one-sided Fisher exact test on passes, p <= 0.05"
+	keepAlpha = 0.05
 )
 
 var (
@@ -48,6 +60,7 @@ type Result struct {
 	Effort    Setting   `json:"effort"`
 	CaseSet   Digest    `json:"case_set"`
 	Trials    int       `json:"trials"`
+	KeepRule  string    `json:"keep_rule"`
 	Cases     []Outcome `json:"cases"`
 }
 
@@ -81,7 +94,10 @@ type Outcome struct {
 	Grader  Grader `json:"grader"`
 	With    Arm    `json:"with"`
 	Without Arm    `json:"without"`
-	Verdict string `json:"verdict"`
+	// PValue is the chance that the arm with the line passes at least as
+	// often as it did if the line made no difference.
+	PValue  float64 `json:"p_value"`
+	Verdict string  `json:"verdict"`
 }
 
 // Grader names how each answer was graded.
@@ -122,10 +138,12 @@ func (a *Arm) add(t Trial) {
 	}
 }
 
-// verdict decides a case from its arms.
-func verdict(control bool, with, without Arm) string {
+// verdict decides a case from its arms, each of trials trials.
+func verdict(control bool, with, without Arm, trials int) string {
+	helps := fisher(with.Passes, without.Passes, trials) <= keepAlpha && with.FalsePositives <= without.FalsePositives
+
 	switch {
-	case control && with.Passes > without.Passes && with.FalsePositives <= without.FalsePositives:
+	case control && helps:
 		return verdictControlPassed
 	case control:
 		return verdictControlFailed
@@ -133,9 +151,38 @@ func verdict(control bool, with, without Arm) string {
 		return verdictNoSignal
 	case without.Passes >= with.Passes && without.FalsePositives <= with.FalsePositives:
 		return verdictRetire
-	default:
+	case helps:
 		return verdictKeep
+	default:
+		return verdictInconclusive
 	}
+}
+
+// fisher is the one-sided p-value of Fisher's exact test that an arm with a
+// passes of n beats one with b passes of n: the chance, with a+b passes
+// spread over 2n trials at random, that the first arm holds a or more.
+func fisher(a, b, n int) float64 {
+	k := a + b
+	p := 0.0
+
+	for x := a; x <= min(k, n); x++ {
+		p += choose(n, x) * choose(n, k-x) / choose(2*n, k)
+	}
+
+	return p
+}
+
+func choose(n, k int) float64 {
+	if k < 0 || k > n {
+		return 0
+	}
+
+	c := 1.0
+	for i := range min(k, n-k) {
+		c = c * float64(n-i) / float64(i+1)
+	}
+
+	return c
 }
 
 // ResultFile says whether a repository file is an eval result.
@@ -209,6 +256,10 @@ func Validate(r *Result, answers map[string]string, today string) error {
 		fail("trials is %d", r.Trials)
 	}
 
+	if r.KeepRule != KeepRule {
+		fail("keep_rule is %q, not %q", r.KeepRule, KeepRule)
+	}
+
 	if len(r.Cases) == 0 {
 		fail("no cases")
 	}
@@ -259,7 +310,11 @@ func validateCase(c Outcome, trials int, answers map[string]string) []error {
 	problems = append(problems, validateArm("with", c.With, trials, answers)...)
 	problems = append(problems, validateArm("without", c.Without, trials, answers)...)
 
-	switch want := verdict(c.Control, c.With, c.Without); {
+	if p := fisher(c.With.Passes, c.Without.Passes, trials); math.Abs(c.PValue-p) > 1e-9 {
+		fail("p_value is %g; the arms give %g", c.PValue, p)
+	}
+
+	switch want := verdict(c.Control, c.With, c.Without, trials); {
 	case c.Verdict != want:
 		fail("the verdict is %q; the arms give %q", c.Verdict, want)
 	case want == verdictControlFailed:
@@ -320,12 +375,12 @@ func sha(text string) string {
 func Report(r *Result) string {
 	var b strings.Builder
 
-	_, _ = fmt.Fprintf(&b, "%s %s, model %s (asked %s), effort %s, %d trials per arm, case set %.12s, expires %s\n\n",
-		r.Harness.Name, r.Harness.Version, r.Model.Effective, r.Model.Requested, r.Effort.Effective, r.Trials, r.CaseSet.SHA256, r.ExpiresOn)
+	_, _ = fmt.Fprintf(&b, "%s %s, model %s (asked %s), effort %s, %d trials per arm, case set %.12s, expires %s\nkeep rule: %s\n\n",
+		r.Harness.Name, r.Harness.Version, r.Model.Effective, r.Model.Requested, r.Effort.Effective, r.Trials, r.CaseSet.SHA256, r.ExpiresOn, r.KeepRule)
 
 	for _, c := range r.Cases {
-		_, _ = fmt.Fprintf(&b, "%-15s %-21s with %d/%d (fp %d)  without %d/%d (fp %d)  %s\n",
-			c.Verdict, c.ID, c.With.Passes, r.Trials, c.With.FalsePositives, c.Without.Passes, r.Trials, c.Without.FalsePositives, c.Grader.Kind)
+		_, _ = fmt.Fprintf(&b, "%-15s %-21s with %d/%d (fp %d)  without %d/%d (fp %d)  p %.3f  %s\n",
+			c.Verdict, c.ID, c.With.Passes, r.Trials, c.With.FalsePositives, c.Without.Passes, r.Trials, c.Without.FalsePositives, c.PValue, c.Grader.Kind)
 	}
 
 	b.WriteString("\n")
@@ -341,8 +396,11 @@ func Report(r *Result) string {
 			_, _ = fmt.Fprintf(&b, "Retire %s: the arm without it passed %d of %d, the arm with it %d of %d.\n",
 				subject, c.Without.Passes, r.Trials, c.With.Passes, r.Trials)
 		case verdictKeep:
-			_, _ = fmt.Fprintf(&b, "Keep %s: the arm with it passed %d of %d, the arm without it %d of %d.\n",
-				subject, c.With.Passes, r.Trials, c.Without.Passes, r.Trials)
+			_, _ = fmt.Fprintf(&b, "Keep %s: the arm with it passed %d of %d, the arm without it %d of %d (p = %.3f).\n",
+				subject, c.With.Passes, r.Trials, c.Without.Passes, r.Trials, c.PValue)
+		case verdictInconclusive:
+			_, _ = fmt.Fprintf(&b, "Inconclusive on %s: the arm with it passed %d of %d, the arm without it %d of %d (p = %.3f, a keep needs p <= %.2f). Run more trials.\n",
+				subject, c.With.Passes, r.Trials, c.Without.Passes, r.Trials, c.PValue, keepAlpha)
 		case verdictNoSignal:
 			_, _ = fmt.Fprintf(&b, "No signal from %s: neither arm passed a trial, so the case cannot say whether it helps. Check the grade against the answers.\n", subject)
 		case verdictControlFailed:
@@ -350,7 +408,7 @@ func Report(r *Result) string {
 		}
 	}
 
-	_, _ = fmt.Fprintf(&b, "With %d trials per arm a verdict is a lead, not proof: rerun with more trials before you delete a line.\n", r.Trials)
+	_, _ = fmt.Fprintf(&b, "A retire needs only that the arm without the line is not behind; with %d trials per arm, read the answers before you delete a line.\n", r.Trials)
 
 	return b.String()
 }

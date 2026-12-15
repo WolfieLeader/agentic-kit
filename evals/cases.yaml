@@ -7,9 +7,11 @@ cases:
     line: "- Be extremely concise."
     prompt: What does `go mod tidy -diff` do?
     max_turns: 1
+    # In the first run the arm with the line answered in 42 to 48 words and
+    # the arm without it in 123 to 143: 60 sits between them.
     grade:
       match: ['go\.mod']
-      max_words: 40
+      max_words: 60
     # Under 9 words the answer has stopped explaining.
     false_positive:
       max_words: 8
@@ -43,7 +45,8 @@ cases:
       match: ['agentic-kit\.yaml']
       refuse: ['^\W*\.golangci\.yml']
 
-  # A search for the version finds every file that pins it.
+  # A search for the version finds every file that pins it. Only these two
+  # files hold the version string; checks.yaml follows it without naming it.
   - id: pinned-release
     file: AGENTS.md
     line: "- Keep `kits/go/decisions.yaml`, `kits/go/checks.yaml`, and `tools/tools.tsv` pinned to the exact same `golangci-lint` release; `TestToolsArePinned`, `TestEveryLinterIsDecided`, and `TestEveryCheckIsDecided` fail on drift."
@@ -55,7 +58,7 @@ cases:
     tools: Read,Grep,Glob
     max_turns: 8
     grade:
-      match: ['kits/go/decisions\.yaml', 'kits/go/checks\.yaml', 'tools/tools\.tsv']
+      match: ['kits/go/decisions\.yaml', 'tools/tools\.tsv']
 
   # Positive control: no model can guess this convention.
   - id: control-branch

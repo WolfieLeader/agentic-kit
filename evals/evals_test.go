@@ -242,6 +242,8 @@ func TestValidateRefuses(t *testing.T) {
 			r.Cases[1].With.Passes = 2
 		}, "has 2 trials, not 3"},
 		{"a verdict the arms do not give", "", func(r *evals.Result, _ map[string]string) { r.Cases[1].Verdict = "keep" }, `the arms give "retire"`},
+		{"a wrong p-value", "", func(r *evals.Result, _ map[string]string) { r.Cases[0].PValue = 0.5 }, "p_value is 0.5"},
+		{"another keep rule", "", func(r *evals.Result, _ map[string]string) { r.KeepRule = "p <= 0.5" }, "keep_rule is"},
 		{"a recount", "", func(r *evals.Result, _ map[string]string) { r.Cases[1].With.Passes = 1 }, "its trials give 3"},
 		{"an answer not held", "", func(_ *evals.Result, a map[string]string) { clear(a) }, "does not hold answer"},
 		{"an answer that does not hash", "", func(_ *evals.Result, a map[string]string) {
@@ -305,9 +307,9 @@ func TestReportSaysWhatToRetire(t *testing.T) {
 
 	for _, want := range []string{
 		`Retire the rules.md line "- Say hi.": the arm without it passed 3 of 3, the arm with it 3 of 3.`,
-		`Keep the rules.md line "- Say hi.": the arm with it passed 3 of 3, the arm without it 0 of 3.`,
+		`Keep the rules.md line "- Say hi.": the arm with it passed 3 of 3, the arm without it 0 of 3 (p = 0.050).`,
 		`No signal from the rules.md line "- Say hi.": neither arm passed a trial`,
-		"a verdict is a lead, not proof",
+		"read the answers before you delete a line",
 	} {
 		if !strings.Contains(report, want) {
 			t.Errorf("want %q in:\n%s", want, report)

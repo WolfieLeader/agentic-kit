@@ -87,8 +87,9 @@ func Run(ctx context.Context, opts Options) (*Result, map[string]string, error) 
 			Requested: opts.Effort, Effective: opts.Effort,
 			Evidence: "--effort with CLAUDE_CODE_EFFORT_LEVEL unset; no debug-log line names an effort cap",
 		},
-		CaseSet: Digest{Path: set.Path, SHA256: set.Digest, Commit: commit},
-		Trials:  opts.Trials,
+		CaseSet:  Digest{Path: set.Path, SHA256: set.Digest, Commit: commit},
+		Trials:   opts.Trials,
+		KeepRule: KeepRule,
 	}
 
 	trials, err := runAll(ctx, opts, set)
@@ -122,7 +123,8 @@ func Run(ctx context.Context, opts Options) (*Result, map[string]string, error) 
 			}
 		}
 
-		o.Verdict = verdict(c.Control, o.With, o.Without)
+		o.PValue = fisher(o.With.Passes, o.Without.Passes, opts.Trials)
+		o.Verdict = verdict(c.Control, o.With, o.Without, opts.Trials)
 		r.Cases = append(r.Cases, o)
 	}
 

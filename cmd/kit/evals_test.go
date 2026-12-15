@@ -10,18 +10,19 @@ import (
 	kit "github.com/WolfieLeader/agentic-kit/kits/go"
 )
 
-// sampleResult is a hand-made eval result with one control case and one
-// trial per arm, and sampleAnswers holds its two answers by SHA-256.
+// sampleResult is a hand-made eval result with one control case and three
+// trials per arm, and sampleAnswers holds its two answers by SHA-256.
 const (
 	sampleResult = `{
-  "schema": 1,
+  "schema": 2,
   "created_on": "2026-12-15",
   "expires_on": "2027-01-14",
   "harness": {"name": "claude-code", "version": "2.1.347"},
   "model": {"requested": "haiku", "effective": "claude-haiku-5-5", "evidence": "the models the result message bills (modelUsage)"},
   "effort": {"requested": "low", "effective": "low", "evidence": "--effort with CLAUDE_CODE_EFFORT_LEVEL unset; no debug-log line names an effort cap"},
   "case_set": {"path": "evals/cases.yaml", "sha256": "2d711642b726b04401627ca9fbac32f5c8530fb1903cc4db02258717921a4881", "commit": "0000000000000000000000000000000000000000"},
-  "trials": 1,
+  "trials": 3,
+  "keep_rule": "one-sided Fisher exact test on passes, p <= 0.05",
   "cases": [
     {
       "id": "control-branch",
@@ -30,15 +31,24 @@ const (
       "control": true,
       "grader": {"kind": "regex"},
       "with": {
-        "passes": 1,
+        "passes": 3,
         "false_positives": 0,
-        "runs": [{"answer_sha256": "2e8b5c7898f11d7bbf11d3d1728983c63829eff3596526a411e294c041f8c86f", "pass": true, "false_positive": false, "models": "claude-haiku-5-5", "turns": 1, "stop": "success", "cost_usd": 0.001}]
+        "runs": [
+          {"answer_sha256": "2e8b5c7898f11d7bbf11d3d1728983c63829eff3596526a411e294c041f8c86f", "pass": true, "false_positive": false, "models": "claude-haiku-5-5", "turns": 1, "stop": "success", "cost_usd": 0.001},
+          {"answer_sha256": "2e8b5c7898f11d7bbf11d3d1728983c63829eff3596526a411e294c041f8c86f", "pass": true, "false_positive": false, "models": "claude-haiku-5-5", "turns": 1, "stop": "success", "cost_usd": 0.001},
+          {"answer_sha256": "2e8b5c7898f11d7bbf11d3d1728983c63829eff3596526a411e294c041f8c86f", "pass": true, "false_positive": false, "models": "claude-haiku-5-5", "turns": 1, "stop": "success", "cost_usd": 0.001}
+        ]
       },
       "without": {
         "passes": 0,
         "false_positives": 0,
-        "runs": [{"answer_sha256": "459833cc95a76b41678d1d6437b3dfc59d1b1b4128195534433a8cabcb56131f", "pass": false, "false_positive": false, "models": "claude-haiku-5-5", "turns": 1, "stop": "success", "cost_usd": 0.001}]
+        "runs": [
+          {"answer_sha256": "459833cc95a76b41678d1d6437b3dfc59d1b1b4128195534433a8cabcb56131f", "pass": false, "false_positive": false, "models": "claude-haiku-5-5", "turns": 1, "stop": "success", "cost_usd": 0.001},
+          {"answer_sha256": "459833cc95a76b41678d1d6437b3dfc59d1b1b4128195534433a8cabcb56131f", "pass": false, "false_positive": false, "models": "claude-haiku-5-5", "turns": 1, "stop": "success", "cost_usd": 0.001},
+          {"answer_sha256": "459833cc95a76b41678d1d6437b3dfc59d1b1b4128195534433a8cabcb56131f", "pass": false, "false_positive": false, "models": "claude-haiku-5-5", "turns": 1, "stop": "success", "cost_usd": 0.001}
+        ]
       },
+      "p_value": 0.05,
       "verdict": "control-passed"
     }
   ]

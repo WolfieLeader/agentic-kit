@@ -63,6 +63,9 @@ func steps() []step {
 		{"hadolint", true, (*checker).dockerfiles},
 		{"checkmake", true, (*checker).makefiles},
 		{"squawk", true, (*checker).migrations},
+		{"goose", true, (*checker).gooseMigrations},
+		{"drizzle", true, (*checker).drizzle},
+		{"migration runner", true, (*checker).migrationRunners},
 		{"migration history", true, (*checker).migrationHistory},
 		{"sqlc", true, (*checker).sqlQueries},
 		{"buf", true, (*checker).protos},
@@ -97,6 +100,7 @@ func fixSteps() []step {
 		{"oxfmt", true, tsOnly((*checker).oxfmtFix)},
 		{"shfmt", true, (*checker).shellFix},
 		{"buf", true, (*checker).protosFix},
+		{"drizzle", true, (*checker).drizzleFix},
 		{"rumdl", true, (*checker).markdownFix},
 	}
 }
@@ -628,7 +632,7 @@ func overrides(variable string) bool {
 
 	return name == "GOFLAGS" || name == "SHELLCHECK_OPTS" ||
 		strings.HasPrefix(name, "GOLANGCI_") && name != "GOLANGCI_LINT_CACHE" ||
-		strings.HasPrefix(name, "HADOLINT_") || strings.HasPrefix(name, "ZIZMOR_") ||
+		strings.HasPrefix(name, "GOOSE_") || strings.HasPrefix(name, "HADOLINT_") || strings.HasPrefix(name, "ZIZMOR_") ||
 		strings.HasPrefix(name, "TF_") || strings.HasPrefix(name, "TOFU_") || strings.HasPrefix(name, "TFLINT_") || name == "TERRAFORM_CONFIG"
 }
 
@@ -1561,26 +1565,6 @@ func (c *checker) skills(context.Context) error {
 	}
 
 	return errors.Join(err, checkSkills(c.repo, names))
-}
-
-func sqlMigration(file string) bool {
-	if path.Ext(file) != ".sql" {
-		return false
-	}
-
-	return slices.ContainsFunc(strings.Split(path.Dir(file), "/"), func(part string) bool {
-		return part == "migrations" || part == "drizzle"
-	})
-}
-
-func (c *checker) squawkConfig() string {
-	for _, name := range []string{".squawk.toml", "squawk.toml"} {
-		if slices.Contains(c.files, name) {
-			return "./" + name
-		}
-	}
-
-	return os.DevNull
 }
 
 // sqlcConfig matches the files sqlc reads its settings from

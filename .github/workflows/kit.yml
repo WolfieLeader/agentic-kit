@@ -46,3 +46,22 @@ jobs:
           KIT_ONLINE: "1"
           # zizmor's online audits, which the GitHub Actions kit's tests run, ask the GitHub API.
           GH_TOKEN: ${{ github.token }}
+
+  # The SQL kit's database test templates, on PostgreSQL 18 and 19 in docker.
+  # kit check itself stays offline.
+  templates:
+    name: SQL templates
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Install the tools
+        run: |
+          PREFIX="$RUNNER_TEMP/tools" sh tools/ubuntu.sh
+          echo "$RUNNER_TEMP/tools/bin" >> "$GITHUB_PATH"
+      - name: Run the templates
+        run: go test -count=1 -run TestTemplates ./kits/sql/
+        env:
+          KIT_POSTGRES: "1"

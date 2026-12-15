@@ -36,6 +36,7 @@ func passing() map[string]string {
 		"Dockerfile":               "FROM scratch\nCOPY app /app\nENTRYPOINT [\"/app\"]\n",
 		"Makefile":                 ".PHONY: all clean test\n\nall: test\n\nclean:\n\tgo clean\n\ntest:\n\tgo test ./...\n",
 		"migrations/001_init.sql":  "-- +goose Up\nCREATE TABLE IF NOT EXISTS users (id uuid PRIMARY KEY, email text NOT NULL);\n",
+		"db/schema.ts":             "import { bigint, pgTable, timestamp } from \"drizzle-orm/pg-core\";\n\nexport const users = pgTable(\"users\", {\n\tid: bigint({ mode: \"number\" }).primaryKey(),\n\tmade: timestamp({ withTimezone: true }).notNull(),\n});\n",
 		"sql/schema.sql":           "CREATE TABLE users (id uuid PRIMARY KEY, name text NOT NULL);\n",
 		"sql/query.sql":            "-- name: GetUser :one\nSELECT id, name FROM users WHERE id = $1;\n",
 		"sqlc.yaml":                "version: \"2\"\nsql:\n  - engine: postgresql\n    queries: sql/query.sql\n    schema: sql/schema.sql\n    gen:\n      go:\n        package: db\n        out: internal/db\n        sql_package: pgx/v5\n",
@@ -235,8 +236,13 @@ func TestCheckFindsOneDefectPerTool(t *testing.T) {
 		{"hidden text", "AGENTS.md", "# Agents\n\nRun the tests.\u200b\n"},
 		{"squawk", "migrations/002_idx.sql", "-- +goose Up\nCREATE INDEX idx_users_email ON users (email);\n"},
 		{"squawk", "migrations/002_revoke.sql", "-- +goose Up\nREVOKE SELECT ON users FROM app;\n"},
+		{"goose", "migrations/002_items.sql", "-- +goose Up\nCREATE TABLE IF NOT EXISTS items (id bigint PRIMARY KEY);\n\n-- +goose Down\nDROP TABLE items;\n"},
+		{"goose", "migrations/items.sql", "-- +goose Up\nCREATE TABLE IF NOT EXISTS items (id bigint PRIMARY KEY);\n"},
+		{"drizzle", "db/schema.ts", "import { pgTable, timestamp } from \"drizzle-orm/pg-core\";\n\nexport const users = pgTable(\"users\", { at: timestamp() });\n"},
+		{"migration runner", "package.json", "{\"scripts\": {\"migrate\": \"drizzle-kit migrate\"}}\n"},
+		{"migration runner", "db/migrate.ts", "import { migrate } from \"drizzle-orm/node-postgres/migrator\";\n\nexport { migrate };\n"},
 		{"migration history", "migrations/001_init.sql", "-- +goose Up\nCREATE TABLE IF NOT EXISTS users (id uuid PRIMARY KEY, email text NOT NULL, name text);\n"},
-		{"migration history", "migrations/000_teams.sql", "-- +goose Up\nCREATE TABLE IF NOT EXISTS teams (id uuid PRIMARY KEY);\n"},
+		{"migration history", "migrations/0005_teams.sql", "-- +goose Up\nCREATE TABLE IF NOT EXISTS teams (id uuid PRIMARY KEY);\n"},
 		{"sqlc", "sql/query.sql", "-- name: GetUser :one\nSELECT missing_col FROM users WHERE id = $1;\n"},
 		{"buf", "proto/acme/v1/item.proto", "syntax = \"proto3\";\n\npackage acme.v1;\n\nmessage item {\n  string id = 1;\n}\n"},
 		{"buf", "proto/acme/v1/item.proto", "syntax = \"proto3\";\n\npackage acme.v1;\n\nmessage Item {\nstring id=1;\n}\n"},
@@ -284,8 +290,9 @@ func TestCheckAllowsReasonedExceptions(t *testing.T) {
 
 	files := passing()
 	files["build.sh"] = "#!/bin/sh\nset -eu\n\n# shellcheck disable=SC2086 # the flags are split on purpose\ngo build $1\n"
+	files["agentic-kit.yaml"] += "sql:\n  exceptions:\n    - rule: require-concurrent-index-creation\n" +
+		"      path: ^migrations/002_idx\\.sql$\n      why: The table is created in this release and is empty.\n"
 	files["migrations/002_idx.sql"] = "-- +goose Up\nSET lock_timeout = '1s';\nSET statement_timeout = '5s';\n" +
-		"-- squawk-ignore require-concurrent-index-creation -- the table is created in this release and empty\n" +
 		"CREATE INDEX IF NOT EXISTS idx_users_email ON users (email);\n"
 	files["README.md"] = "# app\n\nAdds numbers. A `<!-- rumdl-disable -->` comment is refused:\n\n" +
 		"```markdown\n<!-- markdownlint-disable MD001 -->\n```\n"
@@ -485,7 +492,7 @@ func TestCheckSkipsWhatIsNotThere(t *testing.T) {
 	files := passing()
 	for _, name := range []string{
 		".github/workflows/ci.yml", "build.sh", "Dockerfile", "Makefile",
-		"README.md", ".rumdl.toml", "skills/demo/SKILL.md", "migrations/001_init.sql", "sqlc.yaml", "proto/buf.yaml",
+		"README.md", ".rumdl.toml", "skills/demo/SKILL.md", "migrations/001_init.sql", "db/schema.ts", "sqlc.yaml", "proto/buf.yaml",
 		"testdata/sample/go.mod",
 	} {
 		delete(files, name)
@@ -500,7 +507,7 @@ func TestCheckSkipsWhatIsNotThere(t *testing.T) {
 		t.Fatalf("kit check -fast: %v\n%s", err, out.String())
 	}
 
-	for _, step := range []string{"modules", "lychee", "rumdl", "skills", "hidden text", "actionlint", "zizmor", "github actions", "shellcheck", "shfmt", "hadolint", "checkmake", "squawk", "migration history", "sqlc", "buf"} {
+	for _, step := range []string{"modules", "lychee", "rumdl", "skills", "hidden text", "actionlint", "zizmor", "github actions", "shellcheck", "shfmt", "hadolint", "checkmake", "squawk", "goose", "drizzle", "migration history", "sqlc", "buf"} {
 		if !strings.Contains(out.String(), "skip  "+step+": ") {
 			t.Errorf("%s was not skipped:\n%s", step, out.String())
 		}
@@ -1264,7 +1271,9 @@ func TestValidateCommitMessage(t *testing.T) {
 }
 
 // TestSquawkReadsMigrationsAsGooseRuns checks the Up section alone, inside a
-// transaction unless the file says NO TRANSACTION, and reports lines from 1.
+// transaction unless the file says NO TRANSACTION, for the project's
+// PostgreSQL release, with lines from 1. The goose step refuses what goose
+// would fail on or what the kit bans in the file's layout.
 func TestSquawkReadsMigrationsAsGooseRuns(t *testing.T) {
 	t.Parallel()
 
@@ -1272,23 +1281,50 @@ func TestSquawkReadsMigrationsAsGooseRuns(t *testing.T) {
 
 	const vacuum = "-- +goose NO TRANSACTION\n-- +goose Up\n" + timeouts + "VACUUM FULL users;\n"
 
+	const repack = "-- +goose NO TRANSACTION\n-- +goose Up\nSET lock_timeout = 0;\nSET statement_timeout = 0;\nREPACK (CONCURRENTLY) users;\n"
+
+	const concurrent = "CREATE INDEX CONCURRENTLY idx_users_email ON users (email);\n"
+
 	tests := []struct {
-		name, config, content, want, file string
+		name, step, sql, content, want, file string
 	}{
-		// squawk v2.75.0 lints for PostgreSQL 15 unless told otherwise
-		// (crates/squawk_linter/src/version.rs), and prefer-repack starts at 19.
-		{"a full vacuum on the newest PostgreSQL", "", vacuum, "migrations/002.sql:5:1: prefer-repack", ""},
-		{"a full vacuum where .squawk.toml names an older server", "pg_version = \"18.0\"\n", vacuum, "", ""},
-		{"a down section that drops", "", "-- +goose Up\nCREATE TABLE IF NOT EXISTS items (id bigint PRIMARY KEY);\n\n-- +goose Down\nDROP TABLE items;\n", "", ""},
-		{"a concurrent index outside a transaction", "", "-- +goose NO TRANSACTION\n-- +goose Up\n" + timeouts +
-			"CREATE INDEX CONCURRENTLY IF NOT EXISTS idx_users_email ON users (email);\n", "", ""},
-		{"a concurrent index in a transaction", "", "-- +goose Up\n" + timeouts +
-			"CREATE INDEX CONCURRENTLY IF NOT EXISTS idx_users_email ON users (email);\n", "migrations/002.sql:4:14: ban-concurrent-index-creation-in-transaction", ""},
-		{"a drop in the up section", "", "-- +goose Up\n" + timeouts + "DROP TABLE IF EXISTS users;\n\n-- +goose Down\n", "migrations/002.sql:4:1: ban-drop-table", ""},
+		// prefer-repack starts at 19 (crates/squawk_linter/src/rules/prefer_repack.rs
+		// at v2.75.0), and its REPACK does not exist on 18, the oldest
+		// release the kit lints for unless the project declares 19.
+		{"a full vacuum on PostgreSQL 19", "squawk", "sql:\n  postgres: 19\n", vacuum, "migrations/002_x.sql:5: prefer-repack", ""},
+		{"a full vacuum where the project declares no release", "squawk", "", vacuum, "", ""},
+		{"a full vacuum where the project runs 18", "squawk", "sql:\n  postgres: 18\n", vacuum, "", ""},
+		{"a concurrent index outside a transaction", "squawk", "", "-- +goose NO TRANSACTION\n-- +goose Up\n" + timeouts + concurrent, "", ""},
+		// A timeout that stops a concurrent build leaves an invalid index.
+		{"a concurrent index with no timeout", "squawk", "", "-- +goose NO TRANSACTION\n-- +goose Up\n" +
+			"SET lock_timeout = 0;\nSET statement_timeout = 0;\n" + concurrent, "", ""},
+		{"a drop in the up section", "squawk", "", "-- +goose Up\n" + timeouts + "DROP TABLE IF EXISTS users;\n", "migrations/002_x.sql:4: ban-drop-table", ""},
 		// squawk reads a name as a glob: unescaped, this one matches nothing.
-		{"a drop in a file whose name is a glob", "", "-- +goose Up\n" + timeouts + "DROP TABLE IF EXISTS users;\n", "migrations/002_[wip].sql:4:1: ban-drop-table", "migrations/002_[wip].sql"},
-		{"a comment that turns the transaction off", "", "-- +goose Up\n-- squawk-disable-assume-in-transaction\n" + timeouts +
-			"CREATE INDEX CONCURRENTLY IF NOT EXISTS idx_users_email ON users (email);\n", "migrations/002.sql:2: squawk-disable-assume-in-transaction", ""},
+		{"a drop in a file whose name is a glob", "squawk", "", "-- +goose Up\n" + timeouts + "DROP TABLE IF EXISTS users;\n", "migrations/002_[wip].sql:4: ban-drop-table", "migrations/002_[wip].sql"},
+		{
+			"a drop excepted in agentic-kit.yaml", "squawk", "sql:\n  exceptions:\n    - rule: ban-drop-table\n      path: ^migrations/002_x\\.sql$\n      why: The table was never read.\n",
+			"-- +goose Up\n" + timeouts + "DROP TABLE IF EXISTS users;\n", "", "",
+		},
+		{
+			"an exception nothing needs", "squawk", "sql:\n  exceptions:\n    - rule: ban-drop-table\n      path: ^migrations/002_x\\.sql$\n      why: The table was never read.\n",
+			"-- +goose Up\nCREATE TABLE IF NOT EXISTS items (id bigint PRIMARY KEY);\n", "ban-drop-table", "",
+		},
+		{
+			"a comment that turns the transaction off", "squawk", "", "-- +goose Up\n-- squawk-disable-assume-in-transaction\n" + timeouts + concurrent,
+			"migrations/002_x.sql:2: squawk-disable-assume-in-transaction", "",
+		},
+		{"squawk's own settings", "squawk", "", "-- +goose Up\nCREATE TABLE IF NOT EXISTS items (id bigint PRIMARY KEY);\n", ".squawk.toml: squawk-settings", ".squawk.toml"},
+		{"a down section", "goose", "", "-- +goose Up\nCREATE TABLE IF NOT EXISTS items (id bigint PRIMARY KEY);\n\n-- +goose Down\nDROP TABLE items;\n", "migrations/002_x.sql:4: no-down", ""},
+		{"a concurrent index in a transaction", "goose", "", "-- +goose Up\n" + timeouts + concurrent, "migrations/002_x.sql:4: transaction", ""},
+		{"a concurrent index beside a table", "goose", "", "-- +goose NO TRANSACTION\n-- +goose Up\n" + timeouts +
+			"CREATE TABLE IF NOT EXISTS items (id bigint PRIMARY KEY);\n" + concurrent, "migrations/002_x.sql:1: no-transaction", ""},
+		{"a file goose cannot read", "goose", "", "CREATE TABLE IF NOT EXISTS items (id bigint PRIMARY KEY);\n", "goose validate", ""},
+		{"a full vacuum on PostgreSQL 18", "goose", "", vacuum, "migrations/002_x.sql:5: table-rewrite", ""},
+		{"a full vacuum on PostgreSQL 19", "goose", "sql:\n  postgres: 19\n", vacuum, "", ""},
+		{"a repack on PostgreSQL 18", "goose", "", repack, "migrations/002_x.sql:5: postgres-19", ""},
+		{"a repack on PostgreSQL 19", "goose", "sql:\n  postgres: 19\n", repack, "", ""},
+		{"a repack without timeouts", "squawk", "sql:\n  postgres: 19\n", repack, "", ""},
+		{"a second file of one version", "goose", "", "-- +goose Up\nCREATE TABLE IF NOT EXISTS items (id bigint PRIMARY KEY);\n", "migration-version", "migrations/1_items.sql"},
 	}
 
 	for _, tt := range tests {
@@ -1296,11 +1332,8 @@ func TestSquawkReadsMigrationsAsGooseRuns(t *testing.T) {
 			t.Parallel()
 
 			files := passing()
-			files[cmp.Or(tt.file, "migrations/002.sql")] = tt.content
-
-			if tt.config != "" {
-				files[".squawk.toml"] = tt.config
-			}
+			files["agentic-kit.yaml"] += tt.sql
+			files[cmp.Or(tt.file, "migrations/002_x.sql")] = tt.content
 
 			dir := repository(t, ".", files)
 
@@ -1311,17 +1344,17 @@ func TestSquawkReadsMigrationsAsGooseRuns(t *testing.T) {
 
 			var out bytes.Buffer
 
-			err = c.run(t.Context(), only("squawk"), &out)
+			err = c.run(t.Context(), only(tt.step), &out)
 			if tt.want == "" {
 				if err != nil {
-					t.Fatalf("squawk: %v, want a pass\n%s", err, out.String())
+					t.Fatalf("%s: %v, want a pass\n%s", tt.step, err, out.String())
 				}
 
 				return
 			}
 
 			if err == nil || !strings.Contains(out.String(), tt.want) {
-				t.Errorf("squawk: %v, want a failure with %q\n%s", err, tt.want, out.String())
+				t.Errorf("%s: %v, want a failure with %q\n%s", tt.step, err, tt.want, out.String())
 			}
 		})
 	}

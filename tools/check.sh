@@ -94,5 +94,7 @@ while read -r name; do
 done <<EOF
 $direct
 EOF
+[ "$(sed -n 's/^squawk: \(.*\)$/\1/p' "$here/../kits/sql/squawk.yaml")" = "$(rows | awk -F "$tab" '$1 == "squawk" { print $2 }' | sort -u)" ] ||
+	fail "kits/sql/squawk.yaml does not decide the rules of the squawk release tools.tsv pins"
 
 exit "$bad"

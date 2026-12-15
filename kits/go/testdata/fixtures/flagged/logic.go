@@ -129,17 +129,6 @@ func label(c Color, prefix string) string { // want unparam
 
 func forgotten() {} // want unused
 
-// Counter mixes value and pointer receivers.
-type Counter struct { // want recvcheck
-	n int
-}
-
-// Get has a value receiver.
-func (c Counter) Get() int { return c.n }
-
-// Add has a pointer receiver.
-func (c *Counter) Add() { c.n++ }
-
 // Patch replaces another package's variable for the whole program.
 func Patch() {
 	http.DefaultTransport = nil // want reassign
@@ -187,10 +176,6 @@ func init() { // want gochecknoinits
 	_ = Red
 }
 
-// Later is not finished.
-// TODO: write this function. // want godox
-func Later() {}
-
 //go:generat stringer -type=Color // want gocheckcompilerdirectives
 
 // Fail ends the process from inside WaitGroup.Go.
@@ -207,7 +192,7 @@ func SameTime(a, b time.Time) bool {
 
 // Classify is hard to follow: it nests and branches too much.
 func Classify(a, b, c int, s string) string { // want gocognit
-	if a > 0 { // want nestif
+	if a > 0 {
 		if b > 0 {
 			if c > 0 {
 				if s != "" {

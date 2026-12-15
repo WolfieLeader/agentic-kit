@@ -42,8 +42,8 @@ func steps() []step {
 	return []step{
 		{"kit sync", true, (*checker).synced},
 		{"modules", true, (*checker).modules},
-		{"golangci-lint", true, (*checker).lint},
-		{"kit-vet", true, (*checker).vet},
+		{"golangci-lint", true, goOnly((*checker).lint)},
+		{"kit-vet", true, goOnly((*checker).vet)},
 		{"gitleaks", true, (*checker).secrets},
 		{"typos", true, (*checker).spelling},
 		{"lychee", true, (*checker).links},
@@ -60,17 +60,26 @@ func steps() []step {
 		{"migration history", true, (*checker).migrationHistory},
 		{"sqlc", true, (*checker).sqlQueries},
 		{"buf", true, (*checker).protos},
-		{"go mod tidy", false, (*checker).tidy},
-		{"go generate", false, (*checker).generated},
-		{"go test", false, (*checker).tests},
-		{"govulncheck", false, (*checker).dependencies},
+		{"go mod tidy", false, goOnly((*checker).tidy)},
+		{"go generate", false, goOnly((*checker).generated)},
+		{"go test", false, goOnly((*checker).tests)},
+	}
+}
+
+// auditSteps are the checks that ask the network: databases of known
+// vulnerabilities change every day, so their answer does too. kit check stays
+// offline and gives the same answer every run; kit audit runs these.
+func auditSteps() []step {
+	return []step{
+		{"govulncheck", false, goOnly((*checker).dependencies)},
+		{"osv-scanner", false, (*checker).lockfiles},
 	}
 }
 
 func fixSteps() []step {
 	return []step{
 		{"kit sync", true, (*checker).syncConfig},
-		{"golangci-lint", true, (*checker).lintFix},
+		{"golangci-lint", true, goOnly((*checker).lintFix)},
 		{"shfmt", true, (*checker).shellFix},
 		{"buf", true, (*checker).protosFix},
 		{"rumdl", true, (*checker).markdownFix},
@@ -81,6 +90,18 @@ func fixSteps() []step {
 type inapplicable string
 
 func (s inapplicable) Error() string { return string(s) }
+
+// goOnly runs a step of the Go kit in a folder with a go.mod, and skips it
+// in any other.
+func goOnly(run func(*checker, context.Context) error) func(*checker, context.Context) error {
+	return func(c *checker, ctx context.Context) error {
+		if !c.goModule {
+			return inapplicable("no go.mod here")
+		}
+
+		return run(c, ctx)
+	}
+}
 
 // checker is one run of the checks over a project.
 type checker struct {
@@ -106,12 +127,19 @@ type checker struct {
 	// shells maps each shell script of the repository to its shell, once
 	// they are found.
 	shells map[string]string
-	fast   bool
-	quiet  bool
+	// goModule says that the project folder has a go.mod: the Go kit's
+	// steps run only then.
+	goModule bool
+	fast     bool
+	quiet    bool
 }
 
 // check runs the project's checks: all of them, or the fast ones.
 func check(ctx context.Context, dir string, fast, quiet bool, out io.Writer) error {
+	if err := hasProjectFile(dir); err != nil {
+		return err
+	}
+
 	c, err := newChecker(ctx, dir, fast, quiet)
 	if err != nil {
 		return err
@@ -127,12 +155,43 @@ func check(ctx context.Context, dir string, fast, quiet bool, out io.Writer) err
 
 // fix syncs the configuration and applies safe mechanical fixes offline.
 func fix(ctx context.Context, dir string, out io.Writer) error {
+	if err := hasProjectFile(dir); err != nil {
+		return err
+	}
+
 	c, err := newChecker(ctx, dir, true, false)
 	if err != nil {
 		return err
 	}
 
 	return c.run(ctx, fixSteps(), out)
+}
+
+// audit runs the checks that ask the network.
+func audit(ctx context.Context, dir string, quiet bool, out io.Writer) error {
+	if err := hasProjectFile(dir); err != nil {
+		return err
+	}
+
+	c, err := newChecker(ctx, dir, false, quiet)
+	if err != nil {
+		return err
+	}
+
+	return c.run(ctx, auditSteps(), out)
+}
+
+// hasProjectFile fails when the folder has no readable agentic-kit.yaml, or
+// one with a section no kit reads.
+func hasProjectFile(dir string) error {
+	root, err := os.OpenRoot(dir)
+	if err != nil {
+		return fmt.Errorf("open the project folder: %w", err)
+	}
+
+	_, _, err = projectFile(root)
+
+	return errors.Join(err, root.Close())
 }
 
 // run runs the steps one after the other and reports every one: whoever
@@ -193,19 +252,29 @@ func newChecker(ctx context.Context, dir string, fast, quiet bool) (*checker, er
 		return nil, fmt.Errorf("the project is not in a git repository, and the checks read what git tracks: %w", err)
 	}
 
-	// The go command reads GOFLAGS from the file go env -w writes when the
-	// variable is empty (cmd/go/internal/cfg/cfg.go:437), so taking it out
-	// of the environment does not clear it.
-	flags, err := output(ctx, module, "go", "env", "GOFLAGS")
-	if err != nil {
-		return nil, fmt.Errorf("read the go command's GOFLAGS: %w", err)
-	}
-
-	if flags = strings.TrimSpace(flags); flags != "" {
-		return nil, fmt.Errorf("the go command's configuration sets GOFLAGS to %q, and every go command of the checks would take it: kit check sets the flags it needs itself. Remove it with go env -u GOFLAGS", flags)
-	}
-
 	c := &checker{module: module, repo: strings.TrimSpace(repo), fast: fast, quiet: quiet}
+
+	if _, err = os.Stat(filepath.Join(module, "go.mod")); err == nil {
+		c.goModule = true
+	} else if !errors.Is(err, fs.ErrNotExist) {
+		return nil, fmt.Errorf("look for go.mod: %w", err)
+	}
+
+	if c.goModule {
+		// The go command reads GOFLAGS from the file go env -w writes when the
+		// variable is empty (cmd/go/internal/cfg/cfg.go:437), so taking it out
+		// of the environment does not clear it.
+		var flags string
+
+		flags, err = output(ctx, module, "go", "env", "GOFLAGS")
+		if err != nil {
+			return nil, fmt.Errorf("read the go command's GOFLAGS: %w", err)
+		}
+
+		if flags = strings.TrimSpace(flags); flags != "" {
+			return nil, fmt.Errorf("the go command's configuration sets GOFLAGS to %q, and every go command of the checks would take it: kit check sets the flags it needs itself. Remove it with go env -u GOFLAGS", flags)
+		}
+	}
 
 	err = c.list(ctx)
 
@@ -602,6 +671,12 @@ func (c *checker) matched(match func(string) bool) []string {
 
 // over runs a tool on the files that match, or skips when none does.
 func (c *checker) over(ctx context.Context, what string, match func(string) bool, name string, args ...string) error {
+	return c.overFrom(ctx, what, match, "", name, args...)
+}
+
+// overFrom is over for a tool that reads input, such as the kit's default
+// settings when the step names noSettings.
+func (c *checker) overFrom(ctx context.Context, what string, match func(string) bool, input, name string, args ...string) error {
 	files := c.matched(match)
 	if len(files) == 0 {
 		return inapplicable("the repository has no " + what)
@@ -612,13 +687,15 @@ func (c *checker) over(ctx context.Context, what string, match func(string) bool
 		files[i] = "./" + file
 	}
 
-	return tool(ctx, c.repo, name, append(args, files...)...)
+	_, err := outputFrom(ctx, c.repo, input, name, append(args, files...)...)
+
+	return err
 }
 
 // noSettings is what a step names as a tool's settings file when the
-// repository has none: the step writes settings that set nothing on the
-// tool's standard input. A tool that finds no file of the project goes on to
-// one of the user's, outside the repository.
+// repository has none: the step writes the kit's default settings, or none, on
+// the tool's standard input. A tool that finds no file of the project goes on
+// to one of the user's, outside the repository.
 const noSettings = "/dev/stdin"
 
 // topFile returns the first of the names that is a file at the top of the
@@ -749,7 +826,7 @@ func (c *checker) vet(ctx context.Context) error {
 		return err
 	}
 
-	// kit-vet takes -tags and does nothing with it (x/tools v0.53.0,
+	// kit-vet takes -tags and does nothing with it (x/tools v0.54.0,
 	// go/analysis/internal/analysisflags/flags.go:86). The go command it
 	// loads the packages with takes the tags from GOFLAGS.
 	var env []string
@@ -865,9 +942,12 @@ func (c *checker) secrets(ctx context.Context) error {
 	return nil
 }
 
-// spelling hands typos the list of files: by itself it walks the folder and
-// leaves out every file and folder whose name begins with a dot. With
-// --force-exclude the project's typos.toml still takes files out.
+// spelling hands typos the prose files: by itself it walks the folder and
+// leaves out every file and folder whose name begins with a dot. Code is left
+// out: what typos reports there is mostly encoded data and fixtures that
+// misspell on purpose, and fixing those breaks them, while a typo in a name or
+// a comment is no bug. With --force-exclude the project's typos.toml still
+// takes files out.
 //
 // For each file, typos v1.53.0 reads the settings of the nearest folder above
 // it with a typos.toml, _typos.toml or .typos.toml, or a Cargo.toml or
@@ -876,14 +956,30 @@ func (c *checker) secrets(ctx context.Context) error {
 // replace the repository's for its files. With --isolated it reads none of
 // them, and the step names the file at the top.
 func (c *checker) spelling(ctx context.Context) error {
+	files := c.matched(prose)
+	if len(files) == 0 {
+		return inapplicable("the repository has no Markdown or text file")
+	}
+
 	args := []string{"--format", "brief", "--force-exclude", "--isolated", "--file-list", "-"}
 	if config := c.topFile("typos.toml", "_typos.toml", ".typos.toml", "Cargo.toml", "pyproject.toml"); config != "" {
 		args = append(args, "--config", config)
 	}
 
-	_, err := outputFrom(ctx, c.repo, strings.Join(c.files, "\n"), "typos", args...)
+	_, err := outputFrom(ctx, c.repo, strings.Join(files, "\n"), "typos", args...)
 
 	return err
+}
+
+// prose matches the files people read as text: Markdown, plain text and the
+// other documentation formats.
+func prose(file string) bool {
+	switch path.Ext(file) {
+	case ".md", ".mdx", ".markdown", ".txt", ".rst", ".adoc":
+		return true
+	}
+
+	return false
 }
 
 func workflow(file string) bool {
@@ -1367,10 +1463,20 @@ func makefile(file string) bool {
 
 // makefiles runs checkmake with checkmake.ini at the top of the repository
 // alone: without one it reads $HOME/checkmake.ini (cmd/checkmake/main.go,
-// v0.3.2).
+// v0.3.2), so the step gives it checkmakeDefaults instead.
 func (c *checker) makefiles(ctx context.Context) error {
-	return c.over(ctx, "Makefile", makefile, "checkmake", "--config", cmp.Or(c.topFile("checkmake.ini"), noSettings))
+	if config := c.topFile("checkmake.ini"); config != "" {
+		return c.over(ctx, "Makefile", makefile, "checkmake", "--config", config)
+	}
+
+	return c.overFrom(ctx, "Makefile", makefile, checkmakeDefaults, "checkmake", "--config", noSettings)
 }
+
+// checkmakeDefaults turns off the two rules whose fix makes a Makefile worse:
+// minphony asks for all, clean and test targets a project may not have, and
+// maxbodylength cuts a recipe up at five lines. checkmake v0.3.2 skips a rule
+// whose settings say disabled = true (validator/validator.go:29).
+const checkmakeDefaults = "[minphony]\ndisabled = true\n\n[maxbodylength]\ndisabled = true\n"
 
 func markdownFile(file string) bool {
 	return path.Ext(file) == ".md"
@@ -1756,6 +1862,38 @@ func readTests(stream string) (string, []string) {
 	}
 
 	return text.String(), unrun
+}
+
+// osvLockfiles are the lockfiles and manifests osv-scanner v2.7.1 reads by
+// name (docs/supported_languages_and_lockfiles.md:48-62), less go.mod:
+// govulncheck owns Go, and reports only what the code can reach.
+func osvLockfiles() []string {
+	return []string{
+		"conan.lock", "pubspec.lock", "mix.lock", "cabal.project.freeze", "stack.yaml.lock",
+		"buildscript-gradle.lockfile", "gradle.lockfile", "pom.xml",
+		"bun.lock", "package-lock.json", "pnpm-lock.yaml", "yarn.lock",
+		"packages.config", "packages.lock.json", "composer.lock",
+		"Pipfile.lock", "poetry.lock", "requirements.txt", "pdm.lock", "pylock.toml", "uv.lock",
+		"renv.lock", "Gemfile.lock", "gems.locked", "Cargo.lock",
+	}
+}
+
+// lockfiles scans the repository's lockfiles for dependencies with known
+// vulnerabilities. A lockfile in a testdata folder is test data.
+func (c *checker) lockfiles(ctx context.Context) error {
+	files := c.matched(func(file string) bool {
+		return slices.Contains(osvLockfiles(), path.Base(file)) && !slices.Contains(strings.Split(file, "/"), "testdata")
+	})
+	if len(files) == 0 {
+		return inapplicable("the repository has no lockfile osv-scanner reads, other than go.mod")
+	}
+
+	args := []string{"scan", "source", "--format=table"}
+	for _, file := range files {
+		args = append(args, "--lockfile=./"+file)
+	}
+
+	return tool(ctx, c.repo, "osv-scanner", args...)
 }
 
 func (c *checker) dependencies(ctx context.Context) error {

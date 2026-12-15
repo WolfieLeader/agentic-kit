@@ -1,6 +1,6 @@
 # Go kit analyzers (`kit-vet`)
 
-Separate Go module holding custom `go/analysis` passes and upstream `golang.org/x/tools` passes not yet wired into `golangci-lint`'s `govet`. Living in its own `go.mod` keeps `golang.org/x/tools` out of consumer application dependency graphs.
+Custom `go/analysis` passes and upstream `golang.org/x/tools` passes not yet wired into `golangci-lint`'s `govet`. They are part of the repository's one Go module.
 
 ## Install
 

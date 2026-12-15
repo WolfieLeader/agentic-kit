@@ -3,8 +3,10 @@
 # A linter is on when all three hold:
 #   1. What it reports is a bug, a security hole, a leak, unfinished work, or a break of something
 #      the kit's tools rely on (a pick, a log format, the form of a suppression).
-#   2. Acting on a finding is nearly always right. A linter that is often wrong teaches people and
-#      agents to suppress it, and suppressions get copied.
+#   2. Acting on a finding is nearly always right: the fix its message asks for is right wherever it
+#      fires. A linter that is often wrong teaches people and agents to suppress it, and
+#      suppressions get copied; one whose fix is wrong gets obeyed, and the code gets worse. A linter
+#      that fires on what the code already guarantees, or on a documented contract, is off.
 #   3. It is not redundant: no other linter that is on reports the same findings. Where a linter
 #      has checks of its own, each is decided by name, in checks.yaml. Two checks that
 #      overlap only in part both stay on: each reports bugs the other misses.
@@ -14,8 +16,9 @@
 #     staticcheck's simplifications (S1) and six of its quick fixes are on for that. No other
 #     check that only asks for another spelling is on: unconvert, usestdlibvars and the style
 #     checks of gocritic and revive are off.
-#   - Size. gocognit and nestif limit how hard a function is to follow. Every other limit on
-#     size or complexity is off: cyclop, funlen, gocyclo, maintidx, lll and revive's limits.
+#   - Size. gocognit limits how hard a function is to follow, at its own default. Every other
+#     limit on size or complexity is off: cyclop, funlen, gocyclo, maintidx, lll, nestif and
+#     revive's limits.
 # A check joins a list by a change to this paragraph.
 # Layout, blank lines and naming taste belong to the formatters (gofumpt, goimports) or to nobody.
 #
@@ -44,7 +47,7 @@ linters:
     why: "Bidirectional control characters make code read differently from how it compiles."
   - name: bodyclose
     state: on
-    why: "A response body that is never closed leaks its connection."
+    why: "A response body that is never closed leaks its connection. Off in tests (settings.yaml), where the leak ends with the test."
   - name: canonicalheader
     state: off
     why: "It suggests spellings such as X-Request-ID, which is not what http.CanonicalHeaderKey produces (X-Request-Id); http.Header.Get canonicalizes the key anyway."
@@ -62,7 +65,7 @@ linters:
     why: "Since Go 1.22 each iteration has its own variable, so the copy it reports is needless and never a bug; modernize (forvar) removes it."
   - name: cyclop
     state: off
-    why: "gocognit and nestif are the kit's complexity limits."
+    why: "gocognit is the kit's complexity limit."
   - name: decorder
     state: off
     why: "The order of declarations is taste; no bug follows from it."
@@ -89,10 +92,10 @@ linters:
     why: "It reports every errors.New inside a function and every fmt.Errorf without %w, and an error that no caller matches needs no package variable."
   - name: errcheck
     state: on
-    why: "An error that is dropped is a failure nobody handles. It also reports errors assigned to the blank identifier."
+    why: "An error that is dropped is a failure nobody handles."
   - name: errchkjson
     state: off
-    why: "It checks json.Marshal calls whose error is dropped, and errcheck with check-blank already reports every dropped error."
+    why: "It knows only encoding/json v1 (errchkjson v0.4.1, errchkjson.go:61-63), which the json pick bans."
   - name: errname
     state: off
     why: "How error variables and types are named is taste; no bug follows from it."
@@ -118,14 +121,14 @@ linters:
     state: on
     why: "Enforces the kit's picks for calls: the message names what to call instead."
   - name: forcetypeassert
-    state: on
-    why: "An unchecked type assertion panics on the wrong type. errcheck can report the same line, but its message there is \"Error return value is not checked\"."
+    state: off
+    why: "Most assertions it reports are on a type the code already guarantees, such as a value the program stored itself, so its fix is an error branch no test reaches; an assertion on outside data panics in the first test that feeds it the wrong type."
   - name: funcorder
     state: off
     why: "The order of functions is taste; no bug follows from it."
   - name: funlen
     state: off
-    why: "gocognit and nestif are the kit's complexity limits; length alone says little."
+    why: "gocognit is the kit's complexity limit; length alone says little."
   - name: ginkgolinter
     state: off
     why: "The kit's pick for tests is the testing package with testify; ginkgo and gomega are banned."
@@ -143,7 +146,7 @@ linters:
     why: "A type switch over a sum type (marked //sumtype:decl) that misses a variant silently does nothing for it."
   - name: gocognit
     state: on
-    why: "Limits how hard a function is to follow. docker/compose replaced gocyclo with it because cyclomatic complexity charges a flat guard clause the same as a nested branch."
+    why: "Limits how hard a function is to follow, at its default of 30. docker/compose replaced gocyclo with it because cyclomatic complexity charges a flat guard clause the same as a nested branch."
   - name: goconst
     state: off
     why: "It asks for a constant wherever a string repeats; connectrpc/connect-go lists it as too many false positives."
@@ -152,17 +155,17 @@ linters:
     why: "Its diagnostic checks report code that is almost certainly wrong. Its style, performance and opinionated checks are off."
   - name: gocyclo
     state: off
-    why: "gocognit and nestif are the kit's complexity limits."
+    why: "gocognit is the kit's complexity limit."
   - name: godoclint
     state: on
     layers: [library]
-    why: "pkg.go.dev renders doc comments as a library's reference, and tools read a Deprecated: paragraph only in its standard form."
+    why: "pkg.go.dev renders doc comments as a library's reference, and go/doc joins every package comment into one there; checks.yaml has the reason of each rule."
   - name: godot
     state: off
     why: "Whether a comment ends with a period is taste; no bug follows from it."
   - name: godox
-    state: on
-    why: "A TODO or FIXME left in the code is unfinished work that was reported as done; work that waits goes in the issue tracker. A BUG(who) note is documentation and passes."
+    state: off
+    why: "Its easiest fix deletes the note or rewords it to dodge the keyword, which loses what the note said; unfinished work in a diff is the review's abandoned-work finding, and 20 of the surveyed configurations turn godox off against 5 that run it."
   - name: goheader
     state: off
     why: "The kit requires no file header."
@@ -222,7 +225,7 @@ linters:
     why: "govet's slog analyzer reports the same lines for log/slog, the kit's logger."
   - name: maintidx
     state: off
-    why: "gocognit and nestif are the kit's complexity limits."
+    why: "gocognit is the kit's complexity limit."
   - name: makezero
     state: on
     why: "append to a slice made with a non-zero length leaves the zero values in front."
@@ -245,8 +248,8 @@ linters:
     state: off
     why: "A bare return with named results is legal Go, and no bug follows from one."
   - name: nestif
-    state: on
-    why: "Deeply nested if statements hide the main path of a function; return early instead."
+    state: off
+    why: "gocognit counts nesting too and already reports most functions it reports: 121 of its 153 findings on caddy, pgx and task."
   - name: nilerr
     state: on
     why: "Returning nil after finding a non-nil error hides the failure from the caller."
@@ -254,14 +257,14 @@ linters:
     state: on
     why: "Returning a different error variable, which is nil, after checking another one hides the failure."
   - name: nilnil
-    state: on
-    why: "Returning a nil value with a nil error forces every caller to check for nil a second time."
+    state: off
+    why: "A nil value with a nil error is a documented contract in places: driver.Valuer returns it for NULL (database/sql/driver/driver.go:48-49) and a Transport's Proxy for no proxy, and the sentinel error its message asks for breaks them."
   - name: nlreturn
     state: off
     why: "Blank lines are the formatter's business."
   - name: noctx
     state: on
-    why: "A request or a query sent without a context cannot be cancelled and has no deadline."
+    why: "A request or a query sent without a context cannot be cancelled and has no deadline. Off in tests (settings.yaml), where go test -timeout bounds every call."
   - name: noinlineerr
     state: off
     why: "It forbids `if err := f(); err != nil`, which is idiomatic Go and keeps err in the smallest scope."
@@ -296,8 +299,8 @@ linters:
     state: on
     why: "Assigning to another package's variable changes it for the whole program, including tests that run in parallel."
   - name: recvcheck
-    state: on
-    why: "A type with both value and pointer receivers gets copied by accident, which loses writes and copies locks."
+    state: off
+    why: "Mixed receivers are how a database/sql Scanner and Valuer pair is written, and its fix, pointer receivers throughout, stops a value from implementing driver.Valuer; govet copylocks reports a copied lock and staticcheck SA4005 a lost write."
   - name: revive
     state: on
     why: "Four of its rules report bugs no other linter here reports: a deferred function that returns a value or calls recover too early, a named result written from a goroutine, a call that ends the process inside WaitGroup.Go, and a statement after t.Fatal. checks.yaml has the reason of each rule that is off."
@@ -354,7 +357,7 @@ linters:
     why: "Writing http.MethodGet instead of \"GET\" is no bug, and it is not one of the three sets that hold code to one form (the rule above)."
   - name: usetesting
     state: on
-    why: "os.Setenv, os.MkdirTemp, os.Chdir and context.Background in a test leak into the tests after it; the testing package has a version of each that cleans up."
+    why: "os.Setenv, os.MkdirTemp and os.Chdir in a test leak into the tests after it; the testing package has a version of each that cleans up."
   - name: varnamelen
     state: off
     why: "Go favors short names in short scopes, and 21 of the surveyed configurations turn it off against 4 that run it."

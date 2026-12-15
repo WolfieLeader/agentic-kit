@@ -8,6 +8,7 @@ import (
 	"slices"
 	"strings"
 	"time"
+	"unicode"
 )
 
 // ReleaseAge is how old every module version a project requires directly, and
@@ -47,16 +48,27 @@ type Unreachable struct {
 	Why string `yaml:"why"`
 }
 
-// NewRelease is a module version kit audit accepts before it is ReleaseAge
-// old, such as the release that fixes a vulnerability.
+// NewRelease is a release kit audit accepts before it is ReleaseAge old, such
+// as the one that fixes a vulnerability: a module version, or a tool that
+// tools/tools.tsv pins.
 type NewRelease struct {
-	// Module is the module's path.
+	// Module is the module's path. For a tool, it is the GitHub repository
+	// that publishes the release, such as github.com/cli/cli.
 	Module string `yaml:"module"`
-	// Version is the exact version go.mod requires. The exception ends when
-	// the version changes.
+	// Version is the exact version go.mod requires, or the tag tools.tsv
+	// pins. The exception ends when the version changes.
 	Version string `yaml:"version"`
+	// Published is when the release was published, as kit audit prints it.
+	// kit sync removes the exception once the release is ReleaseAge old.
+	Published time.Time `yaml:"published"`
 	// Why is the reason, as one sentence.
 	Why string `yaml:"why"`
+}
+
+// AgedOut says whether the release r names is ReleaseAge old at now, so its
+// exception has ended.
+func (r NewRelease) AgedOut(now time.Time) bool {
+	return now.Sub(r.Published) >= ReleaseAge
 }
 
 // Layout is where the project's packages live, and which of its slices may
@@ -143,8 +155,11 @@ func (p *Project) checkHygiene() []error {
 		switch {
 		case !importPath.MatchString(r.Module):
 			problems = append(problems, fmt.Errorf("new-releases %d: %q is not a module path", i+1, r.Module))
-		case !strings.HasPrefix(r.Version, "v"):
-			problems = append(problems, fmt.Errorf("new-releases %d: version %q is not a module version: write the one go.mod requires", i+1, r.Version))
+		case !strings.ContainsAny(r.Version, "0123456789") || strings.ContainsFunc(r.Version, unicode.IsSpace):
+			problems = append(problems, fmt.Errorf("new-releases %d: version %q is not a release: write the version go.mod requires, or the tag tools/tools.tsv pins",
+				i+1, r.Version))
+		case r.Published.IsZero():
+			problems = append(problems, fmt.Errorf("new-releases %d: published is missing: write the time kit audit prints for the release", i+1))
 		case !sentence(r.Why):
 			problems = append(problems, fmt.Errorf("new-releases %d: why must be a sentence that ends with a period", i+1))
 		}

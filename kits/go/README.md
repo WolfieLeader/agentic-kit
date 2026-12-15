@@ -76,9 +76,10 @@ The roles differ in a few rules: a command may print and may use the local time 
      unreachable: # the functions deadcode reports that the project keeps
        - func: ^example\.com/app/internal/plugin\.Register$
          why: The plugin host calls it by name.
-     new-releases: # module versions kit audit takes before they are seven days old
+     new-releases: # releases kit audit takes before they are seven days old
        - module: golang.org/x/net
          version: v0.50.1
+         published: 2026-12-10T09:00:00Z # as kit audit prints it
          why: It fixes a vulnerability the service is exposed to.
      test-timeout: # in place of two minutes for each test binary
        duration: 5m
@@ -144,7 +145,7 @@ The class comes from a closed list, so a count means something: `go tool kit fin
 | `govulncheck` | A known vulnerability in code the project can reach, the files behind its `build-tags` included. It asks the Go vulnerability database. |
 | `osv-scanner` | A known vulnerability in a dependency of a lockfile other than `go.mod` (`pnpm-lock.yaml`, `Cargo.lock`, `uv.lock` and the others osv-scanner reads), outside `testdata` folders. govulncheck owns Go. It asks the OSV database. |
 | `zizmor online` | An impostor commit, a known-vulnerable action, a confusable ref or a version comment that names another release ([GitHub Actions kit](../github-actions/README.md)). It asks the GitHub API with `GH_TOKEN`, `GITHUB_TOKEN` or `gh auth token`, and fails without one. |
-| `release age` | A module `go.mod` requires directly, or one that provides a `tool` of `go.mod`, whose version the Go module proxy says was published less than seven days ago, unless `new-releases` names that version with the reason; or a `new-releases` entry that names no such version. A compromised release is usually found and pulled within days, and agents move to the newest version by default. Seven days is zizmor's default for a Dependabot cooldown, and the choice of 44 of the 53 surveyed repositories that set one ([recurring checks](../../atlases/github-actions/recurring-checks.md)). A module replaced with a folder is skipped; one replaced with another module is read as that module. |
+| `release age` | A module `go.mod` requires directly, or one that provides a `tool` of `go.mod`, whose version the Go module proxy says was published less than seven days ago; or a binary `tools/tools.tsv` pins whose GitHub release was (a HashiCorp or Node.js download is read as its GitHub release, a Go toolchain as its `golang.org/toolchain` module, and any other download fails). `new-releases` takes a young release with the reason. An entry whose `published` time is not the release's fails, and so does one that names no release `go.mod` requires or `tools.tsv` pins. An entry whose release has turned seven days old is a note, not a failure, so the daily audit does not turn red the day an exception ends; `kit sync` removes it. It asks the GitHub API with `GH_TOKEN`, `GITHUB_TOKEN` or `gh auth token`. A compromised release is usually found and pulled within days, and agents move to the newest version by default. Seven days is zizmor's default for a Dependabot cooldown, and the choice of 44 of the 53 surveyed repositories that set one ([recurring checks](../../atlases/github-actions/recurring-checks.md)). A module replaced with a folder is skipped; one replaced with another module is read as that module. |
 
 The Go steps read the module, and are skipped in a folder with no `go.mod`. The others read every file of the git repository the module is in that git does not ignore, so a project in a folder of a larger repository checks that repository's workflows and scripts too.
 
@@ -206,7 +207,7 @@ Refused:
 
 The kit cannot tell a narrow pattern from one that happens to cover the whole project, such as `^(cmd|internal)/`. Whoever reviews `agentic-kit.yaml` reads the pattern and the reason.
 
-The steps outside golangci-lint take their exceptions under keys of their own, each with a `why`: `skips` (a pattern over a test's name, such as `^TestStore/postgres$`), `unreachable` (a pattern over a function's package path, a dot and its name), `new-releases` (a module and its exact version, so the exception ends when the version changes) and `test-timeout`. A pattern that matches everything is refused, and so is an entry that keeps nothing: an `unreachable` that matches no dead function, a `new-releases` version that is not young or not required. A test listed under `skips` that runs is fine: `KIT_ONLINE` and the like decide at run time.
+The steps outside golangci-lint take their exceptions under keys of their own, each with a `why`: `skips` (a pattern over a test's name, such as `^TestStore/postgres$`), `unreachable` (a pattern over a function's package path, a dot and its name), `new-releases` (a module, or the GitHub repository of a tool, its exact version or tag, and `published`, so the exception ends when the version changes or the release turns seven days old, and `kit sync` and `kit fix` remove it then) and `test-timeout`. A pattern that matches everything is refused, and so is an entry that keeps nothing: an `unreachable` that matches no dead function, a `new-releases` version that is not required or pinned. A test listed under `skips` that runs is fine: `KIT_ONLINE` and the like decide at run time.
 
 ### What `kit sync -check` catches
 

@@ -187,7 +187,10 @@ func TestProjectRejects(t *testing.T) {
 			"go:\n  role: cli\n  unreachable:\n    - func: example\n      why: It is all used.\n", `unreachable 1: func "example" matches everything`,
 		},
 		"a new release that is no version": {
-			"go:\n  role: cli\n  new-releases:\n    - module: golang.org/x/net\n      version: latest\n      why: It fixes a hole.\n", `new-releases 1: version "latest" is not a module version`,
+			"go:\n  role: cli\n  new-releases:\n    - module: golang.org/x/net\n      version: latest\n      why: It fixes a hole.\n", `new-releases 1: version "latest" is not a release`,
+		},
+		"a new release with no published time": {
+			"go:\n  role: cli\n  new-releases:\n    - module: golang.org/x/net\n      version: v0.50.1\n      why: It fixes a hole.\n", `new-releases 1: published is missing`,
 		},
 		"a test timeout that is no duration": {
 			"go:\n  role: cli\n  test-timeout:\n    duration: 2 minutes\n    why: The tests are slow.\n", `test-timeout: duration "2 minutes" is not a duration`,

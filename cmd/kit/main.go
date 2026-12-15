@@ -44,6 +44,7 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"time"
 
 	kit "github.com/WolfieLeader/agentic-kit/kits/go"
 )
@@ -154,6 +155,15 @@ func sync(root *os.Root, check bool, out io.Writer) error {
 // compares it with the one in the folder and reads the code for directives
 // that go around the project file. Without a go.mod it returns errNoGoModule.
 func syncGo(root *os.Root, check bool, out io.Writer) error {
+	// An exception for a new release ends when the release is old enough.
+	// Only a plain sync removes it, so the check gives the same answer
+	// every day.
+	if !check {
+		if err := removeEnded(root, time.Now(), out); err != nil {
+			return err
+		}
+	}
+
 	project, want, modulePath, err := render(root)
 	if err != nil {
 		return err

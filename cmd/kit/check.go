@@ -110,6 +110,12 @@ type inapplicable string
 
 func (s inapplicable) Error() string { return string(s) }
 
+// note is what a step returns when it passed and has something to say, such
+// as an exception that has ended on its own.
+type note string
+
+func (n note) Error() string { return string(n) }
+
 // goOnly runs a step of the Go kit in a folder with a go.mod, and skips it
 // in any other.
 func goOnly(run func(*checker, context.Context) error) func(*checker, context.Context) error {
@@ -222,12 +228,21 @@ func (c *checker) run(ctx context.Context, chosen []step, out io.Writer) error {
 	for _, s := range chosen {
 		err := s.run(c, ctx)
 
-		var nothing inapplicable
+		var (
+			nothing inapplicable
+			noted   note
+		)
 
 		switch {
 		case errors.As(err, &nothing):
 			if !c.quiet {
 				err = say(out, "skip  %s: %s\n", s.name, nothing)
+			} else {
+				err = nil
+			}
+		case errors.As(err, &noted):
+			if !c.quiet {
+				err = say(out, "note  %s\n%s\n", s.name, indent(string(noted)))
 			} else {
 				err = nil
 			}

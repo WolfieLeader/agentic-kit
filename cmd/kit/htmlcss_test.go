@@ -206,7 +206,7 @@ func TestHTMLCSSCheckFindsEachDefect(t *testing.T) {
 		{"unknown property", "css/site.css", "a {\n  colr: red;\n}\n", []string{"stylelint"}},
 		{"beyond the Baseline target", "css/site.css", "textarea {\n  field-sizing: content;\n}\n", []string{"stylelint"}},
 		{"duplicate id", "index.html", strings.Replace(htmlPage, "<p>Hello.</p>", "<p id=\"content\">Hello.</p>", 1), []string{"html-validate"}},
-		{"no section", "agentic-kit.yaml", "findings: {}\n", every},
+		{"no section", "agentic-kit.yaml", "docker: {}\n", every},
 	}
 
 	for _, tt := range tests {

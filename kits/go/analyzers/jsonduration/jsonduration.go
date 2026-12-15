@@ -9,11 +9,20 @@
 // and writes nanoseconds, so there the field works and the message would be
 // false. The gate is the package, not the file, because a struct is often
 // declared in one file and marshaled in another.
+//
+// A struct declared in a package without encoding/json/v2 is checked where a
+// v2 Marshal or Unmarshal call reaches it, through fields, pointers, slices,
+// arrays and map values. There every exported field counts, tagged or not,
+// since v2 encodes untagged fields too; a type with its own JSON methods is
+// skipped, since v2 never reads its fields.
 package jsonduration
 
 import (
 	"go/ast"
+	"go/types"
+	"reflect"
 	"slices"
+	"strings"
 
 	"golang.org/x/tools/go/analysis"
 	"golang.org/x/tools/go/analysis/passes/inspect"
@@ -25,14 +34,16 @@ import (
 // Analyzer reports JSON-tagged time.Duration fields missing a format option.
 var Analyzer = &analysis.Analyzer{
 	Name:     "jsonduration",
-	Doc:      "report time.Duration struct fields with a json tag missing a format: option in packages importing encoding/json/v2",
+	Doc:      "report time.Duration struct fields missing a json format: option where encoding/json/v2 reaches them",
 	Requires: []*analysis.Analyzer{inspect.Analyzer},
 	Run:      run,
 }
 
+const v2 = "encoding/json/v2"
+
 func run(pass *analysis.Pass) (any, error) {
 	return typeutil.RunInspect(pass, func(insp *inspector.Inspector) {
-		if !slices.ContainsFunc(pass.Files, func(f *ast.File) bool { return typeutil.ImportsPath(f, "encoding/json/v2") }) {
+		if !slices.ContainsFunc(pass.Files, func(f *ast.File) bool { return typeutil.ImportsPath(f, v2) }) {
 			return
 		}
 
@@ -51,6 +62,103 @@ func run(pass *analysis.Pass) (any, error) {
 
 			return true
 		})
+
+		reached := map[*types.Var]bool{}
+
+		insp.Preorder([]ast.Node{(*ast.CallExpr)(nil)}, func(n ast.Node) {
+			call, _ := n.(*ast.CallExpr)
+			if arg := v2Value(pass, call); arg != nil {
+				checkReached(pass, call, pass.TypesInfo.TypeOf(arg), reached)
+			}
+		})
+	})
+}
+
+// v2Value returns the value an encoding/json/v2 call marshals or fills.
+func v2Value(pass *analysis.Pass, call *ast.CallExpr) ast.Expr {
+	fn := typeutil.CalleeFunc(pass.TypesInfo, call)
+
+	switch {
+	case typeutil.IsFunc(fn, v2, "Marshal") && len(call.Args) > 0:
+		return call.Args[0]
+	case (typeutil.IsFunc(fn, v2, "MarshalWrite") || typeutil.IsFunc(fn, v2, "MarshalEncode") ||
+		typeutil.IsFunc(fn, v2, "Unmarshal") || typeutil.IsFunc(fn, v2, "UnmarshalRead") ||
+		typeutil.IsFunc(fn, v2, "UnmarshalDecode")) && len(call.Args) > 1:
+		return call.Args[1]
+	}
+
+	return nil
+}
+
+// checkReached reports, at an encoding/json/v2 call, each time.Duration field
+// without a format option in a struct declared in another package that the
+// call reaches. The struct check above covers this package's own structs;
+// another package's struct is only known to reach v2 here.
+func checkReached(pass *analysis.Pass, call *ast.CallExpr, t types.Type, seen map[*types.Var]bool) {
+	var walk func(types.Type)
+
+	visited := map[types.Type]bool{}
+	walk = func(t types.Type) {
+		if t == nil || visited[t] {
+			return
+		}
+
+		visited[t] = true
+
+		switch u := types.Unalias(t).(type) {
+		case *types.Pointer:
+			walk(u.Elem())
+		case *types.Slice:
+			walk(u.Elem())
+		case *types.Array:
+			walk(u.Elem())
+		case *types.Map:
+			walk(u.Elem())
+		case *types.Named:
+			st, isStruct := u.Underlying().(*types.Struct)
+			if !isStruct || customJSON(u) {
+				return
+			}
+
+			for i := range st.NumFields() {
+				field := st.Field(i)
+				if !field.Exported() && !field.Embedded() || reflect.StructTag(st.Tag(i)).Get("json") == "-" {
+					continue // v2 never reads it
+				}
+
+				walk(field.Type())
+
+				if u.Obj().Pkg() != pass.Pkg && !seen[field] && durationWithoutFormat(field, st.Tag(i)) {
+					seen[field] = true
+					pass.Reportf(call.Pos(), "encoding/json/v2 fails at run time on %s.%s: a time.Duration with no format option; "+
+						"add one to the field's json tag (e.g. json:\"...,format:nano\" or format:iso8601)", u.Obj().Name(), field.Name())
+				}
+			}
+		}
+	}
+
+	walk(t)
+}
+
+// durationWithoutFormat says whether v2 marshals field, a time.Duration, with
+// no format option: its tag, if any, has no format.
+func durationWithoutFormat(field *types.Var, tag string) bool {
+	if field.Embedded() || !typeutil.IsNamedOrPtr(field.Type(), "time", "Duration") {
+		return false
+	}
+
+	val, ok := reflect.StructTag(tag).Lookup("json")
+	opts := strings.Split(val, ",")[1:]
+
+	return !ok || !typeutil.HasTagOption(opts, "format")
+}
+
+// customJSON says whether t encodes itself, so v2 never reads its fields.
+func customJSON(t *types.Named) bool {
+	methods := types.NewMethodSet(types.NewPointer(t))
+
+	return slices.ContainsFunc([]string{"MarshalJSON", "MarshalJSONTo", "UnmarshalJSON", "UnmarshalJSONFrom"}, func(name string) bool {
+		return methods.Lookup(nil, name) != nil
 	})
 }
 

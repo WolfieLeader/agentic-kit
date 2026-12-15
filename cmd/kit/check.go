@@ -832,17 +832,21 @@ func (c *checker) vet(ctx context.Context) error {
 		command = []string{"kit-vet", "./..."}
 	}
 
-	tags, err := c.buildTags()
+	project, err := c.project()
 	if err != nil {
 		return err
 	}
 
+	// Some analyzers skip what a role does on purpose, such as a cli that
+	// catches only SIGINT. An environment variable, not a flag: a kit-vet
+	// pinned at an older release ignores it instead of failing.
+	env := []string{roleEnv + "=" + project.Role}
+
 	// kit-vet takes -tags and does nothing with it (x/tools v0.54.0,
 	// go/analysis/internal/analysisflags/flags.go:86). The go command it
 	// loads the packages with takes the tags from GOFLAGS.
-	var env []string
-	if tags != "" {
-		env = []string{"GOFLAGS=-tags=" + tags}
+	if len(project.Tags) > 0 {
+		env = append(env, "GOFLAGS=-tags="+strings.Join(project.Tags, ","))
 	}
 
 	stdout, stderr, err := execute(ctx, c.module, "", env, command[0], command[1:]...)
@@ -853,19 +857,33 @@ func (c *checker) vet(ctx context.Context) error {
 	return nil
 }
 
+// roleEnv names the variable that tells kit-vet the project's role
+// (analyzers.RoleEnv; a test holds the two equal).
+const roleEnv = "AGENTIC_KIT_ROLE"
+
 // buildTags returns the project's build tags, as -tags takes them.
 func (c *checker) buildTags() (string, error) {
-	root, err := os.OpenRoot(c.module)
+	project, err := c.project()
 	if err != nil {
-		return "", fmt.Errorf("open the project folder: %w", err)
-	}
-
-	project, _, _, err := render(root)
-	if err = errors.Join(err, root.Close()); err != nil {
 		return "", err
 	}
 
 	return strings.Join(project.Tags, ","), nil
+}
+
+// project reads the project's agentic-kit.yaml.
+func (c *checker) project() (*kit.Project, error) {
+	root, err := os.OpenRoot(c.module)
+	if err != nil {
+		return nil, fmt.Errorf("open the project folder: %w", err)
+	}
+
+	project, _, _, err := render(root)
+	if err = errors.Join(err, root.Close()); err != nil {
+		return nil, err
+	}
+
+	return project, nil
 }
 
 func (c *checker) hasGoModTool(name string) bool {

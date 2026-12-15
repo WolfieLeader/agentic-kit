@@ -1,7 +1,4 @@
 // Package analyzers exports the Go static analyzers bundled into kit-vet.
-//
-// It lives in its own Go module so consumer applications do not inherit
-// golang.org/x/tools in their production module graph.
 package analyzers
 
 import (
@@ -11,6 +8,7 @@ import (
 
 	"github.com/WolfieLeader/agentic-kit/kits/go/analyzers/boundedio"
 	"github.com/WolfieLeader/agentic-kit/kits/go/analyzers/httpclienttimeout"
+	"github.com/WolfieLeader/agentic-kit/kits/go/analyzers/internal/typeutil"
 	"github.com/WolfieLeader/agentic-kit/kits/go/analyzers/jsonduration"
 	"github.com/WolfieLeader/agentic-kit/kits/go/analyzers/jsonv2omitempty"
 	"github.com/WolfieLeader/agentic-kit/kits/go/analyzers/mainrootctx"
@@ -22,6 +20,10 @@ import (
 	"github.com/WolfieLeader/agentic-kit/kits/go/analyzers/timeequal"
 	"github.com/WolfieLeader/agentic-kit/kits/go/analyzers/txscope"
 )
+
+// RoleEnv names the environment variable that tells the analyzers the
+// project's role; `kit check` sets it from agentic-kit.yaml.
+const RoleEnv = typeutil.RoleEnv
 
 // All returns every analyzer run by kit-vet: upstream x/tools passes not yet
 // wired into golangci-lint's govet plus the kit's custom analyzers.

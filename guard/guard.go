@@ -83,6 +83,7 @@ func Check(ctx context.Context, command string, opts Options) Verdict {
 	return verdict(func() error {
 		c := newChecker(ctx, opts)
 		c.run(command)
+		c.fail(c.bodyChanged())
 
 		return c.err
 	})
@@ -149,6 +150,12 @@ type checker struct {
 	// a pipe, a file, or a $( ) instead of the terminal; printing, that the
 	// words being walked are ones echo or printf prints there.
 	quiet, printing bool
+	// posted are the files gh posts, written the files the command
+	// writes, "" for one the guard cannot name, and changers the calls
+	// that may change files, nil for one the guard cannot read.
+	posted   []posted
+	written  []string
+	changers []*call
 }
 
 func newChecker(ctx context.Context, opts Options) *checker {

@@ -61,9 +61,10 @@ var opRules = []opRule{
 	{"terraform tofu terragrunt", "apply|destroy|import|taint|force-unlock|state rm|state mv|state push|workspace delete|" +
 		"run-all apply|run-all destroy|apply-all|destroy-all", "", "", whyInfra},
 	{
-		"kubectl", "apply|create|delete|edit|patch|replace|scale|set|drain|cordon|exec|cp|run|debug|rollout restart|rollout undo",
+		"kubectl", "apply|create|delete|edit|patch|replace|scale|set|drain|cordon|cp|run|debug|rollout restart|rollout undo",
 		"", "--dry-run", whyInfra,
 	},
+	{"kubectl", "exec", "", "", "runs a command in a pod, which the guard cannot see; ask the user to run it"},
 	{"helm", "install|upgrade|uninstall|rollback|delete|del|un", "", "--dry-run", whyInfra},
 	{"helmfile", "apply|sync|destroy", "", "", whyInfra},
 	{"argocd", "app sync|app delete|app rollback|app set", "", "", whyInfra},

@@ -257,6 +257,10 @@ func (c *checker) gitSub(dir, sub string, a []word) error {
 		return gitConfig(a)
 	case sub == "add":
 		return c.gitAdd(dir, a)
+	case sub == "credential" && len(ops) > 0 && ops[0].s == "fill", strings.HasPrefix(sub, "credential-") && len(ops) > 0 && ops[0].s == "get":
+		// fill and a helper's get print the stored password, which gh auth
+		// setup-git makes the gh token (gitcredentials(7)).
+		return deny(famSecrets, "git %s %s %s; use gh commands, which the guard checks", sub, ops[0].s, ghToken)
 	case sub == "rm" && flag(a, "r", "") && !hasWord(a, "--cached") && slices.ContainsFunc(ops, agentDir):
 		return deny(famSelf, "git rm -r of a .claude or .codex folder deletes the settings that run the guard; ask the user to change it")
 	}

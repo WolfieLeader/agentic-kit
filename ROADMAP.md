@@ -80,15 +80,9 @@ Open: Tailwind class order and browser-compatibility lint, which ship today as a
 
 ### TypeScript kit as one package
 
-Next: a project installs the TypeScript kit as one package and extends it, and `kit sync` stops writing the project's TypeScript files. The tools allow it: oxlint 1.98 reads an `oxlint.config.ts` that extends configs imported from a package and loads plugins by package name (its `configuration_schema.json`), oxfmt 0.83 reads an `oxfmt.config.ts`, and a tsconfig extends a package path.
+Next: a project installs the TypeScript kit as one package and extends it, and `kit sync` stops writing the project's TypeScript files. The installed tools allow it: oxlint 1.98 reads an `oxlint.config.ts` that extends configs imported from a package and loads plugins by package name (its `configuration_schema.json`), oxfmt 0.83 reads an `oxfmt.config.ts`, and a tsconfig extends a package path. For the HTML and CSS kit, stylelint 18.2 extends a package or a config object, and html-validate 11.29 extends shareable configs.
 
-The package, from `kits/typescript`:
-
-- The oxlint plugin: the kit's own rules in TypeScript, one file per rule, each with a test of code it must flag and code it must pass.
-- A config per layer (base, Node, Workers, Effect, React, and each role), every rule on or off with its reason in the source.
-- The tsconfig bases and the oxfmt settings.
-
-A project's whole setup:
+A project's whole lint setup:
 
 ```ts
 // oxlint.config.ts
@@ -98,25 +92,36 @@ import { node, service } from "@agentic-kit/typescript/oxlint";
 export default defineConfig({ extends: [node, service] });
 ```
 
-`kit check` runs the tools as it does now. The package name waits on where it is published (below).
+The package name waits on where it is published (below). `kit check` keeps running the tools, and keeps its checks of pins, refused tools and pnpm's settings.
 
-Rules to add, each decided before it is ported, and none that fits only one project:
+What moves where:
 
-- A fetch has a deadline.
-- No real-time waits in tests, and no test that cannot fail.
-- Secrets are compared in constant time, and read from the environment only in the configuration module.
-- No RegExp built from input, no raw SQL built from input, and only safe redirects.
-- Logs are structured, and no secret reaches output.
-- No module-level state.
-- Effect: one pipe style, and errors in the error channel.
-- Drizzle: an update or delete has a where clause.
+| Today in `kits/typescript` | In the package |
+| --- | --- |
+| `rules/*.yaml`, `picks.yaml` and the lint part of `layers/*.yaml` | One oxlint config per layer, in TypeScript: every rule on or off with its reason next to it, and the picks' bans |
+| `oxlint-plugin.mjs` (3 rules) | The oxlint plugin in TypeScript: one file per rule, each with a test of code it must flag and code it must pass |
+| The compiler options in `layers/*.yaml`, and `local-time.d.ts` | One tsconfig per layer to extend, and the local-time types |
+| The formatter settings in `layers/*.yaml` | The oxfmt settings, for `oxfmt.config.ts` |
+| `TestRulesComplete`, `TestEffectDiagnosticsComplete`, `TestSamples` (Go) | The package's own tests: a tool bump fails until each new rule is decided, and each rule's samples pass |
+| `render.go` and `kit sync` for TypeScript | Removed |
+| The project's exceptions in `agentic-kit.yaml` | The project's own config, through a helper of the package that requires the reason |
+| `toolchain.yaml` | Stays in the kit: `kit check` holds the pins, the refused tools and pnpm's settings, and checks the package is at the kit's version |
 
-The decisions text files of [#93](https://github.com/WolfieLeader/agentic-kit/pull/93) are not needed once each reason lives in the config's source. The HTML and CSS kit follows the same way.
+The work, in order:
+
+1. The plugin: port the 3 rules to TypeScript with their tests, and run the package's type check, lint and tests in CI.
+2. Add rules to the plugin, each decided before it is ported, and none that fits only one project: a fetch has a deadline; no real-time waits in tests, and no test that cannot fail; secrets are compared in constant time, and read from the environment only in the configuration module; no RegExp or raw SQL built from input, and only safe redirects; logs are structured, and no secret reaches output; no module-level state; Effect's pipe style and its error channel; a Drizzle update or delete has a where clause.
+3. The configs per layer, the tsconfigs, the oxfmt settings and the completeness tests in the package.
+4. `kit check`: run oxlint and oxfmt with the project's own configs; check the package's version and that the configs and the tsconfig extend it; remove the TypeScript sync. Move the end-to-end tests to the new setup, the pnpm monorepo of [#93](https://github.com/WolfieLeader/agentic-kit/pull/93) included.
+5. The HTML and CSS kit the same way: stylelint and html-validate configs in the package, and the oxfmt settings shared with TypeScript.
+6. The TypeScript and HTML and CSS READMEs: how to install, extend and take an exception.
+
+The decisions text files of #93 are not needed: each reason lives in the config's source.
 
 Open:
 
 - Publish to npm under a scope the owner owns, or install from GitHub (pnpm installs from git subdirectories; the exact syntax is still to confirm).
-- A rule a project turns off in its own config: leave it to review, or flag it in `kit check`.
+- A rule a project turns off without the helper: leave it to review, or flag it in `kit check`.
 - Whether golangci-lint can extend a shared configuration, so the Go kit could work the same way.
 
 ## Picks

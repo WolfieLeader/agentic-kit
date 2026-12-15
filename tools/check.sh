@@ -25,6 +25,16 @@ if [ "${1:-}" = installed ]; then
 		[ "$name" = delve ] && bin=dlv
 		[ "$name" = ripgrep ] && bin=rg
 		[ "$name" = typos-cli ] && bin=typos
+		[ "$name" = opentofu ] && bin=tofu
+
+		# A TFLint ruleset is a plugin: it runs only under TFLint, and answers nothing.
+		case "$name" in
+		tflint-ruleset-*)
+			command -v "$bin" >/dev/null 2>&1 || fail "$bin is not installed"
+			[ -z "${2:-}" ] || [ "$(command -v "$bin")" = "$2/$bin" ] || fail "$bin runs from $(command -v "$bin"), not from $2"
+			continue
+			;;
+		esac
 
 		# Most tools answer --version; go answers version.
 		if ! "$bin" --version >/dev/null 2>&1 && ! "$bin" version >/dev/null 2>&1; then
@@ -75,8 +85,14 @@ for tool in node pnpm; do
 		fail "tools.tsv does not pin $tool $want, which kits/typescript/toolchain.yaml pins"
 done
 
-squawk_ver="$(rows | awk -F "$tab" '$1 == "squawk" { print $2 }' | sort -u)"
-grep -q "squawk/releases/download/$squawk_ver/" "$here/macos.sh" ||
-	fail "macos.sh does not pin squawk $squawk_ver, which tools.tsv pins"
+# macos.sh installs each direct tool at the release tools.tsv pins, once per architecture.
+direct="$(sed -n 's/^# direct: \(.*\)$/\1/p' "$here/Brewfile")"
+while read -r name; do
+	version="$(rows | awk -F "$tab" -v n="$name" '$1 == n { print $2 }' | sort -u)"
+	found="$(grep -c "^	direct $name $version " "$here/macos.sh" || true)"
+	[ "$found" = 2 ] || fail "macos.sh installs $name $version $found times, want 2: once per architecture"
+done <<EOF
+$direct
+EOF
 
 exit "$bad"

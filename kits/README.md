@@ -4,7 +4,7 @@ A kit is what an agent needs to write one language well, and what a person needs
 
 | Kit | State |
 | --- | --- |
-| [Go](go/README.md) | linters, stack, profiles, fixtures, sync, check, fix and hooks |
+| [Go](go/README.md) | linters, stack, profiles, fixtures, sync, check (test lanes, leaks, layout, dead code), audit (release age), fix, hooks and a route template |
 | [Kubernetes](kubernetes/README.md) | kubeconform, kube-linter, Pod Security Standards, own checks, fixtures and check |
 | [GitHub Actions](github-actions/README.md) | every zizmor audit and actionlint check decided, picks, fixtures, check and audit |
 | [Terraform](terraform/README.md) | every TFLint rule decided (4 rulesets), the kit's own checks, fixtures, sync, check (fmt, TFLint, validate) and audit (init) |

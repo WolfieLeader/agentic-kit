@@ -107,14 +107,9 @@ func (c *checker) workflowAuditOnline(ctx context.Context) error {
 		return inapplicable("the repository has no workflow, GitHub action or Dependabot configuration")
 	}
 
-	token := cmp.Or(os.Getenv("GH_TOKEN"), os.Getenv("GITHUB_TOKEN"))
-	if token == "" {
-		said, err := output(ctx, c.repo, "gh", "auth", "token")
-		if err != nil {
-			return errors.New("zizmor's online audits need a GitHub token: set GH_TOKEN, or log in with gh auth login")
-		}
-
-		token = strings.TrimSpace(said)
+	token, err := c.githubToken(ctx)
+	if err != nil {
+		return fmt.Errorf("zizmor's online audits %w", err)
 	}
 
 	k, p, err := c.actionsProject()
@@ -123,6 +118,21 @@ func (c *checker) workflowAuditOnline(ctx context.Context) error {
 	}
 
 	return findingsError(k.Audit(ctx, c.runner(), p, files, true, []string{"GH_TOKEN=" + token}))
+}
+
+// githubToken is the token the steps that ask the GitHub API send: GH_TOKEN,
+// GITHUB_TOKEN, or the one gh is logged in with.
+func (c *checker) githubToken(ctx context.Context) (string, error) {
+	if token := cmp.Or(os.Getenv("GH_TOKEN"), os.Getenv("GITHUB_TOKEN")); token != "" {
+		return token, nil
+	}
+
+	said, err := output(ctx, c.repo, "gh", "auth", "token")
+	if err != nil {
+		return "", errors.New("need a GitHub token: set GH_TOKEN, or log in with gh auth login")
+	}
+
+	return strings.TrimSpace(said), nil
 }
 
 // workflowChecks runs the GitHub Actions kit's own checks: a timeout on

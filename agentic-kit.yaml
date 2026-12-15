@@ -12,3 +12,11 @@ go:
     - linter: nilnil
       path: ^kits/go/analyzers/internal/typeutil/typeutil\.go$
       why: go/analysis requires Analyzer.Run to return (nil, nil) when Analyzer.ResultType is nil; returning a non-nil result fails analysis.Validate.
+harness:
+  # The kit checks itself: a change to its checks, guard or harness is read by the owner.
+  critical:
+    - cmd/kit/**
+    - guard/**
+    - harness/**
+    - kits/**
+    - tools/**

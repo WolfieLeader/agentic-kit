@@ -26,17 +26,13 @@ var (
 )
 
 // hookRuns says what each hook runs: fast checks before a commit, message and
-// branch checks on commit-msg, protected-branch + clean-tree + full checks
-// before a push, and an install of the kit the agent hooks run after git
-// changes the tree, which may change the kit's version.
+// branch checks on commit-msg, and protected-branch + clean-tree + full checks
+// before a push.
 func hookRuns() map[string]string {
 	return map[string]string{
-		"pre-commit":    "check -fast",
-		"commit-msg":    `hook-commit-msg "$1"`,
-		"pre-push":      `hook-pre-push "$2"`,
-		"post-checkout": "hook-install",
-		"post-merge":    "hook-install",
-		"post-rewrite":  "hook-install",
+		"pre-commit": "check -fast",
+		"commit-msg": `hook-commit-msg "$1"`,
+		"pre-push":   `hook-pre-push "$2"`,
 	}
 }
 
@@ -73,11 +69,8 @@ func hooks(ctx context.Context, dir string, out io.Writer) error {
 	}
 
 	problems = append(problems, root.Close())
-	if err = errors.Join(problems...); err != nil {
-		return err
-	}
 
-	return hookInstall(ctx, dir, out)
+	return errors.Join(problems...)
 }
 
 // hookCommitMsg enforces commit hygiene: no direct commits on main/master,

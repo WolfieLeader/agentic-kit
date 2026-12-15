@@ -524,11 +524,11 @@ func (c *checker) topFile(names ...string) string {
 }
 
 func (c *checker) synced(ctx context.Context) error {
-	return sync(ctx, c.module, true, io.Discard)
+	return sync(c.module, true, io.Discard)
 }
 
 func (c *checker) syncConfig(ctx context.Context) error {
-	return sync(ctx, c.module, false, io.Discard)
+	return sync(c.module, false, io.Discard)
 }
 
 // modules finds the Go modules of the repository that no run of the checks

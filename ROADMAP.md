@@ -4,7 +4,7 @@ agentic-kit gives coding agents what they need to build a project to a high stan
 
 ## How it is built
 
-- **Shared core first, then kits in parallel.** The list below is a map, not a promise to build everything at once. What every kit uses lands first and alone: one `kit` binary, the language-neutral steps, the agent guard and the agent harness. After it, kits are built side by side, each in its own folder, and each is finished, tested and useful before it is marked done.
+- **Shared core first, then kits in parallel.** The list below is a map, not a promise to build everything at once. What every kit uses lands first and alone: one `kit` binary, the language-neutral steps and the agent guard. After it, kits are built side by side, each in its own folder, and each is finished, tested and useful before it is marked done.
 - **Atlas first.** An [atlas](atlases/README.md) records what public projects and companies do, with sources. A [kit](kits/README.md) makes decisions and cites the atlas for each one. No kit is written before its atlas.
 - **Newest release only.** A kit targets the newest stable release of its language, runtime and frameworks, and uses everything that release has. Older releases are not supported. A release candidate is used only where the owner names it, and the picks below say where: Drizzle ORM 1.0.0-rc.6, and tsrs for a project that opts in.
 - **Opinionated.** One pick per job: a library, a tool, a way to do it. What the pick replaces is banned, and the ban's message names the pick. An agent with two ways to do something uses both. Where the pick depends on what a project runs, the project chooses one, and the other is banned. An exception to one pick per job is named in the picks table with its reason; the only one is Effect Schema next to Zod in the Effect style.
@@ -157,7 +157,7 @@ Now, in parallel (research only, so nothing conflicts):
 
 Now, alone (every kit builds on it):
 
-6. Shared core: one Go module and one `kit` binary (the analyzers and the guard fold in); the language-neutral steps run without a `go.mod`; `kit check` stays offline and gives the same answer every run, and `kit audit` runs what asks the network (vulnerability and licence databases, online workflow audits), so `govulncheck` moves there from `kit check`, and `osv-scanner` and zizmor's online audits join it; `kit sync` writes the agent harness (settings, hooks, MCP servers, `AGENTS.md`), a CI workflow and branch rules; pinned tools are checked by version on every platform.
+6. Shared core: one Go module and one `kit` binary (the analyzers and the guard fold in); the language-neutral steps run without a `go.mod`; `kit check` stays offline and gives the same answer every run, and `kit audit` runs what asks the network (vulnerability and licence databases, online workflow audits), so `govulncheck` moves there from `kit check`, and `osv-scanner` and zizmor's online audits join it; pinned tools are checked by version on every platform.
 
 Then, in parallel, each after its atlas:
 
@@ -189,7 +189,6 @@ Nothing on this page is dropped. The order only says what is built first.
 | [Agent guard (`agent-guard`)](guard/README.md) | done |
 | [External skills catalog](skills/README.md) | done |
 | Shared core: one Go module, one [`kit`](cmd/kit) that runs with or without a `go.mod`, `kit audit` for the network checks | done |
-| Shared core: `kit sync` writes the [agent harness](harness/README.md), a CI workflow and branch rules | done |
 | Atlases: TypeScript, Docker, Kubernetes, Terraform, GitHub Actions, HTML and CSS, picks | done |
 | [Docker kit](kits/docker/README.md) | done |
 | [SQL atlas](atlases/sql/README.md), with the owner's open questions (the migration runner first) | done |

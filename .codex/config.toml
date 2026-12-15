@@ -1,5 +1,3 @@
-# Written by kit sync from agentic-kit.yaml. Do not edit: change agentic-kit.yaml and run `go tool kit sync`.
-
 # The guard checks shell commands. Codex has no onFailure: a hook that
 # fails or times out lets the command run.
 [[hooks.PreToolUse]]
@@ -7,21 +5,13 @@ matcher = "^Bash$"
 
 [[hooks.PreToolUse.hooks]]
 type = "command"
-command = "kit=\"$(git rev-parse --path-format=absolute --git-common-dir 2>/dev/null)/agentic-kit/bin/kit\"; [ -x \"$kit\" ] || { echo \"agentic-kit: the kit the hooks run is not installed in this clone: run go tool kit hooks\" >&2; exit 2; }; exec \"$kit\" guard"
+command = "go tool agent-guard"
 timeout = 10
-
-# kit check -fast on a changed tree, handed back once.
-[[hooks.Stop]]
-
-[[hooks.Stop.hooks]]
-type = "command"
-command = "kit=\"$(git rev-parse --path-format=absolute --git-common-dir 2>/dev/null)/agentic-kit/bin/kit\"; [ -x \"$kit\" ] || { echo \"agentic-kit: the kit the hooks run is not installed in this clone: run go tool kit hooks\" >&2; exit 1; }; exec \"$kit\" hook-stop"
-timeout = 120
 
 [mcp_servers.gopls]
 command = "go"
 args = ["run", "golang.org/x/tools/gopls@v0.25.0", "mcp"]
-# The decided tools only: a tool the server adds stays off until the kit decides it.
+# The listed tools only: a tool the server adds stays off until it is listed here.
 enabled_tools = ["go_diagnostics", "go_file_context", "go_package_api", "go_rename_symbol", "go_search", "go_symbol_references", "go_workspace"]
 # Ask before a tool the server does not mark read-only.
 default_tools_approval_mode = "writes"

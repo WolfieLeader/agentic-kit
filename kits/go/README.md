@@ -87,9 +87,15 @@ The roles differ in a few rules: a command may print and may use the local time 
    ```
 
 3. Run `go tool kit sync`. It writes `.golangci.yml`, which golangci-lint finds on its own. Commit both files.
-4. Run `go tool kit hooks` once in each clone. It writes three git hooks: `pre-commit` (`kit check -fast`), `commit-msg` (refuses commits on `main`/`master`, enforces Conventional Commits and accepts `fixup!`, `squash!` and `amend!` subjects on top of one, ignores the diff `git commit -v` adds, and blocks AI attribution trailers), and `pre-push` (refuses pushes to `main`/`master` and pushes of commits `HEAD` does not hold, requires a clean tracked tree, refuses [private names](../../harness/README.md#private-names-before-a-push), runs `kit check`).
+4. Run `go tool kit hooks` once in each clone. It writes three git hooks: `pre-commit` (`kit check -fast`), `commit-msg` (refuses commits on `main`/`master`, enforces Conventional Commits and accepts `fixup!`, `squash!` and `amend!` subjects on top of one, ignores the diff `git commit -v` adds, and blocks AI attribution trailers), and `pre-push` (refuses pushes to `main`/`master` and pushes of commits `HEAD` does not hold, requires a clean tracked tree, refuses [private names](#private-names-before-a-push), runs `kit check`).
 5. Run `go tool kit verify-binary <path>` in release workflows to verify Go `1.27.x`, `CGO_ENABLED=0`, `-trimpath`, no `-race`, and clean VCS state via `debug/buildinfo`.
 6. Run `go tool kit check` in CI, in the folder of `go.mod`, with the [tools](../../tools/README.md) installed and the whole history fetched (`fetch-depth: 0` in `actions/checkout`), which the secret scan reads.
+
+### Private names before a push
+
+The `pre-push` hook scans what the push sends that no remote has yet (`git log -p HEAD --not --remotes`): author and committer names and emails, commit messages, added lines and new paths. Removed lines are left out. The terms live in `.git/info/private-terms`, one regular expression per line, matched in any letter case. Git never tracks that folder, and every worktree of the clone shares it. A failure names the commit, the file and line, and the line of the terms file, never the term.
+
+With no terms file, the push fails when it goes to a repository anyone can read. For GitHub the hook asks [`GET /repos/{owner}/{repo}`](https://docs.github.com/en/rest/repos/repos#get-a-repository) without credentials: `200` with `"private": false` is public, and `404` means a stranger cannot see it. A local remote is private. Another host, or an answer it cannot read, counts as public. An empty file says the repository has no private names.
 
 ### One command for every check
 

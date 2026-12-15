@@ -13,18 +13,13 @@ import (
 	"github.com/WolfieLeader/agentic-kit/kits/internal/step"
 )
 
-// testZone is the local time zone the tests run in: 12:45 or 13:45 ahead of
-// UTC, so a test that reads local time as UTC, or as whole hours, fails on
-// every machine and not only on one abroad.
-const testZone = "Pacific/Chatham"
-
 // testTimeout bounds each test binary, unless the project names another
 // duration under test-timeout. Without it go test waits its default 10
 // minutes for a test that hangs (`go help testflag`), and then prints a
 // goroutine dump in place of the failure.
 const testTimeout = "2m"
 
-// tests runs the tests in testZone with the race detector, then every
+// tests runs the tests in step.TestZone with the race detector, then every
 // benchmark once, so a benchmark that no longer runs fails too. It fails a
 // package whose tests did not run: one with test files in which no test,
 // example, fuzz target or benchmark ran, and one whose TestMain returned
@@ -53,7 +48,7 @@ func (c *checker) tests(ctx context.Context) error {
 		timeout = "-timeout=" + project.TestTimeout.Duration
 	}
 
-	env := "env TZ=" + testZone
+	env := "env TZ=" + step.TestZone
 	stdout, stderr, err := step.Execute(ctx, c.Module, "", nil, "go", "test", "-json", "-race", "-count=1", "-shuffle=on", timeout, "-exec", env, "./...")
 	unit := readTests(stdout, skips)
 

@@ -17,10 +17,17 @@ import (
 	"slices"
 	"strings"
 	"time"
+
+	"go.yaml.in/yaml/v4"
 )
 
 // ProjectFile is the file a project describes its use of the kits in.
 const ProjectFile = "agentic-kit.yaml"
+
+// TestZone is the local time zone the tests run in: 12:45 or 13:45 ahead of
+// UTC, so a test that reads local time as UTC, or as whole hours, fails on
+// every machine and not only on one abroad.
+const TestZone = "Pacific/Chatham"
 
 // Repo is the repository one run of kit reads.
 type Repo struct {
@@ -233,6 +240,22 @@ func (r *Repo) ReadModule(name string) ([]byte, error) {
 	}
 
 	return data, root.Close()
+}
+
+// Sections reads the module's project file and the names of the sections it
+// holds. kit has checked the file before any step runs.
+func (r *Repo) Sections() ([]byte, []string, error) {
+	data, err := r.ReadModule(ProjectFile)
+	if err != nil {
+		return nil, nil, err
+	}
+
+	var top map[string]yaml.Node
+	if err = yaml.Unmarshal(data, &top); err != nil {
+		return nil, nil, fmt.Errorf("parse %s: %w", ProjectFile, err)
+	}
+
+	return data, slices.Sorted(maps.Keys(top)), nil
 }
 
 // A Judge returns the problem with each line of a file, by index, that holds a

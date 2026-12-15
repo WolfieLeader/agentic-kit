@@ -20,10 +20,12 @@ import (
 	"github.com/WolfieLeader/agentic-kit/kits/docker"
 	actions "github.com/WolfieLeader/agentic-kit/kits/github-actions"
 	kit "github.com/WolfieLeader/agentic-kit/kits/go"
+	hc "github.com/WolfieLeader/agentic-kit/kits/html-css"
 	"github.com/WolfieLeader/agentic-kit/kits/internal/step"
 	"github.com/WolfieLeader/agentic-kit/kits/kubernetes"
 	sqlkit "github.com/WolfieLeader/agentic-kit/kits/sql"
 	"github.com/WolfieLeader/agentic-kit/kits/terraform"
+	ts "github.com/WolfieLeader/agentic-kit/kits/typescript"
 	"go.yaml.in/yaml/v4"
 )
 
@@ -51,14 +53,14 @@ func steps() []kitStep {
 		{"test files", true, goOnly((*checker).testFiles)},
 		{"architecture", true, goOnly((*checker).architecture)},
 		{"deadcode", false, goOnly((*checker).deadCode)},
-		{"typescript toolchain", true, tsOnly((*checker).tsToolchain)},
-		{"oxfmt", true, tsOnly((*checker).oxfmt)},
-		{"oxlint", true, tsOnly((*checker).oxlint)},
-		{"type check", true, tsOnly((*checker).typeCheck)},
-		{"html-css toolchain", true, htmlOnly((*checker).htmlToolchain)},
-		{"html-css format", true, htmlOnly((*checker).htmlFormat)},
-		{"stylelint", true, htmlOnly((*checker).stylelint)},
-		{"html-validate", true, htmlOnly((*checker).htmlValidate)},
+		{"typescript toolchain", true, repoStep(ts.CheckToolchain)},
+		{"oxfmt", true, repoStep(ts.Oxfmt)},
+		{"oxlint", true, repoStep(ts.Oxlint)},
+		{"type check", true, repoStep(ts.TypeCheck)},
+		{"html-css toolchain", true, repoStep(hc.CheckToolchain)},
+		{"html-css format", true, repoStep(hc.Format)},
+		{"stylelint", true, repoStep(hc.Stylelint)},
+		{"html-validate", true, repoStep(hc.HTMLValidate)},
 		{"gitleaks", true, (*checker).secrets},
 		{"typos", true, (*checker).spelling},
 		{"lychee", true, (*checker).links},
@@ -85,7 +87,7 @@ func steps() []kitStep {
 		{"go mod tidy", false, goOnly((*checker).tidy)},
 		{"go generate", false, goOnly((*checker).generated)},
 		{"go test", false, goOnly((*checker).tests)},
-		{"vitest", false, tsOnly((*checker).vitest)},
+		{"vitest", false, repoStep(ts.Vitest)},
 	}
 }
 
@@ -107,9 +109,9 @@ func fixSteps() []kitStep {
 	return []kitStep{
 		{"kit sync", true, (*checker).syncConfig},
 		{"golangci-lint", true, goOnly((*checker).lintFix)},
-		{"oxlint", true, tsOnly((*checker).oxlintFix)},
-		{"oxfmt", true, tsOnly((*checker).oxfmtFix)},
-		{"html-css format", true, htmlOnly((*checker).htmlFormatFix)},
+		{"oxlint", true, repoStep(ts.OxlintFix)},
+		{"oxfmt", true, repoStep(ts.OxfmtFix)},
+		{"html-css format", true, repoStep(hc.FormatFix)},
 		{"shfmt", true, (*checker).shellFix},
 		{"buf", true, (*checker).protosFix},
 		{"drizzle", true, repoStep(sqlkit.FixDrizzle)},

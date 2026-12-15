@@ -49,6 +49,7 @@ import (
 	hc "github.com/WolfieLeader/agentic-kit/kits/html-css"
 	"github.com/WolfieLeader/agentic-kit/kits/internal/step"
 	"github.com/WolfieLeader/agentic-kit/kits/terraform"
+	ts "github.com/WolfieLeader/agentic-kit/kits/typescript"
 )
 
 const usage = "usage: kit sync [-check] | kit check [-fast] [-quiet] | kit audit [-quiet] | kit fix | kit hooks | kit verify-binary [-allow-cgo] [-allow-dirty] <binary>"
@@ -145,7 +146,7 @@ func sync(dir string, check bool, out io.Writer) error {
 // syncKits renders the configuration of each kit the project uses and
 // writes it, or with check compares it with the one in the folder.
 func syncKits(root *os.Root, check bool, out io.Writer) error {
-	_, keys, err := projectFile(root)
+	data, keys, err := projectFile(root)
 	if err != nil {
 		return err
 	}
@@ -161,11 +162,18 @@ func syncKits(root *os.Root, check bool, out io.Writer) error {
 	}
 
 	if typescript {
-		err = errors.Join(err, syncTypeScript(root, check, out))
+		// The HTML and CSS kit adds Tailwind class sorting and its generated
+		// files to oxfmt's one configuration.
+		html, parseErr := hc.ParseSection(data)
+		if parseErr != nil {
+			return errors.Join(err, parseErr)
+		}
+
+		err = errors.Join(err, ts.Sync(root, check, out, html.FormatOptions(), html.Generated))
 	}
 
 	if htmlCSS {
-		err = errors.Join(err, syncHTMLCSS(root, typescript, check, out))
+		err = errors.Join(err, hc.Sync(root, typescript, check, out))
 	}
 
 	return err

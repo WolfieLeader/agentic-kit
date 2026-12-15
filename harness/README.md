@@ -82,10 +82,6 @@ harness:
 
 `pnpm` names folders, from the top of the repository, where the `Check` job runs `pnpm install --frozen-lockfile` before `kit check`. The top itself is installed without asking when the project uses the TypeScript or HTML and CSS kit, whose checks run the npm tools its lockfile pins. `deny` and `ask` only tighten. Each `allow` loosens the kit, so it says why. Claude Code merges these lists with a person's own settings, so a person's `.claude/settings.local.json` still adds to them. A rule the project writes straight into `.claude/settings.json`, after the kit's, stays too, with no reason asked.
 
-## Codex skills
-
-Codex reads `.agents/skills` and follows a link to a folder ([skills](https://developers.openai.com/codex/skills)). A project with skills for both agents keeps them in `.claude/skills` and links each one, or the whole folder, from `.agents/skills`. The `skill mirror` step of `kit check` fails, in any folder with both, when a skill is in one and not the other, when a copy differs, or when a link leads nowhere.
-
 ## Private names before a push
 
 The `pre-push` hook scans what the push sends that no remote has yet (`git log -p HEAD --not --remotes`): author and committer names and emails, commit messages, added lines and new paths. Removed lines are left out. The terms live in `.git/info/private-terms`, one regular expression per line, matched in any letter case. Git never tracks that folder, and every worktree of the clone shares it. A failure names the commit, the file and line, and the line of the terms file, never the term.

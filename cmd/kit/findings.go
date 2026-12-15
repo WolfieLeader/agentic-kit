@@ -77,6 +77,9 @@ var (
 	trailerLine    = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9-]*:`)
 )
 
+// kebabCase is a finding class name: lowercase words joined by hyphens.
+var kebabCase = regexp.MustCompile(`^[a-z0-9]+(-[a-z0-9]+)*$`)
+
 // validateFindings checks the Finding: trailers of a commit message: each
 // sits in the last paragraph, which holds trailers alone, so git reads it as
 // one, and names a class from the list.
@@ -155,7 +158,7 @@ func projectFindingClasses(dir string) ([]findingClass, error) {
 	}
 
 	for _, name := range slices.Sorted(maps.Keys(file.Findings)) {
-		if !skillNamePattern.MatchString(name) || slices.ContainsFunc(classes, func(c findingClass) bool { return c.name == name }) {
+		if !kebabCase.MatchString(name) || slices.ContainsFunc(classes, func(c findingClass) bool { return c.name == name }) {
 			return nil, fmt.Errorf("%s: findings: %q must be a new class in kebab-case", kit.ProjectFile, name)
 		}
 

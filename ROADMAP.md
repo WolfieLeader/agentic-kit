@@ -149,7 +149,7 @@ Done:
 3. Kit sync for Go: a project's own exceptions, and a drift check.
 4. Check entrypoint and git hooks, with the dependency scan, the secret scan, the build-file linters and a spelling check over every file.
 
-Also done: the agent guard, the Go custom analyzers, and the external skills catalog with its `SKILL.md` validator.
+Also done: the agent guard, the Go custom analyzers, and the external skills catalog.
 
 Now, in parallel (research only, so nothing conflicts):
 
@@ -187,7 +187,7 @@ Nothing on this page is dropped. The order only says what is built first.
 | [Tools for agents](tools/README.md) | done |
 | [Kit sync, check, fix, hooks and binary verification for Go](kits/go/README.md#use-the-kit-in-a-project) | done |
 | [Agent guard (`agent-guard`)](guard/README.md) | done |
-| [External skills catalog and `SKILL.md` validator](skills/README.md) | done |
+| [External skills catalog](skills/README.md) | done |
 | Shared core: one Go module, one [`kit`](cmd/kit) that runs with or without a `go.mod`, `kit audit` for the network checks | done |
 | Shared core: `kit sync` writes the [agent harness](harness/README.md), a CI workflow and branch rules | done |
 | Atlases: TypeScript, Docker, Kubernetes, Terraform, GitHub Actions, HTML and CSS, picks | done |

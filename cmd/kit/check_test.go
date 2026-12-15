@@ -32,7 +32,6 @@ func passing() map[string]string {
 		"evals/results/run.json":         sampleResult,
 		"evals/results/run.answers.json": sampleAnswers,
 		".rumdl.toml":                    "[global]\ndisable = [\"MD013\"]\n",
-		"skills/demo/SKILL.md":           "---\nname: demo\ndescription: Example skill.\n---\n\n# Demo\n\nBody.\n",
 		".github/workflows/ci.yml": "name: CI\n\non:\n  pull_request:\n\npermissions:\n  contents: read\n\n" +
 			"concurrency:\n  group: ${{ github.workflow }}-${{ github.ref }}\n  cancel-in-progress: true\n\njobs:\n  test:\n    name: Test\n" +
 			"    runs-on: ubuntu-24.04\n    timeout-minutes: 10\n    steps:\n      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1\n" +
@@ -214,17 +213,6 @@ func TestCheckPasses(t *testing.T) {
 
 	dir := repository(t, ".", passing())
 
-	// A skill Claude Code and Codex both read, for the skill mirror step.
-	write(t, dir, ".claude/skills/both/SKILL.md", "---\nname: both\ndescription: Example skill for both agents.\n---\n\n# Both\n\nBody.\n")
-
-	if err := os.MkdirAll(filepath.Join(dir, ".agents", "skills"), 0o750); err != nil {
-		t.Fatal(err)
-	}
-
-	if err := os.Symlink("../../.claude/skills/both", filepath.Join(dir, ".agents", "skills", "both")); err != nil {
-		t.Fatal(err)
-	}
-
 	var out bytes.Buffer
 	if err := run(t.Context(), []string{"check", "-fast"}, dir, &out); err != nil {
 		t.Fatalf("kit check -fast: %v\n%s", err, out.String())
@@ -279,10 +267,6 @@ func TestCheckFindsOneDefectPerTool(t *testing.T) {
 		{"checkmake", "Makefile", "all: test\n\nclean:\n\tgo clean\n\ntest:\n\tgo test ./...\n"},
 		{"lychee", "README.md", "# app\n\nSee [missing](file:///no-such-file.md).\n"},
 		{"rumdl", "README.md", "# app\n\n### Skipped heading level\n"},
-		{"skills", "skills/demo/SKILL.md", "---\nname: wrong-name\ndescription: Example skill.\n---\n\n# Demo\n\nBody.\n"},
-		{"skills", "skills/demo/SKILL.md", "---\nname: demo\ndescription: Example skill.\nallowed-tools: Bash\n---\n\n# Demo\n\nBody.\n"},
-		{"hidden text", "skills/demo/SKILL.md", "---\nname: demo\ndescription: Example skill.\n---\n\n# Demo\n\nBody.\U000E0041\n"},
-		{"hidden text", "AGENTS.md", "# Agents\n\nRun the tests.\u200b\n"},
 		{"squawk", "migrations/002_idx.sql", "-- +goose Up\nCREATE INDEX idx_users_email ON users (email);\n"},
 		{"squawk", "migrations/002_revoke.sql", "-- +goose Up\nREVOKE SELECT ON users FROM app;\n"},
 		{"goose", "migrations/002_items.sql", "-- +goose Up\nCREATE TABLE IF NOT EXISTS items (id bigint PRIMARY KEY);\n\n-- +goose Down\nDROP TABLE items;\n"},
@@ -560,7 +544,7 @@ func TestCheckSkipsWhatIsNotThere(t *testing.T) {
 	files := passing()
 	for _, name := range []string{
 		".github/workflows/ci.yml", "build.sh", "Dockerfile", ".dockerignore", "Makefile",
-		"README.md", ".rumdl.toml", "skills/demo/SKILL.md", "evals/results/run.json", "evals/results/run.answers.json", "migrations/001_init.sql", "db/schema.ts", "sqlc.yaml", "proto/buf.yaml",
+		"README.md", ".rumdl.toml", "evals/results/run.json", "evals/results/run.answers.json", "migrations/001_init.sql", "db/schema.ts", "sqlc.yaml", "proto/buf.yaml",
 		"testdata/sample/go.mod",
 	} {
 		delete(files, name)
@@ -575,7 +559,7 @@ func TestCheckSkipsWhatIsNotThere(t *testing.T) {
 		t.Fatalf("kit check -fast: %v\n%s", err, out.String())
 	}
 
-	for _, step := range []string{"modules", "lychee", "rumdl", "skills", "eval results", "hidden text", "actionlint", "zizmor", "github actions", "shellcheck", "shfmt", "docker", "checkmake", "squawk", "goose", "drizzle", "migration history", "sqlc", "buf"} {
+	for _, step := range []string{"modules", "lychee", "rumdl", "eval results", "actionlint", "zizmor", "github actions", "shellcheck", "shfmt", "docker", "checkmake", "squawk", "goose", "drizzle", "migration history", "sqlc", "buf"} {
 		if !strings.Contains(out.String(), "skip  "+step+": ") {
 			t.Errorf("%s was not skipped:\n%s", step, out.String())
 		}
@@ -1250,7 +1234,7 @@ func TestFindingClassesAreKebabCaseAndDescribed(t *testing.T) {
 	t.Parallel()
 
 	for _, c := range findingClasses {
-		if !skillNamePattern.MatchString(c.name) || c.meaning == "" || !strings.HasSuffix(c.meaning, ".") {
+		if !kebabCase.MatchString(c.name) || c.meaning == "" || !strings.HasSuffix(c.meaning, ".") {
 			t.Errorf("finding class %q: want a kebab-case name and a one-sentence meaning, got %q", c.name, c.meaning)
 		}
 	}

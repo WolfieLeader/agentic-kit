@@ -1,0 +1,4 @@
+# flags: DL1000,ExposeInvalidFormat
+FROM registry.example.com/base:1.0@sha256:0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef
+EXPOSE 8080:80
+USER 65532:65532

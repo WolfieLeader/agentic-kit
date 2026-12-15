@@ -26,6 +26,14 @@ go:
     - test: ^TestTemplates$
       why: The SQL templates run PostgreSQL 18 and 19 in docker, which they do only with KIT_POSTGRES set, as the Kit workflow's SQL templates job sets it.
   new-releases:
+    - module: github.com/compose-spec/compose-go/v2
+      version: v2.18.0
+      published: 2026-12-10T20:00:07Z
+      why: The Docker kit reads Compose files with compose-go v2.18.0, the release its Compose checks were decided against.
+    - module: github.com/moby/buildkit
+      version: v0.35.2
+      published: 2026-12-10T14:36:24Z
+      why: The Docker kit runs BuildKit v0.35.2's Dockerfile checks, the release its decisions were made against.
     - module: golang.org/x/tools
       version: v0.54.0
       published: 2026-12-09T23:22:27Z

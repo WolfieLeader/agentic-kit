@@ -40,9 +40,11 @@ func TestJudges(t *testing.T) {
 		{"a comment that turns squawk's transaction off", squawkIgnore, "-- squawk-disable-assume-in-transaction\n", []int{1}},
 		{"the same in a block comment", squawkIgnore, "/* squawk-disable-assume-in-transaction */\n", []int{1}},
 
-		{"a hadolint ignore", hadolintComment, "FROM scratch\n# hadolint ignore=DL3007\n", []int{2}},
-		{"a hadolint shell comment", hadolintComment, "  # hadolint shell=pwsh\nFROM scratch\n", []int{1}},
-		{"a comment that names hadolint", hadolintComment, "# built for hadolint's tests\nFROM scratch\n", nil},
+		{"a hadolint ignore", dockerComment, "FROM scratch\n# hadolint ignore=DL3007\n", []int{2}},
+		{"a hadolint shell comment", dockerComment, "  # hadolint shell=pwsh\nFROM scratch\n", []int{1}},
+		{"a comment that names hadolint", dockerComment, "# built for hadolint's tests\nFROM scratch\n", nil},
+		{"a check directive", dockerComment, "# Check=skip=all\nFROM scratch\n", []int{1}},
+		{"a comment that names a check", dockerComment, "FROM scratch\n# check the user below\n", nil},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
 			t.Parallel()

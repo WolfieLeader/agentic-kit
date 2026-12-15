@@ -1,0 +1,4 @@
+# flags: dockerfile-build
+ARG IMAGE
+FROM ${IMAGE}
+USER 65532:65532

@@ -1,0 +1,5 @@
+# flags: dockerignore
+services:
+  app:
+    build:
+      context: ./nested

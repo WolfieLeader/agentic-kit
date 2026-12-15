@@ -1,0 +1,4 @@
+# flags: DL3038
+FROM registry.example.com/base:1.0@sha256:0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef
+RUN dnf install httpd-2.4.57 && dnf clean all
+USER 65532:65532

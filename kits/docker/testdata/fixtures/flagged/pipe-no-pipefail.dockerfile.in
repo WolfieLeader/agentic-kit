@@ -1,0 +1,4 @@
+# flags: DL4006
+FROM registry.example.com/base:1.0@sha256:0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef
+RUN wget -qO- https://example.com/app.tar.gz | tar -xz -C /opt
+USER 65532:65532

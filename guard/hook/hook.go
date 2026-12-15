@@ -1,5 +1,5 @@
-// Package hook runs the guard as a coding agent's hook: agent-guard and
-// kit guard are this package.
+// Package hook runs the guard as a coding agent's hook: agent-guard is
+// this package.
 //
 // As a Claude Code PreToolUse or PreSkillShellCommand hook, or a Codex
 // PreToolUse hook, it reads the hook's JSON payload on stdin:

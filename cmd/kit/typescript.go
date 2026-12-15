@@ -19,7 +19,6 @@ import (
 	"strconv"
 	"strings"
 
-	"github.com/WolfieLeader/agentic-kit/harness"
 	ts "github.com/WolfieLeader/agentic-kit/kits/typescript"
 	"go.yaml.in/yaml/v4"
 )
@@ -768,7 +767,7 @@ func syncMarked(root *os.Root, name, marker string, want []byte, check bool, out
 	case !bytes.HasPrefix(have, []byte(marker)):
 		return fmt.Errorf("%s was not written by kit sync: move what the project still needs into %s as exceptions, then remove it", name, ts.ProjectFile)
 	case check && !bytes.Equal(have, want):
-		return fmt.Errorf("%s is not what the kit renders from %s: run `kit sync` and review the change.\n%s", name, ts.ProjectFile, harness.Difference(have, want))
+		return fmt.Errorf("%s is not what the kit renders from %s: run `kit sync` and review the change.\n%s", name, ts.ProjectFile, difference(have, want))
 	case bytes.Equal(have, want):
 		return say(out, "%s is up to date\n", name)
 	}

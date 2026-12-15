@@ -43,7 +43,7 @@ func TestProjectFileTakesTheDockerSection(t *testing.T) {
 // wrote does not stop a run that starts no go command.
 func TestCheckRunsWithoutGoModule(t *testing.T) {
 	dir := repository(t, ".", map[string]string{
-		kit.ProjectFile: "findings:\n  slow-query: a query without an index on a hot path\n",
+		kit.ProjectFile: "docker: {}\n",
 		"run.sh":        "#!/bin/sh\nset -eu\n\nprintf '%s\\n' \"$1\"\n",
 	})
 

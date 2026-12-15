@@ -1,5 +1,4 @@
 {
-  "//": "Written by kit sync from agentic-kit.yaml. Do not edit: change agentic-kit.yaml and run `go tool kit sync`.",
   "name": "main",
   "target": "branch",
   "enforcement": "active",

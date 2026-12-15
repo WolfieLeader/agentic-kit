@@ -26,17 +26,13 @@ var (
 )
 
 // hookRuns says what each hook runs: fast checks before a commit, message and
-// branch checks on commit-msg, protected-branch + clean-tree + full checks
-// before a push, and an install of the kit the agent hooks run after git
-// changes the tree, which may change the kit's version.
+// branch checks on commit-msg, and protected-branch + clean-tree + full checks
+// before a push.
 func hookRuns() map[string]string {
 	return map[string]string{
-		"pre-commit":    "check -fast",
-		"commit-msg":    `hook-commit-msg "$1"`,
-		"pre-push":      `hook-pre-push "$2"`,
-		"post-checkout": "hook-install",
-		"post-merge":    "hook-install",
-		"post-rewrite":  "hook-install",
+		"pre-commit": "check -fast",
+		"commit-msg": `hook-commit-msg "$1"`,
+		"pre-push":   `hook-pre-push "$2"`,
 	}
 }
 
@@ -73,16 +69,12 @@ func hooks(ctx context.Context, dir string, out io.Writer) error {
 	}
 
 	problems = append(problems, root.Close())
-	if err = errors.Join(problems...); err != nil {
-		return err
-	}
 
-	return hookInstall(ctx, dir, out)
+	return errors.Join(problems...)
 }
 
 // hookCommitMsg enforces commit hygiene: no direct commits on main/master,
-// Conventional Commits header format, no AI attribution trailers, and
-// Finding: trailers that name a class from the list.
+// Conventional Commits header format, and no AI attribution trailers.
 func hookCommitMsg(ctx context.Context, dir, msgFile string) error {
 	if msgFile == "" {
 		return errors.New("usage: kit hook-commit-msg <commit-msg-file>")
@@ -100,12 +92,7 @@ func hookCommitMsg(ctx context.Context, dir, msgFile string) error {
 		return err
 	}
 
-	classes, err := projectFindingClasses(dir)
-	if err != nil {
-		return err
-	}
-
-	return validateCommitMessage(string(raw), classNames(classes))
+	return validateCommitMessage(string(raw))
 }
 
 func readCommitMessage(ctx context.Context, dir, msgFile string) ([]byte, error) {
@@ -133,7 +120,7 @@ func readCommitMessage(ctx context.Context, dir, msgFile string) ([]byte, error)
 	return nil, fmt.Errorf("read commit message file %s: not found", msgFile)
 }
 
-func validateCommitMessage(raw string, classes []string) error {
+func validateCommitMessage(raw string) error {
 	var bodyLines []string
 	for line := range strings.Lines(raw) {
 		trimmed := strings.TrimRight(line, "\r\n")
@@ -166,8 +153,6 @@ func validateCommitMessage(raw string, classes []string) error {
 	if commitAITrailer.MatchString(text) {
 		problems = append(problems, errors.New("AI attribution trailers are not allowed in commit messages"))
 	}
-
-	problems = append(problems, validateFindings(text, classes)...)
 
 	return errors.Join(problems...)
 }

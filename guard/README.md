@@ -107,7 +107,7 @@ The default branch is `main`, `master`, or the branch a remote's `HEAD` points a
 - Templates, which pass: `.example`, `.sample`, `.template`, `.dist`, `.tpl`.
 - Also `service-account*.json`, any file in a `.secrets` folder, and any file in an `.ssh` folder but `*.pub`, `*.conf`, those in `config.d` or `conf.d`, and these: `config`, `known_hosts`, `known_hosts.old`, `authorized_keys`, `authorized_keys2`, `allowed_signers`.
 
-Names match case-insensitively, after `~`, `$HOME`, and symlinks resolve. `guard.Secrets()` gives these lists to other code: `kit sync` turns them into Claude Code `Read` deny rules ([harness](../harness/README.md)).
+Names match case-insensitively, after `~`, `$HOME`, and symlinks resolve.
 
 ## How it reads a command
 

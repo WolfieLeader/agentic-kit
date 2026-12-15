@@ -50,37 +50,6 @@ var (
 	}
 )
 
-// SecretFiles are the secret files the guard knows, for the kit's other
-// layers, such as Claude Code's read deny rules. Besides these lists, a
-// service-account*.json file, any file in a .secrets folder, and an .ssh
-// folder's private keys are secret.
-type SecretFiles struct {
-	// Names hold secrets in any folder.
-	Names []string
-	// Stems hold secrets alone or with a suffix, such as .env.local.
-	Stems []string
-	// Exts are the endings of files that hold secrets.
-	Exts []string
-	// Safe are the endings of templates, which hold none: .env.example.
-	Safe []string
-	// Suffixes are path endings that hold secrets in any folder.
-	Suffixes []string
-	// HomeFolders are folders in the home folder that hold secrets.
-	HomeFolders []string
-}
-
-// Secrets returns the secret files the guard knows.
-func Secrets() SecretFiles {
-	return SecretFiles{
-		Names:       slices.Clone(secretNames),
-		Stems:       slices.Clone(secretStems),
-		Exts:        slices.Clone(secretExts),
-		Safe:        slices.Clone(safeSuffixes),
-		Suffixes:    slices.Clone(secretSuffixes),
-		HomeFolders: slices.Clone(homeSecrets),
-	}
-}
-
 // isSecretName reports whether a file with this base name holds secrets.
 func isSecretName(base string) bool {
 	lower := strings.ToLower(base)

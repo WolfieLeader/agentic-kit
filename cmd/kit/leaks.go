@@ -8,6 +8,8 @@ import (
 	"fmt"
 	"io/fs"
 	"net/http"
+	"os"
+	"path/filepath"
 	"regexp"
 	"strconv"
 	"strings"
@@ -17,6 +19,18 @@ import (
 // regular expression per line: in git's own folder, which git never tracks
 // or pushes and which every worktree of the clone shares.
 const privateTerms = "info/private-terms"
+
+// readWhole reads a file by its path.
+func readWhole(name string) ([]byte, error) {
+	root, err := os.OpenRoot(filepath.Dir(name))
+	if err != nil {
+		return nil, fmt.Errorf("read %s: %w", name, err)
+	}
+
+	data, err := root.ReadFile(filepath.Base(name))
+
+	return data, errors.Join(err, root.Close())
+}
 
 // maxLeaks caps the lines a failing scan prints.
 const maxLeaks = 20

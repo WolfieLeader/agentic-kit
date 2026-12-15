@@ -28,11 +28,8 @@ func passing() map[string]string {
 		"app.go":           "package app\n\n// Add returns the sum of a and b.\nfunc Add(a, b int) int { return a + b }\n",
 		"app_test.go": "package app_test\n\nimport (\n\t\"testing\"\n\n\t\"example.com/app\"\n)\n\n" +
 			"func TestAdd(t *testing.T) {\n\tt.Parallel()\n\n\tif got := app.Add(1, 2); got != 3 {\n\t\tt.Errorf(\"Add(1, 2) = %d, want 3\", got)\n\t}\n}\n",
-		"README.md":                      "# app\n\nAdds numbers.\n",
-		"evals/results/run.json":         sampleResult,
-		"evals/results/run.answers.json": sampleAnswers,
-		".rumdl.toml":                    "[global]\ndisable = [\"MD013\"]\n",
-		"skills/demo/SKILL.md":           "---\nname: demo\ndescription: Example skill.\n---\n\n# Demo\n\nBody.\n",
+		"README.md":   "# app\n\nAdds numbers.\n",
+		".rumdl.toml": "[global]\ndisable = [\"MD013\"]\n",
 		".github/workflows/ci.yml": "name: CI\n\non:\n  pull_request:\n\npermissions:\n  contents: read\n\n" +
 			"concurrency:\n  group: ${{ github.workflow }}-${{ github.ref }}\n  cancel-in-progress: true\n\njobs:\n  test:\n    name: Test\n" +
 			"    runs-on: ubuntu-24.04\n    timeout-minutes: 10\n    steps:\n      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1\n" +
@@ -134,16 +131,10 @@ func TestMain(m *testing.M) {
 		panic(err)
 	}
 
-	// The kit itself too: sync installs it for the agent hooks, and the
-	// test binary is not the kit.
-	for _, pkg := range []string{"../../kits/go/analyzers/cmd/kit-vet", "."} {
-		build := exec.CommandContext(context.Background(), "go", "build", "-o", bin, pkg)
-		if said, buildErr := build.CombinedOutput(); buildErr != nil {
-			panic(fmt.Sprintf("build %s: %v\n%s", pkg, buildErr, said))
-		}
+	build := exec.CommandContext(context.Background(), "go", "build", "-o", bin, "../../kits/go/analyzers/cmd/kit-vet")
+	if said, buildErr := build.CombinedOutput(); buildErr != nil {
+		panic(fmt.Sprintf("build kit-vet: %v\n%s", buildErr, said))
 	}
-
-	kitExecutable = func() (string, error) { return filepath.Join(bin, "kit"), nil }
 
 	if err = os.Setenv("PATH", bin+string(os.PathListSeparator)+os.Getenv("PATH")); err != nil {
 		panic(err)
@@ -214,17 +205,6 @@ func TestCheckPasses(t *testing.T) {
 
 	dir := repository(t, ".", passing())
 
-	// A skill Claude Code and Codex both read, for the skill mirror step.
-	write(t, dir, ".claude/skills/both/SKILL.md", "---\nname: both\ndescription: Example skill for both agents.\n---\n\n# Both\n\nBody.\n")
-
-	if err := os.MkdirAll(filepath.Join(dir, ".agents", "skills"), 0o750); err != nil {
-		t.Fatal(err)
-	}
-
-	if err := os.Symlink("../../.claude/skills/both", filepath.Join(dir, ".agents", "skills", "both")); err != nil {
-		t.Fatal(err)
-	}
-
 	var out bytes.Buffer
 	if err := run(t.Context(), []string{"check", "-fast"}, dir, &out); err != nil {
 		t.Fatalf("kit check -fast: %v\n%s", err, out.String())
@@ -279,10 +259,6 @@ func TestCheckFindsOneDefectPerTool(t *testing.T) {
 		{"checkmake", "Makefile", "all: test\n\nclean:\n\tgo clean\n\ntest:\n\tgo test ./...\n"},
 		{"lychee", "README.md", "# app\n\nSee [missing](file:///no-such-file.md).\n"},
 		{"rumdl", "README.md", "# app\n\n### Skipped heading level\n"},
-		{"skills", "skills/demo/SKILL.md", "---\nname: wrong-name\ndescription: Example skill.\n---\n\n# Demo\n\nBody.\n"},
-		{"skills", "skills/demo/SKILL.md", "---\nname: demo\ndescription: Example skill.\nallowed-tools: Bash\n---\n\n# Demo\n\nBody.\n"},
-		{"hidden text", "skills/demo/SKILL.md", "---\nname: demo\ndescription: Example skill.\n---\n\n# Demo\n\nBody.\U000E0041\n"},
-		{"hidden text", "AGENTS.md", "# Agents\n\nRun the tests.\u200b\n"},
 		{"squawk", "migrations/002_idx.sql", "-- +goose Up\nCREATE INDEX idx_users_email ON users (email);\n"},
 		{"squawk", "migrations/002_revoke.sql", "-- +goose Up\nREVOKE SELECT ON users FROM app;\n"},
 		{"goose", "migrations/002_items.sql", "-- +goose Up\nCREATE TABLE IF NOT EXISTS items (id bigint PRIMARY KEY);\n\n-- +goose Down\nDROP TABLE items;\n"},
@@ -560,7 +536,7 @@ func TestCheckSkipsWhatIsNotThere(t *testing.T) {
 	files := passing()
 	for _, name := range []string{
 		".github/workflows/ci.yml", "build.sh", "Dockerfile", ".dockerignore", "Makefile",
-		"README.md", ".rumdl.toml", "skills/demo/SKILL.md", "evals/results/run.json", "evals/results/run.answers.json", "migrations/001_init.sql", "db/schema.ts", "sqlc.yaml", "proto/buf.yaml",
+		"README.md", ".rumdl.toml", "migrations/001_init.sql", "db/schema.ts", "sqlc.yaml", "proto/buf.yaml",
 		"testdata/sample/go.mod",
 	} {
 		delete(files, name)
@@ -575,7 +551,7 @@ func TestCheckSkipsWhatIsNotThere(t *testing.T) {
 		t.Fatalf("kit check -fast: %v\n%s", err, out.String())
 	}
 
-	for _, step := range []string{"modules", "lychee", "rumdl", "skills", "eval results", "hidden text", "actionlint", "zizmor", "github actions", "shellcheck", "shfmt", "docker", "checkmake", "squawk", "goose", "drizzle", "migration history", "sqlc", "buf"} {
+	for _, step := range []string{"modules", "lychee", "rumdl", "actionlint", "zizmor", "github actions", "shellcheck", "shfmt", "docker", "checkmake", "squawk", "goose", "drizzle", "migration history", "sqlc", "buf"} {
 		if !strings.Contains(out.String(), "skip  "+step+": ") {
 			t.Errorf("%s was not skipped:\n%s", step, out.String())
 		}
@@ -1186,76 +1162,6 @@ func TestHookCommitMsg(t *testing.T) {
 	wantError(t, hookCommitMsg(t.Context(), dir, ".git/COMMIT_EDITMSG"), "AI attribution trailers")
 }
 
-func TestFindingsCountsTrailers(t *testing.T) {
-	alone(t)
-
-	dir := repository(t, ".", passing())
-	git(t, dir, "checkout", "-q", "-b", "feat/work")
-
-	for _, message := range []string{
-		"fix: a\n\nFinding: test-gap\n",
-		"fix: b\n\nFinding: test-gap\nFinding: weak-test\n",
-		"feat: c\n",
-	} {
-		git(t, dir, "commit", "-q", "--allow-empty", "-m", message)
-	}
-
-	var out bytes.Buffer
-	if err := run(t.Context(), []string{"findings"}, dir, &out); err != nil {
-		t.Fatalf("kit findings: %v", err)
-	}
-
-	got := out.String()
-	for _, want := range []string{"test-gap", "2", "repeated", "weak-test", "1"} {
-		if !strings.Contains(got, want) {
-			t.Errorf("kit findings printed\n%s\nwant %q in it", got, want)
-		}
-	}
-
-	if strings.Index(got, "test-gap") > strings.Index(got, "weak-test") {
-		t.Errorf("kit findings printed\n%s\nwant the most repeated class first", got)
-	}
-}
-
-func TestProjectFindingClasses(t *testing.T) {
-	t.Parallel()
-
-	for _, tt := range []struct {
-		name, project, want string
-	}{
-		{"a new class", "go:\n  role: library\nfindings:\n  layout-shift: The page moves while it loads.\n", ""},
-		{"a shared class again", "go:\n  role: library\nfindings:\n  test-gap: Again.\n", "must be a new class"},
-		{"a class in the wrong case", "go:\n  role: library\nfindings:\n  LayoutShift: The page moves.\n", "must be a new class"},
-	} {
-		t.Run(tt.name, func(t *testing.T) {
-			t.Parallel()
-
-			dir := folder(t, map[string]string{"agentic-kit.yaml": tt.project})
-
-			classes, err := projectFindingClasses(dir)
-			if tt.want != "" {
-				wantError(t, err, tt.want)
-
-				return
-			}
-
-			if err != nil || !slices.Contains(classNames(classes), "layout-shift") || !slices.Contains(classNames(classes), "test-gap") {
-				t.Errorf("projectFindingClasses = %v, %v; want the shared classes and layout-shift", classNames(classes), err)
-			}
-		})
-	}
-}
-
-func TestFindingClassesAreKebabCaseAndDescribed(t *testing.T) {
-	t.Parallel()
-
-	for _, c := range findingClasses {
-		if !skillNamePattern.MatchString(c.name) || c.meaning == "" || !strings.HasSuffix(c.meaning, ".") {
-			t.Errorf("finding class %q: want a kebab-case name and a one-sentence meaning, got %q", c.name, c.meaning)
-		}
-	}
-}
-
 func TestHookPrePushGuards(t *testing.T) {
 	alone(t)
 
@@ -1314,17 +1220,11 @@ func TestValidateCommitMessage(t *testing.T) {
 		{"diff below scissors", "feat: add x\n" + scissors + "diff --git a/x b/x\n+Co-Authored-By: Claude <noreply@anthropic.com>\n", ""},
 		{"trailer above scissors", "feat: add x\n\nCo-Authored-By: Claude <noreply@anthropic.com>\n" + scissors, "AI attribution trailers"},
 		{"only a diff", scissors + "diff --git a/x b/x\n", "commit message is empty"},
-		{"a finding", "fix: handle empty input\n\nThe parser read past the end.\n\nFinding: test-gap\n", ""},
-		{"two findings and a trailer", "fix: x\n\nBody.\n\nFinding: test-gap\nFinding: local-class\nRefs: #12\n", ""},
-		{"an unknown class", "fix: x\n\nBody.\n\nFinding: oops\n", `"oops" is not a finding class`},
-		{"a finding in the body", "fix: x\n\nFinding: test-gap\n\nMore text.\n", "last paragraph"},
-		{"a finding beside prose", "fix: x\n\nBody.\nFinding: test-gap\n", "each of its lines must be a trailer"},
-		{"an empty finding", "fix: x\n\nBody.\n\nFinding:\n", `"" is not a finding class`},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
 
-			err := validateCommitMessage(tc.message, []string{"test-gap", "weak-test", "local-class"})
+			err := validateCommitMessage(tc.message)
 			if tc.want == "" {
 				if err != nil {
 					t.Fatalf("validateCommitMessage: %v", err)

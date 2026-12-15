@@ -8,14 +8,8 @@
 // migrations, Protocol Buffers) read the whole repository, with or without a
 // go.mod. Run from the project's folder:
 //
-//	kit sync           writes .golangci.yml, for TypeScript .oxlintrc.json,
-//	                   .oxfmtrc.json and tsconfig.kit.json, and when
-//	                   agentic-kit.yaml at the top of the repository has a
-//	                   harness section, the agent harness there: Claude
-//	                   Code's and Codex's settings and hooks, .mcp.json, the
-//	                   kit's section of AGENTS.md, the CI workflows, and the
-//	                   branch rules; and it installs the kit the agent hooks
-//	                   run in git's common folder
+//	kit sync           writes .golangci.yml, and for TypeScript .oxlintrc.json,
+//	                   .oxfmtrc.json and tsconfig.kit.json
 //	kit sync -check    fails when a file is not what sync would write,
 //	                   when a directive goes around agentic-kit.yaml,
 //	                   or when golangci-lint skips code that agentic-kit.yaml
@@ -29,17 +23,8 @@
 //	                   vulnerabilities in the dependencies
 //	kit fix            syncs .golangci.yml and applies safe mechanical fixes
 //	kit hooks          writes git hooks: check -fast before a commit,
-//	                   commit-msg hygiene, protected-branch, private-name
-//	                   and full checks before a push, and a fresh install of the kit the
-//	                   agent hooks run after a checkout, merge or rebase;
-//	                   it installs that kit too
-//	kit guard          the agent guard, as the agent hooks run it
-//	kit findings       counts the Finding: trailers in the history, most
-//	                   repeated first; -classes lists the classes
-//	kit eval run       runs the two-arm evals of instruction lines and
-//	                   skills: it calls the model, so it is a manual lane
-//	kit eval verify    refuses an eval result that is malformed, expired,
-//	                   stale, or missing an arm
+//	                   commit-msg hygiene, and protected-branch, private-name
+//	                   and full checks before a push
 //	kit verify-binary  verifies a built Go binary's Go version, CGO, trimpath,
 //	                   race flag, and VCS cleanliness
 package main
@@ -60,20 +45,13 @@ import (
 	"strings"
 	"time"
 
-	guardhook "github.com/WolfieLeader/agentic-kit/guard/hook"
-	"github.com/WolfieLeader/agentic-kit/harness"
 	kit "github.com/WolfieLeader/agentic-kit/kits/go"
 	hc "github.com/WolfieLeader/agentic-kit/kits/html-css"
 )
 
-const usage = "usage: kit sync [-check] | kit check [-fast] [-quiet] | kit audit [-quiet] | kit fix | kit hooks | kit findings [-classes] | kit eval run|verify | kit verify-binary [-allow-cgo] [-allow-dirty] <binary>"
+const usage = "usage: kit sync [-check] | kit check [-fast] [-quiet] | kit audit [-quiet] | kit fix | kit hooks | kit verify-binary [-allow-cgo] [-allow-dirty] <binary>"
 
 func main() {
-	// The guard answers with its exit code: 2 blocks the agent's call.
-	if len(os.Args) > 1 && os.Args[1] == "guard" {
-		os.Exit(guardhook.Run(context.Background(), os.Args[2:], os.Stdin, os.Stderr))
-	}
-
 	if err := run(context.Background(), os.Args[1:], ".", os.Stdout); err != nil {
 		fmt.Fprintln(os.Stderr, "kit:", err)
 		os.Exit(1)
@@ -89,10 +67,9 @@ func run(ctx context.Context, args []string, dir string, out io.Writer) error {
 	flags.SetOutput(io.Discard)
 
 	var (
-		checkFlag   *bool
-		fastFlag    *bool
-		quietFlag   *bool
-		classesFlag *bool
+		checkFlag *bool
+		fastFlag  *bool
+		quietFlag *bool
 	)
 
 	switch args[0] {
@@ -103,8 +80,6 @@ func run(ctx context.Context, args []string, dir string, out io.Writer) error {
 		quietFlag = flags.Bool("quiet", false, "print only the steps that fail")
 	case "audit":
 		quietFlag = flags.Bool("quiet", false, "print only the steps that fail")
-	case "findings":
-		classesFlag = flags.Bool("classes", false, "list the finding classes")
 	case "fix", "hooks":
 	case "verify-binary":
 		binPath, opts, err := parseVerifyBinaryArgs(args[1:])
@@ -127,12 +102,6 @@ func run(ctx context.Context, args []string, dir string, out io.Writer) error {
 		}
 
 		return hookPrePush(ctx, dir, remote, githubAPI{&http.Client{Timeout: 10 * time.Second}, githubAPIURL}, os.Stdin, out)
-	case "hook-stop":
-		return hookStop(ctx, dir, os.Stdin, out)
-	case "hook-install":
-		return hookInstall(ctx, dir, out)
-	case "eval":
-		return evalCommand(ctx, args[1:], dir, out)
 	default:
 		return errors.New(usage)
 	}
@@ -150,16 +119,14 @@ func run(ctx context.Context, args []string, dir string, out io.Writer) error {
 		return fix(ctx, dir, out)
 	case "hooks":
 		return hooks(ctx, dir, out)
-	case "findings":
-		return findingCounts(ctx, dir, *classesFlag, out)
 	}
 
-	return sync(ctx, dir, *checkFlag, out)
+	return sync(dir, *checkFlag, out)
 }
 
-// sync writes what every kit in use renders, and the agent harness at the
-// top of the repository, or with check compares them with the files.
-func sync(ctx context.Context, dir string, check bool, out io.Writer) error {
+// sync writes what every kit in use renders, or with check compares it with
+// the files.
+func sync(dir string, check bool, out io.Writer) error {
 	root, err := os.OpenRoot(dir)
 	if err != nil {
 		return fmt.Errorf("open the project folder: %w", err)
@@ -170,7 +137,7 @@ func sync(ctx context.Context, dir string, check bool, out io.Writer) error {
 		return errors.Join(err, root.Close())
 	}
 
-	return errors.Join(syncKits(root, check, out), syncTerraform(root, check, out), syncHarness(ctx, dir, check, out), root.Close())
+	return errors.Join(syncKits(root, check, out), syncTerraform(root, check, out), root.Close())
 }
 
 // syncKits renders the configuration of each kit the project uses and
@@ -269,7 +236,7 @@ func checked(have, want []byte, found findings, out io.Writer) error {
 
 	if !bytes.Equal(have, want) {
 		problems = append(problems, fmt.Errorf("%s is not what the kit renders from %s: run `kit sync` and review the change.\n%s",
-			kit.ConfigFile, kit.ProjectFile, harness.Difference(have, want)))
+			kit.ConfigFile, kit.ProjectFile, difference(have, want)))
 	}
 
 	if len(found.comments) > 0 {
@@ -285,6 +252,31 @@ func checked(have, want []byte, found findings, out io.Writer) error {
 	}
 
 	return say(out, "%s is up to date\n", kit.ConfigFile)
+}
+
+// difference names the first line where the file and what the kit renders
+// differ.
+func difference(have, want []byte) string {
+	haveLines, wantLines := strings.Split(string(have), "\n"), strings.Split(string(want), "\n")
+
+	for i := range max(len(haveLines), len(wantLines)) {
+		var a, b string
+
+		if i < len(haveLines) {
+			a = haveLines[i]
+		}
+
+		if i < len(wantLines) {
+			b = wantLines[i]
+		}
+
+		if a != b {
+			// Quoted, so a difference in white space or in line endings shows.
+			return fmt.Sprintf("line %d\n  in the file: %q\n  rendered:    %q", i+1, a, b)
+		}
+	}
+
+	return ""
 }
 
 func say(out io.Writer, format string, args ...any) error {

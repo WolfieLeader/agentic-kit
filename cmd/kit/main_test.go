@@ -296,12 +296,8 @@ func TestKitIsInSync(t *testing.T) {
 		t.Fatalf("kit sync -check at the repository root: %v\n%s", err, out)
 	}
 
-	// The Go kit's configuration, and the harness at the top of the
-	// repository.
-	for _, file := range []string{".golangci.yml", ".claude/settings.json", ".github/workflows/kit.yml", "AGENTS.md"} {
-		if !strings.Contains(out, file+" is up to date\n") {
-			t.Errorf("kit sync -check did not check %s:\n%s", file, out)
-		}
+	if !strings.Contains(out, ".golangci.yml is up to date\n") {
+		t.Errorf("kit sync -check did not check .golangci.yml:\n%s", out)
 	}
 }
 

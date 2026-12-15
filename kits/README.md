@@ -5,6 +5,7 @@ A kit is what an agent needs to write one language well, and what a person needs
 | Kit | State |
 | --- | --- |
 | [Go](go/README.md) | linters, stack, profiles, fixtures, sync, check, fix and hooks |
+| [TypeScript](typescript/README.md) | first slice: base, Node, Workers, Effect, plain, service, library and CLI; rules, picks, sync, check and fix. UI layers in progress |
 
 ## What every kit holds
 

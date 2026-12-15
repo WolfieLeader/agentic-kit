@@ -298,8 +298,10 @@ func TestExceptionsAndGenerated(t *testing.T) {
 
 	config := render(t, k, p)
 
-	if got := config["ignorePatterns"]; !slices.Equal(toStrings(got), []string{"worker-configuration.d.ts", "src/gen/**"}) {
-		t.Errorf("ignorePatterns = %v, want the layer's generated file, then the project's", got)
+	if got := config["ignorePatterns"]; !slices.Equal(toStrings(got), []string{
+		OxlintConfig, OxfmtConfig, TsconfigBase, LocalTimeTypes, "worker-configuration.d.ts", "src/gen/**",
+	}) {
+		t.Errorf("ignorePatterns = %v, want the files kit sync writes, the layer's generated file, then the project's", got)
 	}
 
 	overrides := text(t, config["overrides"])
@@ -470,6 +472,37 @@ func TestEffectDiagnosticsComplete(t *testing.T) {
 	for name := range set.Rules {
 		if !listed[name] {
 			t.Errorf("rules/effect-tsgo.yaml decides %s, which @effect/tsgo does not have", name)
+		}
+	}
+}
+
+func TestRefusedPackage(t *testing.T) {
+	t.Parallel()
+
+	k, err := Built()
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	service := []string{LayerBase, "node", "plain", "service"}
+
+	tests := []struct {
+		layers     []string
+		name, want string
+	}{
+		{service, "prettier", "Prettier is refused"},
+		{service, "@biomejs/biome", "Biome is refused"},
+		{service, "axios", "Use the built-in `fetch`"},
+		{service, "express", "Use Hono 5"},
+		{[]string{LayerBase, "node", "plain", "cli"}, "express", ""},
+		{service, "zod", ""},
+		{service, "@biomejs", ""},
+	}
+
+	for _, tt := range tests {
+		got := k.RefusedPackage(tt.layers, "plain", tt.name)
+		if tt.want == "" && got != "" || !strings.HasPrefix(got, tt.want) {
+			t.Errorf("RefusedPackage(%v, %q) = %q, want it to start with %q", tt.layers, tt.name, got, tt.want)
 		}
 	}
 }

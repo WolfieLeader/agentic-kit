@@ -44,6 +44,10 @@ func steps() []step {
 		{"modules", true, (*checker).modules},
 		{"golangci-lint", true, goOnly((*checker).lint)},
 		{"kit-vet", true, goOnly((*checker).vet)},
+		{"typescript toolchain", true, tsOnly((*checker).tsToolchain)},
+		{"oxfmt", true, tsOnly((*checker).oxfmt)},
+		{"oxlint", true, tsOnly((*checker).oxlint)},
+		{"type check", true, tsOnly((*checker).typeCheck)},
 		{"gitleaks", true, (*checker).secrets},
 		{"typos", true, (*checker).spelling},
 		{"lychee", true, (*checker).links},
@@ -63,6 +67,7 @@ func steps() []step {
 		{"go mod tidy", false, goOnly((*checker).tidy)},
 		{"go generate", false, goOnly((*checker).generated)},
 		{"go test", false, goOnly((*checker).tests)},
+		{"vitest", false, tsOnly((*checker).vitest)},
 	}
 }
 
@@ -80,6 +85,8 @@ func fixSteps() []step {
 	return []step{
 		{"kit sync", true, (*checker).syncConfig},
 		{"golangci-lint", true, goOnly((*checker).lintFix)},
+		{"oxlint", true, tsOnly((*checker).oxlintFix)},
+		{"oxfmt", true, tsOnly((*checker).oxfmtFix)},
 		{"shfmt", true, (*checker).shellFix},
 		{"buf", true, (*checker).protosFix},
 		{"rumdl", true, (*checker).markdownFix},

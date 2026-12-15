@@ -32,7 +32,7 @@ const (
 // embedded holds the kit's own source files, so a command built from this
 // package carries the kit it was built with.
 //
-//go:embed toolchain.yaml picks.yaml rules/*.yaml layers/*.yaml
+//go:embed toolchain.yaml picks.yaml local-time.d.ts rules/*.yaml layers/*.yaml
 var embedded embed.FS
 
 // Axes are the choices a project makes, in the order their layers apply. A
@@ -202,6 +202,31 @@ func (p *Pick) UseFor(style string) string {
 
 // Message is the reason a refused import or package of the pick gives.
 func (p *Pick) Message(style string) string { return "Use " + p.UseFor(style) + ". " + p.Why }
+
+// RefusedPackage returns why a project with these layers and style may not
+// depend on a package, or "" when it may: the package of a refused tool, or
+// one a pick refuses. A name ending in /* refuses its whole scope.
+func (k *Kit) RefusedPackage(layers []string, style, name string) string {
+	matches := func(names []string) bool {
+		return slices.ContainsFunc(names, func(n string) bool {
+			return n == name || strings.HasSuffix(n, "/*") && strings.HasPrefix(name, strings.TrimSuffix(n, "*"))
+		})
+	}
+
+	for i := range k.Toolchain.Refused {
+		if r := &k.Toolchain.Refused[i]; matches(r.Packages) {
+			return r.Message()
+		}
+	}
+
+	for i := range k.Picks {
+		if p := &k.Picks[i]; applies(p.Layers, layers) && matches(p.Packages) {
+			return p.Message(style)
+		}
+	}
+
+	return ""
+}
 
 // Ban is a module, global or property a layer refuses.
 type Ban struct {

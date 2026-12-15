@@ -180,8 +180,11 @@ func TestCheckPasses(t *testing.T) {
 		t.Fatalf("kit check -fast: %v\n%s", err, out.String())
 	}
 
-	if strings.Contains(out.String(), "skip") {
-		t.Errorf("a step had nothing to check:\n%s", out.String())
+	// The TypeScript kit's steps have their own passing project.
+	for line := range strings.Lines(out.String()) {
+		if strings.HasPrefix(line, "skip") && !strings.Contains(line, "has no typescript section") {
+			t.Errorf("a step had nothing to check: %s", line)
+		}
 	}
 }
 

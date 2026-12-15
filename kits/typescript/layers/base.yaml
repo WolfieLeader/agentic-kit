@@ -4,6 +4,8 @@
 layer: base
 axis: base
 why: Every TypeScript project gets the compiler options, the formatter settings and the bans here.
+# `kit sync` writes these files; oxlint and oxfmt leave them alone.
+generated: [.oxlintrc.json, .oxfmtrc.json, tsconfig.kit.json, local-time.kit.d.ts]
 tsconfig:
   - name: strict
     value: true

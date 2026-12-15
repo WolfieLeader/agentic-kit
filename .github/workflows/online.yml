@@ -1,9 +1,9 @@
 name: Online
 
 # kit check with the kit's own tests that ask the network: the third-party
-# paths of the picks against proxy.golang.org, govulncheck, and the pinned
-# gopls's MCP tools. Not required: the network can fail a run that the code
-# did not.
+# paths of the picks against proxy.golang.org, govulncheck, the pinned
+# gopls's MCP tools, and the SQL kit's templates on PostgreSQL 18 and 19 in
+# docker. Not required: the network can fail a run that the code did not.
 on:
   pull_request:
   push:
@@ -33,9 +33,18 @@ jobs:
         run: |
           PREFIX="$RUNNER_TEMP/tools" sh tools/ubuntu.sh
           echo "$RUNNER_TEMP/tools/bin" >> "$GITHUB_PATH"
+      # The TypeScript and HTML and CSS kits' tests run the npm tools each
+      # pins in these folders.
+      - name: Install the TypeScript tools
+        run: pnpm install --frozen-lockfile
+        working-directory: kits/typescript/testdata/tools
+      - name: Install the HTML and CSS tools
+        run: pnpm install --frozen-lockfile
+        working-directory: kits/html-css/testdata/tools
       - name: Check
         run: go tool kit check
         env:
           KIT_ONLINE: "1"
+          KIT_POSTGRES: "1"
           # zizmor's online audits, which the GitHub Actions kit's tests run, ask the GitHub API.
           GH_TOKEN: ${{ github.token }}

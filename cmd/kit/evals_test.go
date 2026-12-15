@@ -110,8 +110,10 @@ func TestCheckValidatesEvalResults(t *testing.T) {
 func TestEvalVerifyRefusesAStaleResult(t *testing.T) {
 	result, answers := sampleResult, sampleAnswers
 
+	// The copied AGENTS.md holds the kit's section, which only a project
+	// with the harness on may have.
 	dir := repository(t, ".", map[string]string{
-		kit.ProjectFile:                  "",
+		kit.ProjectFile:                  "harness: {}\n",
 		"evals/cases.yaml":               mustRead(t, "evals/cases.yaml"),
 		"evals/control.md":               mustRead(t, "evals/control.md"),
 		"CLAUDE.md":                      mustRead(t, "CLAUDE.md"),

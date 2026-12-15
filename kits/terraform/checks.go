@@ -211,8 +211,9 @@ func (s *Scan) stateInGit(file string) {
 }
 
 // suppressionComment matches the comments that turn a scanner's finding off
-// in place: TFLint's, Trivy's (and tfsec's before it), Checkov's and KICS's.
-var suppressionComment = regexp.MustCompile(`(?i)(tflint-ignore(?:-file)?\b|trivy:ignore|tfsec:ignore|checkov:skip|bridgecrew:skip|kics-scan\b)`)
+// in place: TFLint's, Trivy's (and tfsec's before it), Checkov's (checkov:, bridgecrew:
+// and cortex:skip, common/comment/enum.py:3 at 3.4.15) and KICS's.
+var suppressionComment = regexp.MustCompile(`(?i)(tflint-ignore(?:-file)?\b|trivy:ignore|tfsec:ignore|checkov:skip|bridgecrew:skip|cortex:skip|kics-scan\b)`)
 
 // suppressions finds the suppression comments of a file in HCL's native
 // syntax. A comment's text is read, not a string's.

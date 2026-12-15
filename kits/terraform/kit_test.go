@@ -441,8 +441,8 @@ func TestChecks(t *testing.T) {
 		{"suppressions in comments, not in strings", map[string]string{
 			"main.tf":         "locals {\n  a = \"tflint-ignore: all\" # trivy:ignore:AVD-AWS-0001\n  // checkov:skip=CKV_AWS_1\n  /* kics-scan ignore */\n}\n",
 			"test.tftest.hcl": "# tflint-ignore-file: all\n",
-			"x.tfvars":        "# tfsec:ignore:aws-s3\n",
-		}, []string{"main.tf:2: inline-suppression", "main.tf:3: inline-suppression", "main.tf:4: inline-suppression", "test.tftest.hcl:1: inline-suppression", "x.tfvars:1: inline-suppression"}},
+			"x.tfvars":        "# tfsec:ignore:aws-s3\n# cortex:skip=CKV_AWS_1\n",
+		}, []string{"main.tf:2: inline-suppression", "main.tf:3: inline-suppression", "main.tf:4: inline-suppression", "test.tftest.hcl:1: inline-suppression", "x.tfvars:1: inline-suppression", "x.tfvars:2: inline-suppression"}},
 		{"OpenTofu's own files", map[string]string{
 			"a.tofu.json": "{}", "b.tofutest.hcl": "", "c.tftest.hcl": "",
 		}, []string{"a.tofu.json:1: tofu-files", "b.tofutest.hcl:1: tofu-files"}},

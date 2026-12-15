@@ -27,7 +27,7 @@ Targets were the newest stable releases on 2026-12-10.
 | Docker | Set by the atlas. | Dockerfiles, Compose files. | [docker](atlases/docker/README.md) |
 | [Kubernetes](kits/kubernetes/README.md) | Kubernetes 1.37 (`v1.37.4`), Helm 4.3.3, kubeconform 0.8.0, kube-linter 0.8.3 | Manifests, Helm charts. One set of checks; exceptions in `agentic-kit.yaml`. | [kubernetes](atlases/kubernetes/README.md) |
 | [Terraform](kits/terraform/README.md) | OpenTofu 1.13.11 or Terraform 1.17.3 (the project names one), TFLint 0.66.0 | Engine: opentofu (recommended), terraform. Rulesets: aws, azurerm, google. Layer: module rules in directories without a backend. | [terraform](atlases/terraform/README.md) |
-| GitHub Actions | Set by the atlas. | Workflows, composite actions, Dependabot and Renovate configuration. | [github-actions](atlases/github-actions/README.md) |
+| [GitHub Actions](kits/github-actions/README.md) | actionlint v1.7.12, zizmor v1.33.1 | Workflows, composite actions, Dependabot and Renovate configuration. | [github-actions](atlases/github-actions/README.md) |
 | Rust, Python, Swift, Kotlin | Set by each atlas. | Set by each atlas. | not started |
 
 SQL appears twice: as its own kit for migration and query files, and inside each language kit as rules for how code uses a database.
@@ -193,4 +193,5 @@ Nothing on this page is dropped. The order only says what is built first.
 | Atlases: TypeScript, Docker, Kubernetes, Terraform, GitHub Actions, HTML and CSS, picks | done |
 | [SQL atlas](atlases/sql/README.md), with the owner's open questions (the migration runner first) | done |
 | [Kubernetes kit](kits/kubernetes/README.md) | done |
+| [GitHub Actions kit](kits/github-actions/README.md) | done |
 | Kits: TypeScript, Docker, Terraform | in progress |

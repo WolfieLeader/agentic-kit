@@ -1,0 +1,15 @@
+layer: tailwind
+why: Tailwind CSS 4, the CSS framework the roadmap picks, configured in the CSS file the project names in `tailwind`.
+options:
+  at-rule-no-unknown:
+    ignoreAtRules:
+      value: [theme, source, utility, variant, custom-variant, reference, plugin]
+      why: Tailwind 4 compiles these directives away; `@config` and `@tailwind` stay reported, because Tailwind 4 no longer finds a JavaScript config on its own and has no `@tailwind` directive.
+  at-rule-prelude-no-invalid:
+    ignoreAtRules:
+      value: [apply]
+      why: '`@apply` takes utility class names, which Tailwind compiles into declarations, not a CSS prelude.'
+  declaration-property-value-no-unknown:
+    ignoreProperties:
+      value: {"/.+/": ["/--(alpha|spacing)\\(/"]}
+      why: Tailwind 4 compiles `--alpha()` and `--spacing()` into plain values; its deprecated `theme()` stays reported, and Tailwind's docs point to theme variables instead.

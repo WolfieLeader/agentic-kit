@@ -288,20 +288,32 @@ func appendNew[T comparable](list []T, values ...T) []T {
 	return list
 }
 
-// Oxfmtrc renders the project's oxfmt configuration.
-func (k *Kit) Oxfmtrc(p *Project) ([]byte, error) {
+// Oxfmtrc renders the project's oxfmt configuration. Extra holds what
+// another kit of the project adds, such as Tailwind class sorting from the
+// HTML and CSS kit, and the files it says are generated.
+func (k *Kit) Oxfmtrc(p *Project, extra map[string]any, generated []string) ([]byte, error) {
 	layers, err := k.LayersOf(p)
 	if err != nil {
 		return nil, err
 	}
 
+	return k.FormatConfig(extra, append(k.generated(p, layers), generated...))
+}
+
+// FormatConfig renders oxfmt's configuration from the base layer's format
+// settings, settings another kit adds, and the generated files oxfmt skips.
+// A project without a typescript section gets it through the HTML and CSS
+// kit, so both kits format with one configuration.
+func (k *Kit) FormatConfig(extra map[string]any, generated []string) ([]byte, error) {
 	config := map[string]any{"$schema": "./node_modules/oxfmt/configuration_schema.json"}
 
 	for _, s := range k.Layers[LayerBase].Format {
 		config[s.Name] = s.Value
 	}
 
-	if generated := k.generated(p, layers); len(generated) > 0 {
+	maps.Copy(config, extra)
+
+	if len(generated) > 0 {
 		ignore, _ := config["ignorePatterns"].([]any)
 		for _, g := range generated {
 			ignore = appendNew(ignore, any(g))

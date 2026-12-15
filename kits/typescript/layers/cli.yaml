@@ -1,0 +1,5 @@
+# The cli role: a command a person or a script runs.
+layer: cli
+axis: role
+why: A command-line tool prints to its caller and ends with an exit status, so it may use the console and `process.exit`.
+needs: [runtime]

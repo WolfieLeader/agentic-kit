@@ -1,0 +1,15 @@
+# The library role: a package others import, published with declaration files.
+layer: library
+axis: role
+why: A library is imported by other projects, so it emits JavaScript and declaration files and never prints into its caller's output.
+needs: [runtime]
+tsconfig:
+  - name: noEmit
+    value: false
+    why: A library publishes compiled JavaScript.
+  - name: declaration
+    value: true
+    why: Importers type-check against the declaration files.
+  - name: isolatedDeclarations
+    value: true
+    why: Every export carries the types its declaration file needs, so a declaration file is written per file without type inference and an inferred type never leaks into the public API.

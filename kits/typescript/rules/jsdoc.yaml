@@ -1,0 +1,59 @@
+# Every rule of oxlint's jsdoc plugin (oxlint 1.98.0), on or off with its reason. TypeScript types the code, so
+# a JSDoc comment is prose for readers; the kit has no rules about comments.
+plugin: jsdoc
+tool: oxlint
+rules:
+  check-access:
+    off: A rule about doc-comment content moves an explanation somewhere worse or deletes it; the kit has no comment rules.
+  check-property-names:
+    off: A rule about doc-comment content moves an explanation somewhere worse or deletes it; the kit has no comment rules.
+  check-tag-names:
+    off: Effect and TypeDoc define their own tags (`@since`, `@category`), 29,740 findings in effect alone.
+  empty-tags:
+    off: A rule about doc-comment content moves an explanation somewhere worse or deletes it; the kit has no comment rules.
+  implements-on-classes:
+    off: A rule about doc-comment content moves an explanation somewhere worse or deletes it; the kit has no comment rules.
+  no-bad-blocks:
+    off: A rule about doc-comment content moves an explanation somewhere worse or deletes it; the kit has no comment rules.
+  no-blank-blocks:
+    off: A rule about doc-comment content moves an explanation somewhere worse or deletes it; the kit has no comment rules.
+  no-defaults:
+    off: TypeScript types the code; a JSDoc type repeats it and drifts from it.
+  require-asterisk-prefix:
+    off: Comment layout belongs to the author and oxfmt.
+  require-hyphen-before-param-description:
+    off: A rule about doc-comment content moves an explanation somewhere worse or deletes it; the kit has no comment rules.
+  require-param:
+    off: Requiring a tag fills files with comments that repeat the signature, the comment rule the kit refuses.
+  require-param-description:
+    off: Requiring a tag fills files with comments that repeat the signature, the comment rule the kit refuses.
+  require-param-name:
+    off: Requiring a tag fills files with comments that repeat the signature, the comment rule the kit refuses.
+  require-param-type:
+    off: TypeScript types the code; a JSDoc type repeats it and drifts from it.
+  require-property:
+    off: Requiring a tag fills files with comments that repeat the signature, the comment rule the kit refuses.
+  require-property-description:
+    off: Requiring a tag fills files with comments that repeat the signature, the comment rule the kit refuses.
+  require-property-name:
+    off: Requiring a tag fills files with comments that repeat the signature, the comment rule the kit refuses.
+  require-property-type:
+    off: TypeScript types the code; a JSDoc type repeats it and drifts from it.
+  require-returns:
+    off: Requiring a tag fills files with comments that repeat the signature, the comment rule the kit refuses.
+  require-returns-description:
+    off: Requiring a tag fills files with comments that repeat the signature, the comment rule the kit refuses.
+  require-returns-type:
+    off: TypeScript types the code; a JSDoc type repeats it and drifts from it.
+  require-template-description:
+    off: Requiring a tag fills files with comments that repeat the signature, the comment rule the kit refuses.
+  require-throws-description:
+    off: Requiring a tag fills files with comments that repeat the signature, the comment rule the kit refuses.
+  require-throws-type:
+    off: TypeScript types the code; a JSDoc type repeats it and drifts from it.
+  require-yields:
+    off: Requiring a tag fills files with comments that repeat the signature, the comment rule the kit refuses.
+  require-yields-description:
+    off: Requiring a tag fills files with comments that repeat the signature, the comment rule the kit refuses.
+  require-yields-type:
+    off: TypeScript types the code; a JSDoc type repeats it and drifts from it.

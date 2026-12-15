@@ -1,0 +1,4 @@
+# flags: pinned-image
+FROM registry.example.com/base:1.0@sha256:0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef
+COPY --from=registry.example.com/tools:1.0 /bin/tool /bin/tool
+USER 65532:65532

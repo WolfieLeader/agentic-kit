@@ -24,7 +24,7 @@ Targets were the newest stable releases on 2026-12-10.
 | HTML and CSS | HTML, HTMX 2, CSS, Tailwind 4 | Documents and templates; HTMX attributes; stylesheets. | [html-css](atlases/html-css/README.md) |
 | Markdown | Markdown, MDX | Docs, agent instruction files and skills. | not needed: rumdl, lychee and the skills checks hold it |
 | SQL | PostgreSQL first | Dialect: PostgreSQL, MySQL, SQLite. Kind: migrations, queries. | [sql](atlases/sql/README.md) |
-| Docker | Set by the atlas. | Dockerfiles, Compose files. | [docker](atlases/docker/README.md) |
+| [Docker](kits/docker/README.md) | hadolint 2.16.1 (ShellCheck 0.12.0), BuildKit 0.35.2 checks, Compose Specification (compose-go 2.18.0) | Dockerfiles, Compose files. One rule set; exceptions file by file. | [docker](atlases/docker/README.md) |
 | [Kubernetes](kits/kubernetes/README.md) | Kubernetes 1.37 (`v1.37.4`), Helm 4.3.3, kubeconform 0.8.0, kube-linter 0.8.3 | Manifests, Helm charts. One set of checks; exceptions in `agentic-kit.yaml`. | [kubernetes](atlases/kubernetes/README.md) |
 | [Terraform](kits/terraform/README.md) | OpenTofu 1.13.11 or Terraform 1.17.3 (the project names one), TFLint 0.66.0 | Engine: opentofu (recommended), terraform. Rulesets: aws, azurerm, google. Layer: module rules in directories without a backend. | [terraform](atlases/terraform/README.md) |
 | [GitHub Actions](kits/github-actions/README.md) | actionlint v1.7.12, zizmor v1.33.1 | Workflows, composite actions, Dependabot and Renovate configuration. | [github-actions](atlases/github-actions/README.md) |
@@ -191,7 +191,8 @@ Nothing on this page is dropped. The order only says what is built first.
 | Shared core: one Go module, one [`kit`](cmd/kit) that runs with or without a `go.mod`, `kit audit` for the network checks | done |
 | Shared core: `kit sync` writes the [agent harness](harness/README.md), a CI workflow and branch rules | done |
 | Atlases: TypeScript, Docker, Kubernetes, Terraform, GitHub Actions, HTML and CSS, picks | done |
+| [Docker kit](kits/docker/README.md) | done |
 | [SQL atlas](atlases/sql/README.md), with the owner's open questions (the migration runner first) | done |
 | [Kubernetes kit](kits/kubernetes/README.md) | done |
 | [GitHub Actions kit](kits/github-actions/README.md) | done |
-| Kits: TypeScript, Docker, Terraform | in progress |
+| Kits: TypeScript, Terraform | in progress |

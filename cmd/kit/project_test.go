@@ -26,6 +26,18 @@ func TestProjectFileRefusesUnknownSections(t *testing.T) {
 	}
 }
 
+// TestProjectFileTakesTheDockerSection checks that the Docker kit's section
+// passes: a run that refused it would never reach the kit.
+func TestProjectFileTakesTheDockerSection(t *testing.T) {
+	t.Parallel()
+
+	dir := folder(t, map[string]string{kit.ProjectFile: "docker:\n  targets:\n    - dockerfile: Dockerfile\n      stage: debug\n"})
+
+	if err := hasProjectFile(dir); err != nil {
+		t.Errorf("the docker section: %v", err)
+	}
+}
+
 // TestCheckRunsWithoutGoModule runs kit in a repository with no go.mod: the
 // Go kit's steps are skipped, the others run, and a GOFLAGS that go env -w
 // wrote does not stop a run that starts no go command.

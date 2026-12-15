@@ -1,0 +1,239 @@
+# Every DL rule of hadolint v2.16.1, decided.
+#
+# A rule is on when what it reports is a bug, a leak, or a break of something the build relies on,
+# and the fix its message names is right in nearly every case it fires on. Where BuildKit's checks
+# (buildkit.yaml) report the same construct, one of the two owns it and the other is off.
+#
+#   rule    the DL code. testdata/rules/hadolint.txt lists the rules hadolint v2.16.1 has.
+#   state   on or off.
+#   why     one sentence of fact.
+#
+# hadolint's ShellCheck codes are in shellcheck.yaml. The rendered .hadolint.yaml lists every rule
+# that is off under `ignored:`, fails on every level (`failure-threshold: style`), so a rule that is
+# on always fails, and turns inline `# hadolint` comments off (`disable-ignore-pragma: true`).
+# Sources: rule files at https://github.com/hadolint/hadolint/tree/v2.16.1/src/Hadolint/Rule, and
+# the survey in atlases/docker/repos.md (36 repos with a hadolint config).
+hadolint: v2.16.1
+rules:
+  - rule: DL1000
+    state: on
+    why: "It is hadolint's parse error: hadolint checks nothing else in a file it cannot parse, and reports it whatever its settings say (src/Hadolint/Formatter/Json.hs at v2.16.1)."
+  - rule: DL1001
+    state: off
+    why: "The kit already refuses every # hadolint comment, the global and stage forms DL1001 misses included, and hadolint runs with disable-ignore-pragma."
+  - rule: DL3000
+    state: off
+    why: "BuildKit's WorkdirRelativePath owns it: it reports a relative WORKDIR with no absolute one before it, while DL3000 also reports one after an absolute WORKDIR, which is well defined."
+  - rule: DL3001
+    state: off
+    why: "It names commands (ps, kill, mount, service, ssh), not bugs: starting a service in a RUN to seed data at build time is a working pattern."
+  - rule: DL3002
+    state: off
+    why: "It reports every stage whose last USER is root, build stages that never run included; the kit's final-user check owns the stage the image runs."
+  - rule: DL3003
+    state: off
+    why: "A cd inside one RUN changes only that RUN's shell, and five surveyed configs turn the rule off for subshells and one-off steps."
+  - rule: DL3004
+    state: on
+    why: "sudo in a build either does nothing (the build runs as root) or prompts for a password the build cannot give."
+  - rule: DL3006
+    state: off
+    why: "The kit's pinned-image check owns it: it asks for a tag and a digest, and DL3006 passes an image pinned by digest without a tag."
+  - rule: DL3007
+    state: off
+    why: "The kit's pinned-image check owns it and refuses the latest tag next to a digest too."
+  - rule: DL3008
+    state: off
+    why: "Debian's archive keeps one version of a package per suite (trixie main, measured 2026-12-15: 68200 entries, 5 repeated names), so a pinned apt version breaks the build once it is replaced; 26 of 36 surveyed configs turn it off."
+  - rule: DL3009
+    state: off
+    why: "Leftover apt lists cost image size, not correctness, and a final stage on a minimal base has no apt at all."
+  - rule: DL3010
+    state: off
+    why: "It asks for ADD to unpack archives, which DL3020 and CIS 4.9 advise against; either form builds the same files."
+  - rule: DL3011
+    state: off
+    why: "The kit's dockerfile-build check owns it: BuildKit refuses a port outside 0 to 65535 (invalid containerPort)."
+  - rule: DL3012
+    state: on
+    why: "Only the last HEALTHCHECK of a stage takes effect, so an earlier one is dead code that reads as live; it owns what BuildKit's MultipleInstructionsDisallowed reports for HEALTHCHECK."
+  - rule: DL3013
+    state: on
+    why: "PyPI keeps every published version installable with ==, so a pin never breaks the build, while an unpinned pip install takes whatever release is newest when the image builds; installs from -r, -c or . pass."
+  - rule: DL3014
+    state: on
+    why: "apt-get install without -y stops at its prompt and aborts in a build, which has no terminal."
+  - rule: DL3015
+    state: off
+    why: "Recommended packages are sometimes what the software needs: in Debian trixie libcurl4t64 and wget recommend ca-certificates, without which HTTPS fails."
+  - rule: DL3016
+    state: on
+    why: "The npm registry keeps every version published more than 72 hours (npm unpublish policy), so a pin never breaks the build, while an unpinned npm install takes whatever release is newest when the image builds."
+  - rule: DL3018
+    state: off
+    why: "Alpine's index keeps one version of a package per branch (v3.23 main, measured 2026-12-15: 5869 packages, no repeats), so a pinned apk version breaks the build once it is replaced; 17 of 36 surveyed configs turn it off."
+  - rule: DL3019
+    state: off
+    why: "The apk cache costs image size, not correctness."
+  - rule: DL3020
+    state: on
+    why: "ADD unpacks local archives and fetches URLs, so a COPY that reads as a copy can do either; CIS 4.9 asks for COPY."
+  - rule: DL3021
+    state: on
+    why: "Docker refuses a COPY of several sources to a destination without a trailing slash."
+  - rule: DL3022
+    state: on
+    why: "COPY --from a name that is no earlier stage and carries no tag is a misspelled stage or an image pulled at an unpinned version."
+  - rule: DL3023
+    state: off
+    why: "The kit's dockerfile-build check owns it: BuildKit refuses a stage that copies from itself (circular dependency detected on stage)."
+  - rule: DL3024
+    state: on
+    why: "Two stages with one name make COPY --from and --target refer to only one of them; it owns BuildKit's DuplicateStageName."
+  - rule: DL3025
+    state: on
+    why: "A shell-form CMD or ENTRYPOINT runs under /bin/sh -c, so the program is not PID 1 and never receives SIGTERM, and the container is killed after the stop timeout; it owns BuildKit's JSONArgsRecommended."
+  - rule: DL3026
+    state: off
+    why: "It reports only against a list of trusted registries, and the kit names none; the pinned-image check fixes what each image reference pulls."
+  - rule: DL3027
+    state: on
+    why: "apt warns that it has no stable command-line interface for scripts; apt-get is the interface for them."
+  - rule: DL3028
+    state: on
+    why: "RubyGems keeps published versions, so a pin holds the build, while an unpinned gem install takes the newest release when the image builds."
+  - rule: DL3029
+    state: off
+    why: "BuildKit's FromPlatformFlagConstDisallowed owns it: it allows a constant platform in a stage named for it, while DL3029 refuses every --platform that names no build argument."
+  - rule: DL3030
+    state: on
+    why: "yum install without -y stops at its prompt and fails in a build, which has no terminal."
+  - rule: DL3032
+    state: off
+    why: "The yum cache costs image size, not correctness."
+  - rule: DL3033
+    state: off
+    why: "A pinned yum version breaks the build once the distribution's repository replaces it, as DL3008 does for apt."
+  - rule: DL3034
+    state: on
+    why: "zypper without its non-interactive switch stops at its prompt and fails in a build, which has no terminal."
+  - rule: DL3035
+    state: off
+    why: "Whether a build should install the distribution's updates is a choice sources split on (atlases/docker/recurring-checks.md, entry 11), and trivy deprecated its matching apt-get dist-upgrade check."
+  - rule: DL3036
+    state: off
+    why: "The zypper cache costs image size, not correctness."
+  - rule: DL3037
+    state: off
+    why: "A pinned zypper version breaks the build once the distribution's repository replaces it, as DL3008 does for apt."
+  - rule: DL3038
+    state: on
+    why: "dnf install without -y stops at its prompt and fails in a build, which has no terminal."
+  - rule: DL3040
+    state: off
+    why: "The dnf cache costs image size, not correctness."
+  - rule: DL3041
+    state: off
+    why: "A pinned dnf version breaks the build once the distribution's repository replaces it, as DL3008 does for apt."
+  - rule: DL3042
+    state: off
+    why: "The pip cache costs image size, not correctness."
+  - rule: DL3043
+    state: off
+    why: "The kit's dockerfile-build check owns it: BuildKit refuses ONBUILD, FROM and MAINTAINER as ONBUILD triggers."
+  - rule: DL3044
+    state: on
+    why: "In ENV A=1 B=$A, B gets the value A had before the line, not 1: the line does not do what it reads as."
+  - rule: DL3045
+    state: on
+    why: "A relative COPY destination with no WORKDIR in the stage lands wherever the base image's WORKDIR points, which changes when the base does."
+  - rule: DL3046
+    state: on
+    why: "useradd with a UID longer than five digits and without -l writes a sparse lastlog of that size into the layer, which can reach gigabytes."
+  - rule: DL3047
+    state: off
+    why: "wget's progress output fills build logs; it is not a bug."
+  - rule: DL3048
+    state: off
+    why: "Docker accepts any label key; the reverse-DNS form it asks for is naming taste."
+  - rule: DL3049
+    state: off
+    why: "It reports only labels a label-schema requires, and the kit sets no label-schema."
+  - rule: DL3050
+    state: off
+    why: "It reports only with strict-labels and a label-schema, and the kit sets neither."
+  - rule: DL3051
+    state: off
+    why: "It reports only labels a label-schema names, and the kit sets no label-schema."
+  - rule: DL3052
+    state: off
+    why: "It reports only labels a label-schema names, and the kit sets no label-schema."
+  - rule: DL3053
+    state: off
+    why: "It reports only labels a label-schema names, and the kit sets no label-schema."
+  - rule: DL3054
+    state: off
+    why: "It reports only labels a label-schema names, and the kit sets no label-schema."
+  - rule: DL3055
+    state: off
+    why: "It reports only labels a label-schema names, and the kit sets no label-schema."
+  - rule: DL3056
+    state: off
+    why: "It reports only labels a label-schema names, and the kit sets no label-schema."
+  - rule: DL3057
+    state: off
+    why: "Kubernetes ignores an image's HEALTHCHECK and runs its own probes (atlases/docker/recurring-checks.md, entry 15), and 108 of 1884 surveyed Dockerfiles have one."
+  - rule: DL3058
+    state: off
+    why: "It reports only labels a label-schema names, and the kit sets no label-schema."
+  - rule: DL3059
+    state: off
+    why: "Separate RUN steps give separate cache layers, the reason nine surveyed configs give for turning it off; it is not a bug."
+  - rule: DL3060
+    state: off
+    why: "The yarn cache costs image size, not correctness."
+  - rule: DL3061
+    state: off
+    why: "The kit's dockerfile-build check owns it: BuildKit refuses a Dockerfile whose first instruction is not FROM or ARG (no build stage in current context)."
+  - rule: DL3062
+    state: off
+    why: "Inside a module, go install without @version builds the version go.mod requires, which is already pinned, and the rule also reports go run main.go."
+  - rule: DL3063
+    state: on
+    why: "scratch and context are reserved: a stage with either name is unreachable by that name; it owns BuildKit's ReservedStageName."
+  - rule: DL3064
+    state: off
+    why: "BuildKit's SecretsUsedInArgOrEnv owns it: both report an ARG or ENV whose name reads as a secret, and BuildKit also passes names that carry public, file or version."
+  - rule: DL3065
+    state: off
+    why: "--platform=$TARGETPLATFORM repeats the default: redundant text, not a bug."
+  - rule: DL3066
+    state: off
+    why: "It reports a named USER in every stage, build stages included; the kit's final-user check asks for a numeric UID in the final stage, the one Kubernetes refuses with runAsNonRoot when the user is a name."
+  - rule: DL3067
+    state: off
+    why: "Copying a whole stage's filesystem is how cross-compilation helpers ship their files (atlases/docker/repos.md, inline pragmas); it is not a bug by itself."
+  - rule: DL3068
+    state: on
+    why: "PECL keeps published versions, so a pin holds the build, while an unpinned pecl install takes the newest release when the image builds."
+  - rule: DL3069
+    state: on
+    why: "Packagist keeps published versions, so a pin holds the build, while an unpinned composer require takes the newest release when the image builds."
+  - rule: DL4000
+    state: on
+    why: "MAINTAINER is deprecated; a LABEL holds the author; it owns BuildKit's MaintainerDeprecated."
+  - rule: DL4001
+    state: off
+    why: "An image with both wget and curl is larger, not wrong."
+  - rule: DL4003
+    state: on
+    why: "Only the last CMD of a stage takes effect, so an earlier one is dead code that reads as live; it owns what BuildKit's MultipleInstructionsDisallowed reports for CMD."
+  - rule: DL4004
+    state: on
+    why: "Only the last ENTRYPOINT of a stage takes effect, so an earlier one is dead code that reads as live; it owns what BuildKit's MultipleInstructionsDisallowed reports for ENTRYPOINT."
+  - rule: DL4005
+    state: on
+    why: "Linking another shell over /bin/sh changes the shell every script of the base image runs under; SHELL changes it for the Dockerfile alone."
+  - rule: DL4006
+    state: on
+    why: "Without pipefail, a RUN whose pipe fails early (curl | tar) succeeds with what the last command made, and the image ships broken."

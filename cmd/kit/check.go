@@ -60,6 +60,10 @@ func steps() []step {
 		{"migration history", true, (*checker).migrationHistory},
 		{"sqlc", true, (*checker).sqlQueries},
 		{"buf", true, (*checker).protos},
+		{"terraform checks", true, terraformOnly((*checker).terraformChecks)},
+		{"terraform fmt", true, terraformOnly((*checker).terraformFormat)},
+		{"tflint", true, terraformOnly((*checker).tflint)},
+		{"terraform validate", false, terraformOnly((*checker).terraformValidate)},
 		{"go mod tidy", false, goOnly((*checker).tidy)},
 		{"go generate", false, goOnly((*checker).generated)},
 		{"go test", false, goOnly((*checker).tests)},
@@ -73,6 +77,7 @@ func auditSteps() []step {
 	return []step{
 		{"govulncheck", false, goOnly((*checker).dependencies)},
 		{"osv-scanner", false, (*checker).lockfiles},
+		{"terraform init", false, terraformOnly((*checker).terraformInit)},
 	}
 }
 
@@ -603,12 +608,18 @@ func installed(name string) error {
 //     repository's zizmor.yml (crates/zizmor/src/cli.rs:252).
 //   - SHELLCHECK_OPTS: shellcheck v0.12.0 takes options from it, -e among
 //     them (shellcheck.hs:202), and actionlint runs shellcheck too.
+//   - TF_CLI_ARGS and TF_CLI_ARGS_<command> add flags to every Terraform and
+//     OpenTofu command, TF_DATA_DIR and TF_CLI_CONFIG_FILE move what they
+//     read, TERRAFORM_CONFIG is the old name of the latter, and
+//     TFLINT_CONFIG_FILE and TFLINT_PLUGIN_DIR do the same for TFLint
+//     v0.66.0 (docs/user-guide/environment_variables.md).
 func overrides(variable string) bool {
 	name, _, _ := strings.Cut(variable, "=")
 
 	return name == "GOFLAGS" || name == "SHELLCHECK_OPTS" ||
 		strings.HasPrefix(name, "GOLANGCI_") && name != "GOLANGCI_LINT_CACHE" ||
-		strings.HasPrefix(name, "HADOLINT_") || strings.HasPrefix(name, "ZIZMOR_")
+		strings.HasPrefix(name, "HADOLINT_") || strings.HasPrefix(name, "ZIZMOR_") ||
+		strings.HasPrefix(name, "TF_") || strings.HasPrefix(name, "TOFU_") || strings.HasPrefix(name, "TFLINT_") || name == "TERRAFORM_CONFIG"
 }
 
 // execute runs a command in dir with input and the environment added to the
@@ -716,7 +727,7 @@ func (c *checker) runSync(checkOnly bool) error {
 		return fmt.Errorf("open the project folder: %w", err)
 	}
 
-	return errors.Join(sync(root, checkOnly, io.Discard), root.Close())
+	return errors.Join(sync(root, checkOnly, io.Discard), syncTerraform(root, checkOnly, io.Discard), root.Close())
 }
 
 // modules finds the Go modules of the repository that no run of the checks

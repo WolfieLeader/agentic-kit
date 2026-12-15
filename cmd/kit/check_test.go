@@ -21,7 +21,7 @@ import (
 func passing() map[string]string {
 	return map[string]string{
 		"go.mod":           "module example.com/app\n\ngo 1.27.0\n",
-		"agentic-kit.yaml": "go:\n  role: library\n",
+		"agentic-kit.yaml": "go:\n  role: library\nterraform:\n  engine: opentofu\n",
 		"app.go":           "// Package app adds numbers.\npackage app\n\n// Add returns the sum of a and b.\nfunc Add(a, b int) int { return a + b }\n",
 		"app_test.go": "package app_test\n\nimport (\n\t\"testing\"\n\n\t\"example.com/app\"\n)\n\n" +
 			"func TestAdd(t *testing.T) {\n\tt.Parallel()\n\n\tif got := app.Add(1, 2); got != 3 {\n\t\tt.Errorf(\"Add(1, 2) = %d, want 3\", got)\n\t}\n}\n",
@@ -42,6 +42,9 @@ func passing() map[string]string {
 		"proto/buf.yaml":           "version: v2\nlint:\n  use:\n    - STANDARD\n",
 		"proto/acme/v1/item.proto": "syntax = \"proto3\";\n\npackage acme.v1;\n\nmessage Item {\n  string id = 1;\n}\n",
 		"testdata/sample/go.mod":   "module example.com/sample\n\ngo 1.27.0\n",
+		"infra/main.tf": "terraform {\n  required_version = \"1.13.11\"\n\n  backend \"pg\" {}\n}\n\n" +
+			"resource \"terraform_data\" \"d\" {\n  input = \"x\"\n}\n",
+		"infra/.terraform.lock.hcl": "# No provider: terraform_data is built in.\n",
 	}
 }
 

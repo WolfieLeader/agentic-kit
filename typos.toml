@@ -10,6 +10,8 @@ extend-exclude = ["atlases/", "guard/testdata/"]
 extend-ignore-re = ["//go:generat "]
 
 [default.extend-words]
+# Azure HDInsight, in the names of tflint-ruleset-azurerm's rules.
+hdinsight = "hdinsight"
 # Names of linters.
 decorder = "decorder"
 importas = "importas"

@@ -1,0 +1,13 @@
+{
+  "//": "Written by kit sync from agentic-kit.yaml. Do not edit: change agentic-kit.yaml and run `go tool kit sync`.",
+  "mcpServers": {
+    "gopls": {
+      "command": "go",
+      "args": [
+        "run",
+        "golang.org/x/tools/gopls@v0.25.0",
+        "mcp"
+      ]
+    }
+  }
+}

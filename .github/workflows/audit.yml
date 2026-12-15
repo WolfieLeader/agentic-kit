@@ -1,8 +1,10 @@
+# Written by kit sync from agentic-kit.yaml. Do not edit: change agentic-kit.yaml and run `go tool kit sync`.
+
 name: Audit
 
 # The checks that ask the network: their answer changes when a vulnerability
-# database does, so they run every day and when a dependency changes, not on
-# every pull request.
+# database does, so they run every day and when a dependency changes, not as
+# a required check.
 on:
   schedule:
     - cron: "17 5 * * *"
@@ -11,12 +13,9 @@ on:
     paths:
       - "**/go.mod"
       - "**/go.sum"
-      - "**/pnpm-lock.yaml"
-      - .github/workflows/audit.yml
-      - cmd/kit/**
+      - ".github/workflows/audit.yml"
 
-permissions:
-  contents: read
+permissions: {}
 
 concurrency:
   group: audit-${{ github.ref }}
@@ -26,16 +25,25 @@ jobs:
   audit:
     name: Audit
     runs-on: ubuntu-24.04
-    timeout-minutes: 15
+    timeout-minutes: 30
+    permissions:
+      contents: read
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
+      # Only to run go: the next step installs the Go that tools.tsv pins.
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: go.mod
+          cache: false
+      # The tools the kit runs, each at the release and sha256 its
+      # tools/tools.tsv pins, from the kit's module at the version go.mod pins.
       - name: Install the tools
         run: |
-          PREFIX="$RUNNER_TEMP/tools" sh tools/ubuntu.sh
+          go mod download github.com/WolfieLeader/agentic-kit
+          dir="$(go list -m -f '{{.Dir}}' github.com/WolfieLeader/agentic-kit)"
+          PREFIX="$RUNNER_TEMP/tools" sh "$dir/tools/ubuntu.sh"
           echo "$RUNNER_TEMP/tools/bin" >> "$GITHUB_PATH"
-      - name: Build kit
-        run: go build -o "$RUNNER_TEMP/tools/bin/kit" ./cmd/kit
       - name: Audit
-        run: kit audit
+        run: go tool kit audit

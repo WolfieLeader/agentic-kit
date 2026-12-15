@@ -7,8 +7,11 @@
 // migrations, Protocol Buffers) read the whole repository, with or without a
 // go.mod. Run from the project's folder:
 //
-//	kit sync           writes .golangci.yml
-//	kit sync -check    fails when .golangci.yml is not what sync would write,
+//	kit sync           writes .golangci.yml, and at the top of a repository
+//	                   the agent harness: Claude Code's and Codex's settings
+//	                   and hooks, .mcp.json, the kit's section of AGENTS.md,
+//	                   the CI workflows, and the branch rules
+//	kit sync -check    fails when a file is not what sync would write,
 //	                   when a directive goes around agentic-kit.yaml,
 //	                   or when golangci-lint skips code that agentic-kit.yaml
 //	                   does not account for
@@ -43,6 +46,7 @@ import (
 	"strconv"
 	"strings"
 
+	"github.com/WolfieLeader/agentic-kit/harness"
 	kit "github.com/WolfieLeader/agentic-kit/kits/go"
 )
 
@@ -96,6 +100,8 @@ func run(ctx context.Context, args []string, dir string, out io.Writer) error {
 		return hookCommitMsg(ctx, dir, args[1])
 	case "hook-pre-push":
 		return hookPrePush(ctx, dir, os.Stdin, out)
+	case "hook-stop":
+		return hookStop(ctx, dir, os.Stdin, out)
 	default:
 		return errors.New(usage)
 	}
@@ -125,10 +131,16 @@ func run(ctx context.Context, args []string, dir string, out io.Writer) error {
 	return errors.Join(sync(root, *checkFlag, out), root.Close())
 }
 
-// sync renders the project's configuration and writes it, or with check
+// sync writes what every kit in use renders, and the agent harness, or with
+// check compares them with the files in the folder.
+func sync(root *os.Root, check bool, out io.Writer) error {
+	return errors.Join(syncGo(root, check, out), syncHarness(root, check, out))
+}
+
+// syncGo renders the project's configuration and writes it, or with check
 // compares it with the one in the folder and reads the code for directives
 // that go around the project file.
-func sync(root *os.Root, check bool, out io.Writer) error {
+func syncGo(root *os.Root, check bool, out io.Writer) error {
 	project, want, modulePath, err := render(root)
 	if errors.Is(err, errNoGoModule) {
 		return say(out, "no go.mod here: the Go kit has nothing to write\n")
@@ -187,7 +199,7 @@ func checked(have, want []byte, found findings, out io.Writer) error {
 
 	if !bytes.Equal(have, want) {
 		problems = append(problems, fmt.Errorf("%s is not what the kit renders from %s: run `kit sync` and review the change.\n%s",
-			kit.ConfigFile, kit.ProjectFile, difference(have, want)))
+			kit.ConfigFile, kit.ProjectFile, harness.Difference(have, want)))
 	}
 
 	if len(found.comments) > 0 {
@@ -420,28 +432,4 @@ func skipped(module fs.FS, name string) error {
 	}
 
 	return nil
-}
-
-// difference shows the first line where two configurations differ.
-func difference(have, want []byte) string {
-	haveLines, wantLines := strings.Split(string(have), "\n"), strings.Split(string(want), "\n")
-
-	for i := range max(len(haveLines), len(wantLines)) {
-		var a, b string
-
-		if i < len(haveLines) {
-			a = haveLines[i]
-		}
-
-		if i < len(wantLines) {
-			b = wantLines[i]
-		}
-
-		if a != b {
-			// Quoted, so a difference in white space or in line endings shows.
-			return fmt.Sprintf("line %d\n  in the file: %q\n  rendered:    %q", i+1, a, b)
-		}
-	}
-
-	return ""
 }

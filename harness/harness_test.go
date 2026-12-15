@@ -1,0 +1,562 @@
+package harness
+
+import (
+	"bufio"
+	"bytes"
+	"encoding/json/v2"
+	"errors"
+	"flag"
+	"io"
+	"maps"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"slices"
+	"strings"
+	"testing"
+
+	"github.com/WolfieLeader/agentic-kit/guard"
+)
+
+var update = flag.Bool("update", false, "rewrite the files in testdata/render")
+
+// project is a project of every kind the harness renders: a kit with picks,
+// lockfiles and a server, and additions of its own.
+func project() *Project {
+	return &Project{
+		Kits: []Kit{{
+			Name:      "Go",
+			Picks:     []Pick{{Job: "JSON", Use: "encoding/json/v2"}, {Job: "YAML", Use: "go.yaml.in/yaml/v4"}},
+			Lockfiles: []string{"**/go.mod", "**/go.sum"},
+			Servers:   []Server{Gopls()},
+		}},
+		Own: Section{
+			Deny:  []string{"Read(./private/**)"},
+			Ask:   []string{"Bash(git push:*)"},
+			Allow: []Allow{{Rule: "Bash(make test)", Why: "The tests run offline in a container."}},
+		},
+	}
+}
+
+// TestRender compares every file the harness renders with the one in
+// testdata/render. go test -update rewrites them; review the change.
+func TestRender(t *testing.T) {
+	t.Parallel()
+
+	files, err := Render(project())
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	for _, f := range files {
+		golden := filepath.Join("testdata", "render", filepath.FromSlash(f.Path))
+
+		if *update {
+			if err = os.MkdirAll(filepath.Dir(golden), 0o755); err != nil {
+				t.Fatal(err)
+			}
+
+			if err = os.WriteFile(golden, f.Data, 0o644); err != nil {
+				t.Fatal(err)
+			}
+
+			continue
+		}
+
+		want, err := os.ReadFile(golden)
+		if err != nil {
+			t.Fatalf("%s: %v (run go test -update)", f.Path, err)
+		}
+
+		if !bytes.Equal(f.Data, want) {
+			t.Errorf("%s differs from %s: %s", f.Path, golden, Difference(f.Data, want))
+		}
+	}
+}
+
+// TestRenderMarksEveryFile: sync tells the kit's files by the marker in
+// their first two lines, so each file must carry it there.
+func TestRenderMarksEveryFile(t *testing.T) {
+	t.Parallel()
+
+	files, err := Render(project())
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	for _, f := range files {
+		if !marked(f.Data) {
+			t.Errorf("%s has no marker in its first two lines", f.Path)
+		}
+
+		if strings.HasSuffix(f.Path, ".json") {
+			var v map[string]any
+			if err := json.Unmarshal(f.Data, &v); err != nil {
+				t.Errorf("%s is not JSON: %v", f.Path, err)
+			}
+		}
+	}
+}
+
+// TestSecretReadsFollowTheGuard: every secret file the guard knows has a
+// deny rule, so Claude Code's own file tools refuse what the guard refuses
+// in a shell.
+func TestSecretReadsFollowTheGuard(t *testing.T) {
+	t.Parallel()
+
+	rules := secretReads()
+	secrets := guard.Secrets()
+
+	var want []string
+
+	for _, s := range secrets.Stems {
+		want = append(want, "Read(**/"+s+")", "Read(**/"+s+".*)")
+	}
+
+	for _, n := range secrets.Names {
+		want = append(want, "Read(//**/"+n+")")
+	}
+
+	for _, e := range secrets.Exts {
+		want = append(want, "Read(//**/*"+e+")")
+	}
+
+	for _, s := range secrets.Safe {
+		want = append(want, "Read(!**/*"+s+")")
+	}
+
+	for _, f := range secrets.HomeFolders {
+		want = append(want, "Read(~/"+f+"/**)")
+	}
+
+	for _, w := range want {
+		if !slices.Contains(rules, w) {
+			t.Errorf("no deny rule %s", w)
+		}
+	}
+
+	// A ! rule carves only out of the relative rules before it.
+	last := slices.IndexFunc(rules, func(r string) bool { return strings.HasPrefix(r, "Read(!") })
+	for _, r := range rules[last:] {
+		if strings.HasPrefix(r, "Read(**/") {
+			t.Errorf("%s comes after the template rules, which do not carve out of it", r)
+		}
+	}
+}
+
+// TestGoplsToolsAreDecided: every tool gopls offers is allowed or denied
+// with a reason. testdata/gopls-tools.txt is what the pinned gopls lists;
+// TestGoplsToolsOnline checks it against the real server.
+func TestGoplsToolsAreDecided(t *testing.T) {
+	t.Parallel()
+
+	data, err := os.ReadFile(filepath.Join("testdata", "gopls-tools.txt"))
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	gopls := Gopls()
+	listed := strings.Fields(string(data))
+
+	if decided := gopls.Decided(); !slices.Equal(listed, decided) {
+		t.Errorf("gopls %s lists %v, and the kit decides %v", GoplsVersion, listed, decided)
+	}
+
+	for _, d := range gopls.Deny {
+		if !sentence(d.Why) {
+			t.Errorf("%s: the reason must be a sentence", d.Name)
+		}
+	}
+}
+
+// TestGoplsToolsOnline starts the pinned gopls and asks it for its tools.
+func TestGoplsToolsOnline(t *testing.T) {
+	if os.Getenv("KIT_ONLINE") == "" {
+		t.Skip("needs the network: set KIT_ONLINE=1")
+	}
+
+	gopls := Gopls()
+
+	cmd := exec.CommandContext(t.Context(), gopls.Command, gopls.Args...)
+	cmd.Dir = t.TempDir()
+
+	in, err := cmd.StdinPipe()
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	out, err := cmd.StdoutPipe()
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	if err = cmd.Start(); err != nil {
+		t.Fatal(err)
+	}
+
+	t.Cleanup(func() {
+		if err := in.Close(); err != nil {
+			t.Error(err)
+		}
+
+		// The test's context ends before the clean-up, which kills gopls.
+		if err := cmd.Wait(); err != nil {
+			t.Logf("gopls: %v", err)
+		}
+	})
+
+	lines := bufio.NewScanner(out)
+	lines.Buffer(nil, 1<<20)
+
+	send := func(message string) {
+		if _, err := io.WriteString(in, message+"\n"); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	type message struct {
+		Result struct {
+			Instructions *string `json:"instructions"`
+			Tools        []struct {
+				Name string `json:"name"`
+			} `json:"tools"`
+		} `json:"result"`
+	}
+
+	answer := func() message {
+		if !lines.Scan() {
+			t.Fatalf("gopls said nothing: %v", lines.Err())
+		}
+
+		var m message
+		if err := json.Unmarshal(lines.Bytes(), &m, json.RejectUnknownMembers(false)); err != nil {
+			t.Fatal(err)
+		}
+
+		return m
+	}
+
+	send(`{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-06-18","capabilities":{},"clientInfo":{"name":"kit","version":"0"}}}`)
+
+	if init := answer(); init.Result.Instructions != nil {
+		t.Errorf("gopls sends instructions at start now: decide whether agents should read them")
+	}
+
+	send(`{"jsonrpc":"2.0","method":"notifications/initialized"}`)
+	send(`{"jsonrpc":"2.0","id":2,"method":"tools/list"}`)
+
+	var listed []string
+	for _, tool := range answer().Result.Tools {
+		listed = append(listed, tool.Name)
+	}
+
+	slices.Sort(listed)
+
+	if decided := gopls.Decided(); !slices.Equal(listed, decided) {
+		t.Errorf("gopls %s lists %v, and the kit decides %v: decide the new tools, and write the list to testdata/gopls-tools.txt",
+			GoplsVersion, listed, decided)
+	}
+}
+
+// TestParseSection refuses what Claude Code would not read, and an allow
+// rule with no reason.
+func TestParseSection(t *testing.T) {
+	t.Parallel()
+
+	for _, c := range []struct{ name, yaml, fails string }{
+		{"none", "go:\n  role: cli\n", ""},
+		{"every key", "harness:\n  deny: [\"Read(./x/**)\"]\n  ask: [\"Bash(git push:*)\"]\n  allow:\n    - rule: Bash(make)\n      why: It builds.\n  budget: 1000\n", ""},
+		{"unknown key", "harness:\n  allowed: []\n", "allowed"},
+		{"bad rule", "harness:\n  deny: [\"read files\"]\n", "not a permission rule"},
+		{"no why", "harness:\n  allow:\n    - rule: Bash(make)\n", "why must be one sentence"},
+		{"budget past Codex", "harness:\n  budget: 40000\n", "budget"},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			t.Parallel()
+
+			_, err := ParseSection([]byte(c.yaml))
+
+			switch {
+			case c.fails == "" && err != nil:
+				t.Errorf("refused: %v", err)
+			case c.fails != "" && (err == nil || !strings.Contains(err.Error(), c.fails)):
+				t.Errorf("got %v, want an error about %q", err, c.fails)
+			}
+		})
+	}
+}
+
+// folder makes a project folder at the top of a repository, whose go.mod
+// lists the tools.
+func folder(t *testing.T, files map[string]string) *os.Root {
+	t.Helper()
+
+	dir := t.TempDir()
+	all := map[string]string{
+		".git/HEAD": "ref: refs/heads/main\n",
+		"go.mod":    "module example.com/app\n\ngo 1.27.0\n\ntool (\n\t" + strings.Join(Tools, "\n\t") + "\n)\n",
+	}
+
+	maps.Copy(all, files)
+
+	for name, data := range all {
+		path := filepath.Join(dir, filepath.FromSlash(name))
+		if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
+			t.Fatal(err)
+		}
+
+		if err := os.WriteFile(path, []byte(data), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	root, err := os.OpenRoot(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	t.Cleanup(func() { _ = root.Close() })
+
+	return root
+}
+
+func read(t *testing.T, root *os.Root, name string) string {
+	t.Helper()
+
+	data, err := root.ReadFile(name)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	return string(data)
+}
+
+// TestSyncWritesThenChecks: a first sync writes every file, a second finds
+// them up to date, and the check passes. A hand edit fails the check, and
+// the next sync puts the file back.
+func TestSyncWritesThenChecks(t *testing.T) {
+	t.Parallel()
+
+	root := folder(t, nil)
+	p := project()
+
+	var out bytes.Buffer
+	if err := Sync(root, p, false, &out); err != nil {
+		t.Fatalf("sync: %v", err)
+	}
+
+	files, err := Render(p)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	for _, f := range files {
+		if !strings.Contains(out.String(), "wrote "+f.Path) {
+			t.Errorf("sync did not write %s:\n%s", f.Path, out.String())
+		}
+	}
+
+	if got := read(t, root, claudeMD); got != claudeImport+"\n" {
+		t.Errorf("CLAUDE.md is %q", got)
+	}
+
+	if err = Sync(root, p, true, io.Discard); err != nil {
+		t.Fatalf("check after sync: %v", err)
+	}
+
+	if err = root.WriteFile(claudeSettingsFile, []byte(strings.Replace(read(t, root, claudeSettingsFile), `"timeout": 10`, `"timeout": 1`, 1)), 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	err = Sync(root, p, true, io.Discard)
+	if err == nil || !strings.Contains(err.Error(), claudeSettingsFile+" is not what the kit renders") {
+		t.Fatalf("check after an edit: %v", err)
+	}
+
+	if err = Sync(root, p, false, io.Discard); err != nil {
+		t.Fatal(err)
+	}
+
+	if err = Sync(root, p, true, io.Discard); err != nil {
+		t.Errorf("check after the second sync: %v", err)
+	}
+}
+
+// TestSyncRefusesFilesItDidNotWrite: a workflow or a settings file the
+// project wrote stays as it is, and sync says where its content goes.
+func TestSyncRefusesFilesItDidNotWrite(t *testing.T) {
+	t.Parallel()
+
+	own := "{\n  \"permissions\": {\"allow\": [\"Bash(*)\"]}\n}\n"
+	root := folder(t, map[string]string{claudeSettingsFile: own})
+
+	for _, check := range []bool{false, true} {
+		err := Sync(root, project(), check, io.Discard)
+		if err == nil || !strings.Contains(err.Error(), claudeSettingsFile+" was not written by kit sync") ||
+			!strings.Contains(err.Error(), "harness section of "+ProjectFile) {
+			t.Errorf("check %v: %v", check, err)
+		}
+	}
+
+	if got := read(t, root, claudeSettingsFile); got != own {
+		t.Errorf("sync changed the project's file to %q", got)
+	}
+}
+
+// TestSyncKeepsTheProjectsText: the project's text around the kit's section
+// of AGENTS.md stays as it is.
+func TestSyncKeepsTheProjectsText(t *testing.T) {
+	t.Parallel()
+
+	p := project()
+
+	files, err := Render(p)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	section := string(files[len(files)-1].Data)
+
+	for _, c := range []struct{ name, have, want string }{
+		{"no file", "", section},
+		{"no section", "# App\n\nRead docs/.\n", "# App\n\nRead docs/.\n\n" + section},
+		{"an old section", "# App\n\n" + beginPrefix + " old -->\nold\n" + sectionEnd + "\n\n## Ours\n", "# App\n\n" + section + "\n## Ours\n"},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			t.Parallel()
+
+			files := map[string]string{}
+			if c.have != "" {
+				files[agentsFile] = c.have
+			}
+
+			root := folder(t, files)
+			if err := Sync(root, p, false, io.Discard); err != nil {
+				t.Fatal(err)
+			}
+
+			if got := read(t, root, agentsFile); got != c.want {
+				t.Errorf("AGENTS.md:\n%s\nwant:\n%s", got, c.want)
+			}
+		})
+	}
+}
+
+// TestSyncRefusesBrokenMarkers: two sections, or an end before the begin,
+// leave the kit no place to write.
+func TestSyncRefusesBrokenMarkers(t *testing.T) {
+	t.Parallel()
+
+	for _, have := range []string{
+		beginPrefix + " -->\n" + sectionEnd + "\n" + beginPrefix + " -->\n" + sectionEnd + "\n",
+		sectionEnd + "\n" + beginPrefix + " -->\n",
+		beginPrefix + " -->\nno end\n",
+		"text " + beginPrefix + " -->\n" + sectionEnd + "\n",
+	} {
+		root := folder(t, map[string]string{agentsFile: have})
+
+		if err := Sync(root, project(), false, io.Discard); err == nil || !strings.Contains(err.Error(), agentsFile) {
+			t.Errorf("%q: %v", have, err)
+		}
+
+		if got := read(t, root, agentsFile); got != have {
+			t.Errorf("sync changed AGENTS.md to %q", got)
+		}
+	}
+}
+
+// TestSyncNeedsClaudeToReadAgents: a CLAUDE.md that does not import
+// AGENTS.md hides it from Claude Code.
+func TestSyncNeedsClaudeToReadAgents(t *testing.T) {
+	t.Parallel()
+
+	for _, c := range []struct {
+		name, claude string
+		fails        bool
+	}{
+		{"import", "# Notes\n\n@AGENTS.md\n", false},
+		{"no import", "# Notes\n\nSee AGENTS.md.\n", true},
+		{"an import in a sentence", "Read @AGENTS.md first.\n", true},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			t.Parallel()
+
+			root := folder(t, map[string]string{claudeMD: c.claude})
+			err := Sync(root, project(), false, io.Discard)
+
+			if c.fails != (err != nil) {
+				t.Errorf("sync: %v", err)
+			}
+
+			if got := read(t, root, claudeMD); got != c.claude {
+				t.Errorf("sync changed CLAUDE.md to %q", got)
+			}
+		})
+	}
+
+	root := folder(t, nil)
+	if err := root.Symlink(agentsFile, claudeMD); err != nil {
+		t.Fatal(err)
+	}
+
+	if err := Sync(root, project(), false, io.Discard); err != nil {
+		t.Errorf("CLAUDE.md as a link to AGENTS.md: %v", err)
+	}
+}
+
+// TestSyncHoldsTheBudget: what every agent reads on every turn fits the
+// budget.
+func TestSyncHoldsTheBudget(t *testing.T) {
+	t.Parallel()
+
+	p := project()
+	p.Own.Budget = 4000
+
+	root := folder(t, map[string]string{claudeMD: "@AGENTS.md\n\n" + strings.Repeat("Say less.\n", 400)})
+
+	err := Sync(root, p, false, io.Discard)
+	if err == nil || !strings.Contains(err.Error(), "over the budget of 4000") {
+		t.Errorf("sync: %v", err)
+	}
+}
+
+// TestSyncWaitsForTheTools: the harness is written once go.mod lists the
+// kit, in a tool block or on a line of its own, and not before. Listing the
+// kit and not the guard is an error: the guard hook would block every call.
+func TestSyncWaitsForTheTools(t *testing.T) {
+	t.Parallel()
+
+	for _, c := range []struct {
+		name, mod string
+		writes    bool
+		fails     string
+	}{
+		{"no tools", "module a\n\ngo 1.27.0\n", false, ""},
+		{"a tool block", "module a\n\ngo 1.27.0\n\ntool (\n\t" + Tools[0] + "\n\t" + Tools[1] + "\n)\n", true, ""},
+		{"tool lines", "module a\n\ngo 1.27.0\n\ntool " + Tools[0] + "\ntool " + Tools[1] + "\n", true, ""},
+		{"the kit alone", "module a\n\ngo 1.27.0\n\ntool " + Tools[0] + "\n", false, "go get -tool " + Tools[1]},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			t.Parallel()
+
+			root := folder(t, map[string]string{"go.mod": c.mod})
+			err := Sync(root, project(), false, io.Discard)
+
+			switch {
+			case c.fails == "" && err != nil:
+				t.Fatalf("sync: %v", err)
+			case c.fails != "" && (err == nil || !strings.Contains(err.Error(), c.fails)):
+				t.Fatalf("got %v, want an error with %q", err, c.fails)
+			}
+
+			_, err = root.Stat(claudeSettingsFile)
+			if wrote := err == nil; wrote != c.writes {
+				t.Errorf("wrote the harness: %v, want %v", wrote, c.writes)
+			}
+
+			if !c.writes && !errors.Is(err, os.ErrNotExist) {
+				t.Errorf("stat: %v", err)
+			}
+		})
+	}
+}

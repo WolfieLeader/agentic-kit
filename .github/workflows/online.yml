@@ -1,0 +1,36 @@
+name: Online
+
+# The kit's own tests that ask the network: the third-party paths of the
+# picks against proxy.golang.org, and kit audit. Not required: the network
+# can fail a run that the code did not.
+on:
+  pull_request:
+  push:
+    branches: [main]
+
+permissions: {}
+
+concurrency:
+  group: online-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  test:
+    name: Online tests
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      # Go, golangci-lint and the other tools, at the versions tools.tsv pins.
+      - name: Install the tools
+        run: |
+          PREFIX="$RUNNER_TEMP/tools" sh tools/ubuntu.sh
+          echo "$RUNNER_TEMP/tools/bin" >> "$GITHUB_PATH"
+      - name: Test
+        run: go test ./...
+        env:
+          KIT_ONLINE: "1"

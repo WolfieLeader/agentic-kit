@@ -1,0 +1,147 @@
+{
+  "//": "Written by kit sync from agentic-kit.yaml. Do not edit: change agentic-kit.yaml and run `go tool kit sync`.",
+  "$schema": "https://json.schemastore.org/claude-code-settings.json",
+  "attribution": {
+    "commit": "",
+    "pr": "",
+    "sessionUrl": false
+  },
+  "claudeMdExcludes": [
+    "**/node_modules/**/CLAUDE.md",
+    "**/node_modules/**/AGENTS.md",
+    "**/vendor/**/CLAUDE.md",
+    "**/vendor/**/AGENTS.md"
+  ],
+  "permissions": {
+    "allow": [
+      "mcp__gopls__go_diagnostics",
+      "mcp__gopls__go_file_context",
+      "mcp__gopls__go_package_api",
+      "mcp__gopls__go_rename_symbol",
+      "mcp__gopls__go_search",
+      "mcp__gopls__go_symbol_references",
+      "mcp__gopls__go_workspace"
+    ],
+    "deny": [
+      "Read(**/.env)",
+      "Read(**/.env.*)",
+      "Read(**/.dev.vars)",
+      "Read(**/.dev.vars.*)",
+      "Read(!**/*.example)",
+      "Read(!**/*.sample)",
+      "Read(!**/*.template)",
+      "Read(!**/*.dist)",
+      "Read(!**/*.tpl)",
+      "Read(//**/.netrc)",
+      "Read(//**/.git-credentials)",
+      "Read(//**/.pgpass)",
+      "Read(//**/.npmrc)",
+      "Read(//**/.pypirc)",
+      "Read(//**/.vault-token)",
+      "Read(//**/credentials.json)",
+      "Read(//**/kubeconfig)",
+      "Read(//**/.envrc)",
+      "Read(//**/id_rsa)",
+      "Read(//**/id_dsa)",
+      "Read(//**/id_ecdsa)",
+      "Read(//**/id_ed25519)",
+      "Read(//**/id_ecdsa_sk)",
+      "Read(//**/id_ed25519_sk)",
+      "Read(//**/credentials.tfrc.json)",
+      "Read(//**/application_default_credentials.json)",
+      "Read(//**/.my.cnf)",
+      "Read(//**/.s3cfg)",
+      "Read(//**/*.pem)",
+      "Read(//**/*.key)",
+      "Read(//**/*.p12)",
+      "Read(//**/*.pfx)",
+      "Read(//**/*.p8)",
+      "Read(//**/*.jks)",
+      "Read(//**/*.keystore)",
+      "Read(//**/*.tfvars)",
+      "Read(//**/*.tfstate)",
+      "Read(//**/*.tfstate.backup)",
+      "Read(//**/*.ppk)",
+      "Read(//**/service-account*.json)",
+      "Read(//**/.secrets/**)",
+      "Read(//**/.aws/credentials)",
+      "Read(//**/.docker/config.json)",
+      "Read(//**/.kube/config)",
+      "Read(//**/.config/gh/hosts.yml)",
+      "Read(//**/.cargo/credentials.toml)",
+      "Read(//**/.cargo/credentials)",
+      "Read(//**/.gem/credentials)",
+      "Read(//**/.claude/.credentials.json)",
+      "Read(//**/.codex/auth.json)",
+      "Read(~/.gnupg/**)",
+      "Read(~/.password-store/**)",
+      "Read(~/.config/gcloud/**)",
+      "Read(~/.aws/sso/**)",
+      "Read(~/.aws/cli/**)",
+      "Edit(//**/.git/hooks/**)",
+      "Edit(//**/.git/config)",
+      "mcp__gopls__go_vulncheck"
+    ]
+  },
+  "hooks": {
+    "PreToolUse": [
+      {
+        "matcher": "Bash|PowerShell|Read|NotebookRead|Grep",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "go",
+            "args": [
+              "-C",
+              "${CLAUDE_PROJECT_DIR}",
+              "tool",
+              "agent-guard",
+              "--grep-skips-ignored"
+            ],
+            "timeout": 10,
+            "onFailure": "block"
+          }
+        ]
+      }
+    ],
+    "PreSkillShellCommand": [
+      {
+        "matcher": "Bash|PowerShell",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "go",
+            "args": [
+              "-C",
+              "${CLAUDE_PROJECT_DIR}",
+              "tool",
+              "agent-guard",
+              "--grep-skips-ignored"
+            ],
+            "timeout": 10,
+            "onFailure": "block"
+          }
+        ]
+      }
+    ],
+    "Stop": [
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "go",
+            "args": [
+              "-C",
+              "${CLAUDE_PROJECT_DIR}",
+              "tool",
+              "kit",
+              "hook-stop"
+            ],
+            "timeout": 120,
+            "onFailure": "continue"
+          }
+        ]
+      }
+    ]
+  }
+}

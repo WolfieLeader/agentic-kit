@@ -189,6 +189,6 @@ Nothing on this page is dropped. The order only says what is built first.
 | [Agent guard (`agent-guard`)](guard/README.md) | done |
 | [External skills catalog and `SKILL.md` validator](skills/README.md) | done |
 | Shared core: one Go module, one [`kit`](cmd/kit) that runs with or without a `go.mod`, `kit audit` for the network checks | done |
-| Shared core: `kit sync` writes the agent harness, a CI workflow and branch rules | in progress |
+| Shared core: `kit sync` writes the [agent harness](harness/README.md), a CI workflow and branch rules | done |
 | Atlases: TypeScript, Docker, Kubernetes, Terraform, GitHub Actions, HTML and CSS, picks | done |
 | Kits: TypeScript, Docker, Kubernetes, Terraform | in progress |

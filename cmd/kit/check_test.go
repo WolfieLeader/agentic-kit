@@ -3,9 +3,11 @@ package main
 import (
 	"bytes"
 	"cmp"
+	"context"
 	"crypto/sha256"
 	"encoding/hex"
 	"errors"
+	"fmt"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -110,12 +112,34 @@ func secret() string {
 // TestMain runs the tests outside the pull request CI runs them for: its base
 // branch exists in no repository a test makes. A test that wants one sets
 // GITHUB_BASE_REF itself.
+//
+// The projects the tests make have no go.mod tool for kit-vet, so they run
+// the one on PATH: TestMain builds the repository's own onto PATH first.
 func TestMain(m *testing.M) {
 	if err := os.Unsetenv("GITHUB_BASE_REF"); err != nil {
 		panic(err)
 	}
 
+	bin, err := os.MkdirTemp("", "kit-vet")
+	if err != nil {
+		panic(err)
+	}
+
+	build := exec.CommandContext(context.Background(), "go", "build", "-o", bin, "../../kits/go/analyzers/cmd/kit-vet")
+	if said, buildErr := build.CombinedOutput(); buildErr != nil {
+		panic(fmt.Sprintf("build kit-vet: %v\n%s", buildErr, said))
+	}
+
+	if err = os.Setenv("PATH", bin+string(os.PathListSeparator)+os.Getenv("PATH")); err != nil {
+		panic(err)
+	}
+
+	// The test binary exits with m.Run's code when TestMain returns.
 	m.Run()
+
+	if err = os.RemoveAll(bin); err != nil {
+		panic(err)
+	}
 }
 
 // alone cuts a test off from the machine: golangci-lint gets a lock of its

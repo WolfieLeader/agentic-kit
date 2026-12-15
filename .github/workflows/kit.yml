@@ -1,13 +1,16 @@
+# Written by kit sync from agentic-kit.yaml. Do not edit: change agentic-kit.yaml and run `go tool kit sync`.
+
 name: Kit
 
-# Every pull request: the check reads every file of the repository.
+# The one status the branch rules require. No paths filter: a required
+# check that does not run leaves the pull request waiting forever.
 on:
   pull_request:
+  merge_group:
   push:
     branches: [main]
 
-permissions:
-  contents: read
+permissions: {}
 
 concurrency:
   group: kit-${{ github.ref }}
@@ -17,26 +20,27 @@ jobs:
   check:
     name: Check
     runs-on: ubuntu-24.04
-    timeout-minutes: 15
+    timeout-minutes: 30
+    permissions:
+      contents: read
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
           # The secret scan reads every commit.
           fetch-depth: 0
-      # Go, golangci-lint and the other tools, at the versions tools.tsv pins.
+      # Only to run go: the next step installs the Go that tools.tsv pins.
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: go.mod
+          cache: false
+      # The tools the kit runs, each at the release and sha256 its
+      # tools/tools.tsv pins, from the kit's module at the version go.mod pins.
       - name: Install the tools
         run: |
-          PREFIX="$RUNNER_TEMP/tools" sh tools/ubuntu.sh
+          go mod download github.com/WolfieLeader/agentic-kit
+          dir="$(go list -m -f '{{.Dir}}' github.com/WolfieLeader/agentic-kit)"
+          PREFIX="$RUNNER_TEMP/tools" sh "$dir/tools/ubuntu.sh"
           echo "$RUNNER_TEMP/tools/bin" >> "$GITHUB_PATH"
-      # The repository runs kit-vet as its go.mod tool. The tests build
-      # projects of their own, which find kit-vet on PATH.
-      - name: Build kit and kit-vet
-        run: |
-          go build -o "$RUNNER_TEMP/tools/bin/kit" ./cmd/kit
-          go build -o "$RUNNER_TEMP/tools/bin/kit-vet" ./kits/go/analyzers/cmd/kit-vet
-      # The kit checks itself with the command a project runs.
       - name: Check
-        run: kit check
-        env:
-          KIT_ONLINE: "1"
+        run: go tool kit check

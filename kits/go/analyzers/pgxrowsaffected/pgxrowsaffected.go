@@ -1,16 +1,17 @@
 // Package pgxrowsaffected reports discarding the CommandTag or sql.Result
-// returned by an UPDATE or DELETE query.
+// returned by an UPDATE query.
 //
-// In PostgreSQL, an UPDATE or DELETE matching zero rows succeeds with nil
-// error. Discarding the result with `_, err := ...` hides missing-row bugs
-// and stale-version race losses.
+// In PostgreSQL, an UPDATE matching zero rows succeeds with nil error.
+// Discarding the result with `_, err := ...` hides missing-row bugs and
+// stale-version race losses. DELETE is left out on purpose: a delete that
+// matches no row usually is the result the caller wants (idempotent cleanup,
+// logout, expiry), and an agent told to check it returns not-found there.
 package pgxrowsaffected
 
 import (
 	"go/ast"
 	"go/constant"
 	"go/types"
-	"slices"
 	"strings"
 
 	"golang.org/x/tools/go/analysis"
@@ -20,16 +21,12 @@ import (
 	"github.com/WolfieLeader/agentic-kit/kits/go/analyzers/internal/typeutil"
 )
 
-// Analyzer reports discarded pgconn.CommandTag or sql.Result on UPDATE/DELETE writes.
+// Analyzer reports discarded pgconn.CommandTag or sql.Result on UPDATE writes.
 var Analyzer = &analysis.Analyzer{
 	Name:     "pgxrowsaffected",
-	Doc:      "report discarding CommandTag or sql.Result on UPDATE/DELETE queries",
+	Doc:      "report discarding CommandTag or sql.Result on UPDATE queries and Update* methods",
 	Requires: []*analysis.Analyzer{inspect.Analyzer},
 	Run:      run,
-}
-
-var writeMethodPrefixes = []string{
-	"Update", "Delete", "Remove", "Revoke", "Archive",
 }
 
 func run(pass *analysis.Pass) (any, error) {
@@ -68,8 +65,8 @@ func checkAssign(pass *analysis.Pass, assign *ast.AssignStmt) {
 	}
 
 	resultKind := firstReturnResultKind(pass.TypesInfo, call)
-	if resultKind != "" && isUpdateOrDeleteCall(pass.TypesInfo, call) {
-		pass.Reportf(blank.Pos(), "discarding %s from UPDATE/DELETE; check RowsAffected() to detect 0-row writes", resultKind)
+	if resultKind != "" && isUpdateCall(pass.TypesInfo, call) {
+		pass.Reportf(blank.Pos(), "discarding %s from UPDATE; check RowsAffected() to detect an update that matched no row", resultKind)
 	}
 }
 
@@ -91,13 +88,9 @@ func firstReturnResultKind(info *types.Info, call *ast.CallExpr) string {
 	}
 }
 
-func isUpdateOrDeleteCall(info *types.Info, call *ast.CallExpr) bool {
-	if fn := typeutil.CalleeFunc(info, call); fn != nil {
-		if slices.ContainsFunc(writeMethodPrefixes, func(prefix string) bool {
-			return strings.HasPrefix(fn.Name(), prefix)
-		}) {
-			return true
-		}
+func isUpdateCall(info *types.Info, call *ast.CallExpr) bool {
+	if fn := typeutil.CalleeFunc(info, call); fn != nil && strings.HasPrefix(fn.Name(), "Update") {
+		return true
 	}
 
 	for _, arg := range call.Args {
@@ -106,7 +99,7 @@ func isUpdateOrDeleteCall(info *types.Info, call *ast.CallExpr) bool {
 			continue
 		}
 
-		if startsWithUpdateOrDelete(constant.StringVal(tv.Value)) {
+		if startsWithUpdate(constant.StringVal(tv.Value)) {
 			return true
 		}
 	}
@@ -114,7 +107,7 @@ func isUpdateOrDeleteCall(info *types.Info, call *ast.CallExpr) bool {
 	return false
 }
 
-func startsWithUpdateOrDelete(sql string) bool {
+func startsWithUpdate(sql string) bool {
 	s := strings.TrimSpace(sql)
 	for {
 		switch {
@@ -136,9 +129,7 @@ func startsWithUpdateOrDelete(sql string) bool {
 			upper := strings.ToUpper(s)
 
 			return strings.HasPrefix(upper, "UPDATE ") || strings.HasPrefix(upper, "UPDATE\t") ||
-				strings.HasPrefix(upper, "UPDATE\n") ||
-				strings.HasPrefix(upper, "DELETE ") || strings.HasPrefix(upper, "DELETE\t") ||
-				strings.HasPrefix(upper, "DELETE\n")
+				strings.HasPrefix(upper, "UPDATE\n")
 		}
 	}
 }

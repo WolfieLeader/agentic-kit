@@ -1,0 +1,4 @@
+# flags: DL3034
+FROM registry.example.com/base:1.0@sha256:0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef
+RUN zypper install httpd=2.4.57 && zypper clean
+USER 65532:65532

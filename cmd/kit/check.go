@@ -68,7 +68,7 @@ func steps() []step {
 		{"github actions", true, (*checker).workflowChecks},
 		{"shellcheck", true, (*checker).shell},
 		{"shfmt", true, (*checker).shellFormat},
-		{"hadolint", true, (*checker).dockerfiles},
+		{"docker", true, (*checker).docker},
 		{"checkmake", true, (*checker).makefiles},
 		{"squawk", true, (*checker).migrations},
 		{"goose", true, (*checker).gooseMigrations},
@@ -96,6 +96,7 @@ func auditSteps() []step {
 	return []step{
 		{"govulncheck", false, goOnly((*checker).dependencies)},
 		{"osv-scanner", false, (*checker).lockfiles},
+		{"docker images", false, (*checker).dockerImages},
 		{"zizmor online", false, (*checker).workflowAuditOnline},
 		{"terraform init", false, terraformOnly((*checker).terraformInit)},
 		{"release age", false, goOnly((*checker).releaseAge)},
@@ -1368,99 +1369,6 @@ func (s actionStep) check(ctx context.Context, dir string) error {
 	}
 
 	return errors.New(strings.Join(problems, "\n"))
-}
-
-// dockerfile matches the names hadolint is given to lint: every name that
-// begins with Dockerfile (docs/INTEGRATION.md, v2.16.1) or Containerfile,
-// which its pre-commit hook lints too, up to a dot, a dash or an underscore,
-// and one that ends in .Dockerfile, the name Docker's documentation gives a
-// second Dockerfile, or .containerfile, in any letter case.
-// <name>.dockerignore is the ignore file of a Dockerfile.
-func dockerfile(file string) bool {
-	name := path.Base(file)
-	lower := strings.ToLower(name)
-
-	if strings.HasSuffix(lower, ".dockerignore") {
-		return false
-	}
-
-	for _, prefix := range []string{"Dockerfile", "Containerfile"} {
-		if rest, found := strings.CutPrefix(name, prefix); found && (rest == "" || strings.IndexByte(".-_", rest[0]) >= 0) {
-			return true
-		}
-	}
-
-	return strings.HasSuffix(lower, ".dockerfile") || strings.HasSuffix(lower, ".containerfile")
-}
-
-// dockerfiles runs hadolint with the settings file at the top of the
-// repository alone. Without -c it reads one in the folder it runs in, and
-// then the user's own (src/Hadolint/Config/Configfile.hs, v2.16.1).
-func (c *checker) dockerfiles(ctx context.Context) error {
-	files := c.matched(dockerfile)
-	if len(files) == 0 {
-		return inapplicable("the repository has no Dockerfile")
-	}
-
-	config := c.topFile(".hadolint.yaml", ".hadolint.yml")
-	if config != "" {
-		if err := c.hadolintSettings(config); err != nil {
-			return err
-		}
-	}
-
-	judged := c.judgeLines(files, hadolintComment)
-
-	// hadolint passes a file with findings of the levels info and style unless
-	// it is told not to. Its ignore comments are not read: an exception goes to
-	// .hadolint.yaml.
-	args := []string{"--no-color", "--failure-threshold", "style", "--disable-ignore-pragma", "--config", cmp.Or(config, noSettings)}
-	for _, file := range files {
-		args = append(args, "./"+file)
-	}
-
-	// An empty file is no YAML to hadolint: settings that set nothing are {}.
-	found, warned, err := execute(ctx, c.repo, "{}", nil, "hadolint", args...)
-	if err != nil {
-		return errors.Join(judged, failure(found, warned, err))
-	}
-
-	// hadolint prints a settings file it cannot parse, and lints without it (app/Main.hs).
-	if strings.Contains(warned, "Error parsing your config file") {
-		return errors.Join(judged, fmt.Errorf("hadolint cannot parse %s and ran without it: fix the file\n%s", config, strings.TrimSpace(warned)))
-	}
-
-	return judged
-}
-
-// hadolintSettings refuses the settings with which hadolint can pass a
-// Dockerfile that breaks a rule: no-fail, and a format, since the codeclimate
-// and codacy ones exit 0 (app/Main.hs, v2.16.1) and the formats of the file
-// add to the one on the command line (src/Hadolint/Config/Configuration.hs).
-func (c *checker) hadolintSettings(config string) error {
-	data, err := c.read(config)
-	if err != nil {
-		return err
-	}
-
-	var settings map[string]any
-	if err = yaml.Unmarshal(data, &settings); err != nil {
-		return fmt.Errorf("parse %s: %w", config, err)
-	}
-
-	var refused []string
-
-	for _, key := range []string{"no-fail", "format", "formats"} {
-		if _, is := settings[key]; is {
-			refused = append(refused, fmt.Sprintf("%s: %s can make hadolint pass a Dockerfile that breaks a rule: remove it", config, key))
-		}
-	}
-
-	if len(refused) > 0 {
-		return errors.New(strings.Join(refused, "\n"))
-	}
-
-	return nil
 }
 
 // read reads a file of the repository.

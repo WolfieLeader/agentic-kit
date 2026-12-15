@@ -1,0 +1,4 @@
+# flags: DL3030
+FROM registry.example.com/base:1.0@sha256:0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef
+RUN yum install httpd-2.4.57 && yum clean all
+USER 65532:65532

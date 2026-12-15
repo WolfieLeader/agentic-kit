@@ -38,7 +38,8 @@ func passing() map[string]string {
 			"    runs-on: ubuntu-24.04\n    timeout-minutes: 10\n    steps:\n      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1\n" +
 			"        with:\n          persist-credentials: false\n      - run: go test ./...\n",
 		"build.sh":                 "#!/bin/sh\nset -eu\n\nif [ \"${1:-}\" = fast ]; then\n\tgo build ./...\nfi\n",
-		"Dockerfile":               "FROM scratch\nCOPY app /app\nENTRYPOINT [\"/app\"]\n",
+		"Dockerfile":               "FROM scratch\nCOPY app /app\nUSER 65532:65532\nENTRYPOINT [\"/app\"]\n",
+		".dockerignore":            "*\n!app\n",
 		"Makefile":                 ".PHONY: all clean test\n\nall: test\n\nclean:\n\tgo clean\n\ntest:\n\tgo test ./...\n",
 		"migrations/001_init.sql":  "-- +goose Up\nCREATE TABLE IF NOT EXISTS users (id uuid PRIMARY KEY, email text NOT NULL);\n",
 		"db/schema.ts":             "import { bigint, pgTable, timestamp } from \"drizzle-orm/pg-core\";\n\nexport const users = pgTable(\"users\", {\n\tid: bigint({ mode: \"number\" }).primaryKey(),\n\tmade: timestamp({ withTimezone: true }).notNull(),\n});\n",
@@ -259,9 +260,11 @@ func TestCheckFindsOneDefectPerTool(t *testing.T) {
 		{"shellcheck", "--version", "#!/bin/sh\nset -eu\n\ngo build $1\n"},
 		{"shellcheck", ".github/actions/setup/action.yml", "name: Setup\ndescription: Setup\nruns:\n  using: composite\n  steps:\n    - run: go build $1\n      shell: bash\n"},
 		{"typos", "docs/notes.txt", "The port the server rec" + "ieves on.\n"},
-		{"hadolint", "tools/Dockerfile", "FROM scratch\nCOPY app /app\nRUN echo `date`\n"},
+		{"docker", "tools/Dockerfile", "FROM scratch\nCOPY app /app\nRUN echo `date`\nUSER 65532:65532\n"},
 		{"shfmt", "build.sh", "#!/bin/sh\nset -eu\n\nif [ \"${1:-}\" = fast ]; then\n    go build ./...\nfi\n"},
-		{"hadolint", "Dockerfile", "FROM ubuntu:latest\nCOPY app /app\nENTRYPOINT [\"/app\"]\n"},
+		{"docker", "Dockerfile", "FROM ubuntu:latest\nCOPY app /app\nUSER 65532:65532\nENTRYPOINT [\"/app\"]\n"},
+		{"docker", "Dockerfile", "FROM scratch\nCOPY app /app\nENTRYPOINT [\"/app\"]\n"},
+		{"docker", "compose.yaml", "services:\n  app:\n    build: .\n    privileged: true\n"},
 		{"checkmake", "Makefile", "all: test\n\nclean:\n\tgo clean\n\ntest:\n\tgo test ./...\n"},
 		{"lychee", "README.md", "# app\n\nSee [missing](file:///no-such-file.md).\n"},
 		{"rumdl", "README.md", "# app\n\n### Skipped heading level\n"},
@@ -286,8 +289,9 @@ func TestCheckFindsOneDefectPerTool(t *testing.T) {
 		// A comment in the file never turns a finding off: the exception goes
 		// to the tool's configuration, where a review sees it.
 		{"gitleaks", "deploy.env", "GITHUB_TOKEN=" + secret() + " # gitleaks:allow\n"},
-		{"hadolint", "tools/Dockerfile", "FROM scratch\nCOPY app /app\n# hadolint ignore=SC2006\nRUN echo `date`\n"},
-		{"hadolint", "tools/Dockerfile", "# hadolint global ignore=SC2006\nFROM scratch\nCOPY app /app\nRUN echo `date`\n"},
+		{"docker", "tools/Dockerfile", "FROM scratch\nCOPY app /app\n# hadolint ignore=SC2006\nRUN echo `date`\nUSER 65532:65532\n"},
+		{"docker", "tools/Dockerfile", "# hadolint global ignore=SC2006\nFROM scratch\nCOPY app /app\nRUN echo `date`\nUSER 65532:65532\n"},
+		{"docker", "tools/Dockerfile", "# check=skip=all\nFROM ubuntu:latest\nCOPY app /app\nUSER 65532:65532\n"},
 		{"shellcheck", "build.sh", "#!/bin/sh\n# shellcheck disable=SC2086\nset -eu\n\ngo build $1\n"},
 		{"shellcheck", ".github/actions/setup/action.yml", "name: Setup\ndescription: Setup\nruns:\n  using: composite\n  steps:\n    - run: |\n        # shellcheck disable=SC2086\n        go build $1\n      shell: bash\n"},
 		{"rumdl", "README.md", "# app\n\n<!-- rumdl-disable MD001 -->\n### Skipped heading level\n"},
@@ -348,8 +352,14 @@ func TestCheckAllowsReasonedExceptions(t *testing.T) {
 // must fail on it, and pass on the project's own settings.
 func TestCheckReadsWhatTheToolsRead(t *testing.T) {
 	const (
-		// latest breaks DL3007.
-		latest = "FROM ubuntu:latest\nCOPY app /app\nENTRYPOINT [\"/app\"]\n"
+		// latest breaks the kit's pinned-image check.
+		latest     = "FROM ubuntu:latest\nCOPY app /app\nUSER 65532:65532\nENTRYPOINT [\"/app\"]\n"
+		lifted     = "docker:\n  exceptions:\n    - rule: pinned-image\n      path: ^Dockerfile$\n      why: The image is rebuilt from the newest release on purpose.\n"
+		backticks  = "FROM scratch\nCOPY app /app\nRUN echo `date`\nUSER 65532:65532\n"
+		privileged = "services:\n  app:\n    image: registry.example.com/app:1.0@sha256:0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef\n    privileged: true\n"
+		// staged has a debug stage with no USER: only a build that deploys it fails.
+		staged   = "FROM scratch AS debug\nCOPY app /app\n\nFROM scratch\nCOPY app /app\nUSER 65532:65532\nENTRYPOINT [\"/app\"]\n"
+		deployed = "docker:\n  targets:\n    - dockerfile: Dockerfile\n      stage: debug\n"
 		// all has no recipe and is not declared .PHONY.
 		unphony    = "all: build\n\nbuild:\n\tgo build ./...\n"
 		makeQuiet  = "[minphony]\ndisabled = true\n[phonydeclared]\ndisabled = true\n"
@@ -365,22 +375,24 @@ func TestCheckReadsWhatTheToolsRead(t *testing.T) {
 		files, home, above map[string]string
 		fails              bool
 	}{
-		{name: "a Containerfile", step: "hadolint", files: map[string]string{"Containerfile": latest}, fails: true},
-		{name: "a Dockerfile with a suffix", step: "hadolint", files: map[string]string{"deploy/Dockerfile-prod": latest}, fails: true},
-		{name: "a .dockerfile", step: "hadolint", files: map[string]string{"deploy/api.dockerfile": latest}, fails: true},
-		{name: "the ignore file of a Dockerfile", step: "hadolint", files: map[string]string{"Dockerfile.dockerignore": "*\n!app\n"}},
-		{name: "a source file named for Dockerfiles", step: "hadolint", files: map[string]string{"src/DockerfileBuilder.java": "class DockerfileBuilder {}\n"}},
-		{name: "the user's hadolint settings", step: "hadolint", home: map[string]string{".hadolint.yaml": "ignored: [DL3007]\n"}, files: map[string]string{"Dockerfile": latest}, fails: true},
-		{name: "hadolint told not to fail", step: "hadolint", files: map[string]string{".hadolint.yaml": "no-fail: true\n", "Dockerfile": latest}, fails: true},
-		{name: "a hadolint format that passes", step: "hadolint", files: map[string]string{".hadolint.yaml": "format: codeclimate\n", "Dockerfile": latest}, fails: true},
-		{
-			name: "hadolint settings it cannot parse", step: "hadolint", fails: true,
-			files: map[string]string{
-				".hadolint.yaml": "trustedRegistries: docker.io\n",
-				"Dockerfile":     "FROM example.com/app:1.0\nCOPY app /app\nENTRYPOINT [\"/app\"]\n",
-			},
-		},
-		{name: "the project's hadolint settings", step: "hadolint", files: map[string]string{".hadolint.yaml": "ignored: [DL3007]\n", "Dockerfile": latest}},
+		{name: "a Containerfile", step: "docker", files: map[string]string{"Containerfile": latest}, fails: true},
+		{name: "a Dockerfile with a suffix", step: "docker", files: map[string]string{"deploy/Dockerfile-prod": latest}, fails: true},
+		{name: "a .dockerfile", step: "docker", files: map[string]string{"deploy/api.dockerfile": latest}, fails: true},
+		{name: "the ignore file of a Dockerfile", step: "docker", files: map[string]string{"Dockerfile.dockerignore": "*\n!app\n"}},
+		{name: "a source file named for Dockerfiles", step: "docker", files: map[string]string{"src/DockerfileBuilder.java": "class DockerfileBuilder {}\n"}},
+		{name: "the user's hadolint settings", step: "docker", home: map[string]string{".hadolint.yaml": "ignored: [SC2006]\n"}, files: map[string]string{"Dockerfile": backticks}, fails: true},
+		{name: "hadolint settings in the repository", step: "docker", files: map[string]string{".hadolint.yaml": "ignored: [SC2006]\n"}, fails: true},
+		{name: "hadolint settings in a folder below", step: "docker", files: map[string]string{"deploy/.hadolint.yml": "no-fail: true\n"}, fails: true},
+		{name: "a Compose file of another name", step: "docker", files: map[string]string{"deploy/docker-compose-dev.yml": privileged}, fails: true},
+		{name: "a Compose file with a part between", step: "docker", files: map[string]string{"compose.prod.yaml": privileged}, fails: true},
+		{name: "an exception that lifts nothing", step: "docker", files: map[string]string{"agentic-kit.yaml": "go:\n  role: library\n" + lifted}, fails: true},
+		{name: "the project's exception", step: "docker", files: map[string]string{"agentic-kit.yaml": "go:\n  role: library\n" + lifted, "Dockerfile": latest}},
+		{name: "a Compose file another includes", step: "docker", files: map[string]string{"compose.yaml": "include:\n  - deploy/stack.yml\n", "deploy/stack.yml": privileged}, fails: true},
+		{name: "a Dockerfile Compose builds", step: "docker", files: map[string]string{"compose.yaml": built("", "build/app.df"), "build/app.df": latest}, fails: true},
+		{name: "a stage only a debug build makes", step: "docker", files: map[string]string{"Dockerfile": staged}},
+		{name: "a stage Compose deploys", step: "docker", files: map[string]string{"Dockerfile": staged, "compose.yaml": built("debug", "Dockerfile")}, fails: true},
+		{name: "a stage the project deploys", step: "docker", files: map[string]string{"Dockerfile": staged, "agentic-kit.yaml": "go:\n  role: library\n" + deployed}, fails: true},
+		{name: "a deployed target with no Dockerfile", step: "docker", files: map[string]string{"agentic-kit.yaml": "go:\n  role: library\n" + strings.Replace(deployed, "Dockerfile", "deploy/Dockerfile", 1)}, fails: true},
 		{name: "a makefile", step: "checkmake", files: map[string]string{"tools/makefile": unphony}, fails: true},
 		{name: "a .make file", step: "checkmake", files: map[string]string{"tools/rules.make": unphony}, fails: true},
 		{name: "the user's checkmake settings", step: "checkmake", home: map[string]string{"checkmake.ini": makeQuiet}, files: map[string]string{"Makefile": unphony}, fails: true},
@@ -447,6 +459,12 @@ func TestCheckReadsWhatTheToolsRead(t *testing.T) {
 			}
 		})
 	}
+}
+
+// built is a Compose file whose service builds the Dockerfile, deploying the
+// stage when it is not empty.
+func built(stage, dockerfile string) string {
+	return "services:\n  app:\n    build:\n      context: .\n      dockerfile: " + dockerfile + "\n      target: " + cmp.Or(stage, "\"\"") + "\n"
 }
 
 // only returns the steps with the given names.
@@ -530,7 +548,7 @@ func TestCheckRunsTheProject(t *testing.T) {
 func TestCheckSkipsWhatIsNotThere(t *testing.T) {
 	files := passing()
 	for _, name := range []string{
-		".github/workflows/ci.yml", "build.sh", "Dockerfile", "Makefile",
+		".github/workflows/ci.yml", "build.sh", "Dockerfile", ".dockerignore", "Makefile",
 		"README.md", ".rumdl.toml", "skills/demo/SKILL.md", "evals/results/run.json", "evals/results/run.answers.json", "migrations/001_init.sql", "db/schema.ts", "sqlc.yaml", "proto/buf.yaml",
 		"testdata/sample/go.mod",
 	} {
@@ -546,7 +564,7 @@ func TestCheckSkipsWhatIsNotThere(t *testing.T) {
 		t.Fatalf("kit check -fast: %v\n%s", err, out.String())
 	}
 
-	for _, step := range []string{"modules", "lychee", "rumdl", "skills", "eval results", "hidden text", "actionlint", "zizmor", "github actions", "shellcheck", "shfmt", "hadolint", "checkmake", "squawk", "goose", "drizzle", "migration history", "sqlc", "buf"} {
+	for _, step := range []string{"modules", "lychee", "rumdl", "skills", "eval results", "hidden text", "actionlint", "zizmor", "github actions", "shellcheck", "shfmt", "docker", "checkmake", "squawk", "goose", "drizzle", "migration history", "sqlc", "buf"} {
 		if !strings.Contains(out.String(), "skip  "+step+": ") {
 			t.Errorf("%s was not skipped:\n%s", step, out.String())
 		}
@@ -1442,7 +1460,7 @@ func TestCheckIgnoresTheEnvironment(t *testing.T) {
 	files := passing()
 	files["lost.go"] = "package app\n\nimport \"os\"\n\n// Lost drops an error.\nfunc Lost() { os.Remove(\"x\") }\n"
 	files["fail_test.go"] = "package app_test\n\nimport \"testing\"\n\nfunc TestFail(t *testing.T) {\n\tt.Parallel()\n\tt.Fatal(\"the tests ran\")\n}\n"
-	files["Dockerfile"] = "FROM ubuntu:latest\nCOPY app /app\nENTRYPOINT [\"/app\"]\n"
+	files["Dockerfile"] = "FROM scratch\nCOPY app /app\nRUN echo `date`\nUSER 65532:65532\nENTRYPOINT [\"/app\"]\n"
 	files["build.sh"] = "#!/bin/sh\nset -eu\n\ngo build $1\n"
 	files[".github/workflows/ci.yml"] = strings.Replace(files[".github/workflows/ci.yml"], "        with:\n          persist-credentials: false\n", "", 1)
 
@@ -1462,7 +1480,8 @@ func TestCheckIgnoresTheEnvironment(t *testing.T) {
 	}{
 		{"golangci-lint", "GOLANGCI_DIFF_PROCESSOR_PATCH", "x"},
 		{"go test", "GOFLAGS", "-run=^$"},
-		{"hadolint", "HADOLINT_NOFAIL", "1"},
+		{"docker", "HADOLINT_NOFAIL", "1"},
+		{"docker", "HADOLINT_IGNORE", "SC2006"},
 		{"zizmor", "ZIZMOR_CONFIG", filepath.Join(elsewhere, "zizmor.yml")},
 		{"shellcheck", "SHELLCHECK_OPTS", "-e SC2086"},
 	}

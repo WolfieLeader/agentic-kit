@@ -1,6 +1,6 @@
 # Every check inside a linter that has checks of its own, decided.
 #
-# decisions.yaml turns a linter on. Seven of the linters that are on run many checks each, and a
+# decisions.yaml turns a linter on. Eight of the linters that are on run many checks each, and a
 # check is decided like a linter: on when what it reports is a bug, acting on it is nearly always
 # right, and no other check that is on reports the same. Three sets are on and report no bug:
 # staticcheck's simplifications, six of its quick fixes, and modernize. Each asks for the shorter
@@ -30,8 +30,8 @@ checks:
       why: "Outside go vet's default set, and each reports a bug: an atomic value at an unaligned address, errors compared with reflect.DeepEqual, a routing pattern an older Go release reads differently, a nil pointer that is used, reflect.Value compared with ==, and a write to a copy that is never read."
       checks:
         [atomicalign, deepequalerrors, httpmux, nilness, reflectvaluecompare, unusedwrite]
-    - state: on
-      why: "A variable declared again in an inner scope hides the outer one, and code after it reads the wrong value; go vet leaves it out of its default set."
+    - state: off
+      why: "Every sampled finding on caddy, pgx and task was `if err := f(); err != nil` under an outer err or a variable local to a loop, which is idiomatic Go, and its fix (err2, or a var hoisted above) reads worse; its own doc says it has too many false positives to join go vet (x/tools v0.54.0, go/analysis/passes/shadow/doc.go:17-18)."
       checks:
         [shadow]
     - state: off
@@ -140,6 +140,10 @@ checks:
          flagName, mapKey, nilValReturn, offBy1, rangeAppendAll, regexpPattern, returnAfterHttpError,
          sloppyLen, sortSlice, sprintfQuotedString, sqlQuery, syncMapLoadAndDelete, uncheckedInlineErr,
          unnecessaryDefer, weakCond]
+    - state: on
+      why: "A comparison made after a conversion that drops bits, such as int16(x) < y for an int32 x, compares the wrong numbers; its fix converts the narrower side up, which is right wherever it fires. gosec G115, which reports every narrowing conversion, is off."
+      checks:
+        [truncateCmp]
     - state: off
       why: "gocritic's style, opinionated and performance checks: taste or speed, and no bug follows from either."
       checks:
@@ -167,10 +171,6 @@ checks:
       checks:
         [sloppyTypeAssert]
     - state: off
-      why: "gosec G115 owns a comparison after a conversion that drops bits."
-      checks:
-        [truncateCmp]
-    - state: off
       why: "govet printf and staticcheck SA1006 report a format string that is not constant."
       checks:
         [dynamicFmtString]
@@ -180,18 +180,18 @@ checks:
         [externalErrorReassign]
   gosec:
     - state: on
-      why: "Secrets in the code, unsafe calls, servers without timeouts, integer conversions that overflow, URL path traversal, and contexts that are dropped."
+      why: "Secrets in the code, unsafe calls, servers without timeouts, URL path traversal, and contexts that are dropped."
       checks:
-        [G101, G102, G103, G106, G107, G108, G109, G110, G111, G112, G113, G114, G115, G117, G118,
+        [G101, G102, G103, G106, G107, G108, G109, G110, G111, G112, G113, G114, G117, G118,
          G119, G120, G121, G122, G123, G124, G125]
     - state: on
       why: "Injection: SQL built from strings, templates fed unescaped data, commands built from input."
       checks:
         [G201, G202, G203, G204]
     - state: on
-      why: "Files: permissions that are too wide, paths built from input, archives that write outside their folder."
+      why: "Files: permissions wider than settings.yaml allows, temporary files at a guessable path, archives that write outside their folder."
       checks:
-        [G301, G302, G303, G304, G305, G306, G307]
+        [G301, G302, G303, G305, G306, G307]
     - state: on
       why: "Cryptography: broken hashes and ciphers, short keys, a weak source of random numbers, bad TLS settings."
       checks:
@@ -216,6 +216,31 @@ checks:
       why: "bidichk owns bidirectional control characters."
       checks:
         [G116]
+    - state: off
+      why: "It reports every integer conversion that could overflow, and most it reports cannot: the bound is checked a line above, or the truncation is the point, as in byte(n>>8); lnd, Cosmos SDK, celestia-node and thornode turn it off (atlases/go-lint/recurring-checks.md). gocritic truncateCmp reports the comparison that goes wrong."
+      checks:
+        [G115]
+    - state: off
+      why: "It reports every file opened from a variable, such as a config path the operator gave, and its usual fix, filepath.Clean, adds no safety; G703 reports a path built from request data."
+      checks:
+        [G304]
+  godoclint:
+    - state: on
+      why: "go/doc joins every package comment it finds into one, in file order (go/doc/reader.go:245-252 in Go 1.27.5), so a second one splices into the package's page."
+      checks:
+        [single-pkg-doc]
+    - state: off
+      why: "gocritic deprecatedComment, on in every profile, reports a deprecation in the wrong case, after a comma, misspelt or inside a paragraph."
+      checks:
+        [deprecated]
+    - state: off
+      why: "Whether a doc comment begins with its name or with the word Package is wording; staticcheck ST1020 to ST1022 and revive exported are off for the same reason."
+      checks:
+        [pkg-doc, start-with-name]
+    - state: off
+      why: "A missing doc comment, a long doc line, an unused link and a standard library name written without brackets mislead no reader."
+      checks:
+        [max-len, no-unused-link, require-doc, require-pkg-doc, require-stdlib-doclink]
   modernize:
     - state: on
       why: "Go has a newer form for each of these; the kit targets the newest release and uses what it has."
@@ -275,7 +300,7 @@ checks:
       checks:
         [call-to-gc, inefficient-map-lookup, optimize-operands-order, unnecessary-format, use-errors-new]
     - state: off
-      why: "A limit on size or complexity. Of those the kit keeps gocognit and nestif, which are linters of their own."
+      why: "A limit on size or complexity. Of those the kit keeps gocognit, a linter of its own."
       checks:
         [argument-limit, cognitive-complexity, comments-density, cyclomatic, file-length-limit,
          function-length, function-result-limit, line-length-limit, max-control-nesting,
@@ -313,7 +338,7 @@ checks:
       checks:
         [unhandled-error]
     - state: off
-      why: "forcetypeassert owns an assertion without ok; this rule adds `v, _ := x.(T)`, which takes the zero value on purpose."
+      why: "It reports an assertion without ok, which is off for the reason forcetypeassert is off in decisions.yaml, and also `v, _ := x.(T)`, which takes the zero value on purpose."
       checks:
         [unchecked-type-assertion]
     - state: off
@@ -345,7 +370,7 @@ checks:
       checks:
         [empty-block]
     - state: off
-      why: "It reports an Unmarshal method on a value receiver, which loses what it read, and also a Marshal method on a pointer receiver, which encoding/json/v2 calls and whose fix recvcheck reports. It has no setting to keep the first alone."
+      why: "It reports an Unmarshal method on a value receiver, which loses what it read, and also a Marshal method on a pointer receiver, which encoding/json/v2 calls. It has no setting to keep the first alone."
       checks:
         [marshal-receiver]
     - state: off

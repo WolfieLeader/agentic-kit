@@ -27,3 +27,9 @@ brew "helm"
 brew "kubeconform"
 brew "kube-linter"
 # direct: squawk
+# direct: terraform
+# direct: opentofu
+# direct: tflint
+# direct: tflint-ruleset-aws
+# direct: tflint-ruleset-google
+# direct: tflint-ruleset-azurerm

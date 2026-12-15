@@ -1,4 +1,4 @@
-// Package library holds code that only some profiles report.
+// Package library holds code that only some profiles report. // want godoclint
 package library
 
 import (
@@ -11,7 +11,7 @@ func Report(name string) {
 	fmt.Println(name) // want forbidigo
 }
 
-// This comment does not start with the name of what it documents. // want godoclint
+// Version returns the version.
 func Version() string { return "1" }
 
 // Zone returns the host's time zone, which a library must not depend on.

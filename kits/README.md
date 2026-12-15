@@ -6,6 +6,7 @@ A kit is what an agent needs to write one language well, and what a person needs
 | --- | --- |
 | [Go](go/README.md) | linters, stack, profiles, fixtures, sync, check, fix and hooks |
 | [Kubernetes](kubernetes/README.md) | kubeconform, kube-linter, Pod Security Standards, own checks, fixtures and check |
+| [Terraform](terraform/README.md) | every TFLint rule decided (4 rulesets), the kit's own checks, fixtures, sync, check (fmt, TFLint, validate) and audit (init) |
 
 ## What every kit holds
 
@@ -21,8 +22,13 @@ A kit is what an agent needs to write one language well, and what a person needs
 
 - **Newest release only.** A kit targets the newest stable release of its language and tools, and uses everything that release has. It does not support older ones.
 - **A rule is on when it is nearly always right.** What it reports is a bug, a security hole, a leak, unfinished work, or a break of something the kit's tools rely on. A rule that is often wrong teaches people and agents to suppress it, and suppressions get copied. A kit may also hold code to the current form of its language and limit how hard a function is to follow; it names the rules that do, and no other rule of either kind is on.
+- **The fix a message names is right wherever the rule fires.** An agent applies the message literally. Before a rule goes on, apply its fix to real findings in public code: if the fix breaks a contract, fails a test, truncates data or hides a file, the rule is off or its message names the case. A rule that fires on what the types or the code already guarantee, or on a documented contract, is off.
+- **Limits at the tool's default or looser.** A limit on how hard a function is to follow runs at the tool's default, outside tests, and a kit keeps one such limit. A limit set at "readable" turns linear code into fragments.
+- **Scope to what the project owns.** A rule about enums or types covers the project's own: nobody can add a member to another package's enum. A rule whose risk ends with the test, such as a context or a response body, is off in tests. Spelling is checked in prose, never in code or test data.
+- **A tool runs a decided set.** A tool the project has not configured runs with the kit's settings, never with every rule at every level.
+- **The same bar both ways.** Projects' configurations are a fact a reason can cite. A rule that more surveyed configurations turn off than run needs a measured catch to stay on.
 - **Formatting belongs to the formatter.** Layout and naming taste are not lint rules.
-- **One owner per finding.** When two rules report the same findings, one is on. Two rules that overlap only in part both stay: each reports what the other misses.
+- **One owner per finding.** When two rules report the same findings, one is on. Two rules that overlap only in part both stay, each reporting what the other misses, unless most of one's findings are also the other's: then one is on.
 - **One library per job.** An agent with two ways to do something uses both. The kit picks one, bans the rest, and says what to use in the message.
 - **A choice where the project decides.** When the pick depends on what a project runs, such as its database server, the kit offers a choice. The project takes one, and what the other uses is banned: it has both only where a written exception says so.
 - **Every message says what to do instead.**

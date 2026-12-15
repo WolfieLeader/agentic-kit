@@ -1,0 +1,22 @@
+ConsistentInstructionCasing
+CopyIgnoredFile
+DuplicateStageName
+ExposeInvalidFormat
+ExposeProtoCasing
+FromAsCasing
+FromPlatformFlagConstDisallowed
+InvalidBaseImagePlatform
+InvalidDefaultArgInFrom
+InvalidDefinitionDescription experimental
+JSONArgsRecommended
+LegacyKeyValueFormat
+MaintainerDeprecated
+MultipleInstructionsDisallowed
+NoEmptyContinuation
+RedundantTargetPlatform
+ReservedStageName
+SecretsUsedInArgOrEnv
+StageNameCasing
+UndefinedArgInFrom
+UndefinedVar
+WorkdirRelativePath

@@ -1,0 +1,7 @@
+# Keep secrets, history and local builds out of the build.
+.git
+**/.env
+**/.env.*
+!**/.env.example
+/bin
+/dist

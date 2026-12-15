@@ -1,0 +1,81 @@
+# Every BuildKit build check of github.com/moby/buildkit v0.35.2, decided.
+#
+# BuildKit checks a Dockerfile while it turns it into a build. The kit runs that conversion in its
+# own process, with no Docker daemon and no network: an image it would pull reads as an empty one.
+# A check is decided like a hadolint rule (hadolint.yaml), and where the two report the same
+# construct one owns it.
+#
+#   rule    the check's name. testdata/rules/buildkit.txt lists the checks v0.35.2 has.
+#   state   on or off.
+#   why     one sentence of fact.
+#
+# Sources: frontend/dockerfile/linter/ruleset.go and frontend/dockerfile/dockerfile2llb at
+# https://github.com/moby/buildkit/tree/v0.35.2, and https://docs.docker.com/reference/build-checks/.
+buildkit: v0.35.2
+rules:
+  - rule: ConsistentInstructionCasing
+    state: off
+    why: "Instruction case is layout: Docker reads FROM and from alike."
+  - rule: CopyIgnoredFile
+    state: off
+    why: "It reads the build context's .dockerignore through a build client, which a check with no daemon does not have, so it never reports."
+  - rule: DuplicateStageName
+    state: off
+    why: "hadolint DL3024 owns it."
+  - rule: ExposeInvalidFormat
+    state: on
+    why: "EXPOSE takes a container port; an IP address or a host port in it is ignored now and, per BuildKit's message, an error in a future release."
+  - rule: ExposeProtoCasing
+    state: off
+    why: "Docker reads TCP and tcp alike: the case is layout."
+  - rule: FromAsCasing
+    state: off
+    why: "Docker reads AS and as alike: the case is layout."
+  - rule: FromPlatformFlagConstDisallowed
+    state: on
+    why: "FROM --platform with a constant builds that platform whatever the build asks for, and it passes a stage whose name names the platform, where that is the intent."
+  - rule: InvalidBaseImagePlatform
+    state: off
+    why: "It compares the platform of the pulled base image with the build's, and a check with no network pulls no image, so it never reports."
+  - rule: InvalidDefaultArgInFrom
+    state: off
+    why: "The kit's dockerfile-build check owns it: the kit builds with the defaults, and BuildKit then fails on the blank or invalid base name this check reports."
+  - rule: InvalidDefinitionDescription
+    state: off
+    why: "It is experimental in v0.35.2 and asks for a comment format, which is layout."
+  - rule: JSONArgsRecommended
+    state: off
+    why: "hadolint DL3025 owns it."
+  - rule: LegacyKeyValueFormat
+    state: on
+    why: "The kit's one current-form rule: ENV key value and ARG key value are the legacy form, which Docker's build-check reference calls deprecated, and the current form is key=value."
+  - rule: MaintainerDeprecated
+    state: off
+    why: "hadolint DL4000 owns it."
+  - rule: MultipleInstructionsDisallowed
+    state: off
+    why: "hadolint DL3012, DL4003 and DL4004 own it, one for each of HEALTHCHECK, CMD and ENTRYPOINT."
+  - rule: NoEmptyContinuation
+    state: on
+    why: "An empty line after a line continuation is a warning today and, per BuildKit's message, an error in a future release."
+  - rule: RedundantTargetPlatform
+    state: off
+    why: "--platform=$TARGETPLATFORM repeats the default: redundant text, not a bug."
+  - rule: ReservedStageName
+    state: off
+    why: "hadolint DL3063 owns it."
+  - rule: SecretsUsedInArgOrEnv
+    state: on
+    why: "An ARG or ENV value is stored in the image's config or history, where anyone who pulls the image reads it; a build secret (RUN --mount=type=secret) is not."
+  - rule: StageNameCasing
+    state: off
+    why: "Stage names are matched without regard to case: the case is layout."
+  - rule: UndefinedArgInFrom
+    state: on
+    why: "A FROM that names an ARG declared nowhere before it expands to an empty string, and the build pulls the wrong image or fails."
+  - rule: UndefinedVar
+    state: off
+    why: "With no base image to read, it reports every variable the base image sets, such as GOPATH in golang images: a check with no network reports these on correct Dockerfiles (testdata/fixtures/clean/base-env.dockerfile.in)."
+  - rule: WorkdirRelativePath
+    state: on
+    why: "A relative WORKDIR with no absolute one before it in the build resolves against the base image's WORKDIR, which changes when the base does."

@@ -1,0 +1,5 @@
+# flags: compose-host-namespace
+services:
+  app:
+    image: postgres:18.1-alpine@sha256:0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef
+    network_mode: host

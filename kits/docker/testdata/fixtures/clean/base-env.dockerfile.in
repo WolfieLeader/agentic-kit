@@ -1,0 +1,8 @@
+# The golang image sets GOPATH, which BuildKit cannot see with no network: UndefinedVar is off.
+FROM golang:1.27.5-trixie@sha256:0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef AS build
+WORKDIR /src
+RUN go env -w GOFLAGS=-mod=mod && ls "$GOPATH"
+FROM registry.example.com/base:1.0@sha256:0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef
+COPY --from=build /src/app /app
+USER 65532:65532
+ENTRYPOINT ["/app"]

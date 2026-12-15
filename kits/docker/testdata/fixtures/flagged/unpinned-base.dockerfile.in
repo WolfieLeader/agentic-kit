@@ -1,0 +1,3 @@
+# flags: pinned-image
+FROM alpine:3.23
+USER 65532:65532

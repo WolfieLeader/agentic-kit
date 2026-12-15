@@ -1,0 +1,18 @@
+# A variable the file requires gets a stand-in; an image named by a variable is the deployer's to pin.
+services:
+  db:
+    image: postgres:18.1-alpine@sha256:0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef
+    ports:
+      - "127.0.0.1:${DB_PORT:?set DB_PORT}:5432"
+    environment:
+      POSTGRES_PASSWORD: ${DB_PASSWORD:?set DB_PASSWORD}
+    healthcheck:
+      test: ["CMD", "pg_isready"]
+  app:
+    image: ${APP_IMAGE:-registry.example.com/app:dev}
+    depends_on:
+      db:
+        condition: service_healthy
+  web:
+    build:
+      context: .

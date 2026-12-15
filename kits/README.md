@@ -5,6 +5,7 @@ A kit is what an agent needs to write one language well, and what a person needs
 | Kit | State |
 | --- | --- |
 | [Go](go/README.md) | linters, stack, profiles, fixtures, sync, check, fix and hooks |
+| [Docker](docker/README.md) | hadolint, ShellCheck and BuildKit decisions, own Dockerfile and Compose checks, fixtures, templates, check |
 
 ## What every kit holds
 

@@ -1,0 +1,7 @@
+# flags: compose-inline-dockerfile,dockerignore
+services:
+  app:
+    build:
+      context: .
+      dockerfile_inline: |
+        FROM scratch

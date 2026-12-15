@@ -1,0 +1,336 @@
+# Every rule of squawk v2.75.0, decided.
+#
+# squawk lints PostgreSQL migrations for statements that lock, rewrite, or break the code that is
+# still running while a deploy rolls out. A rule is on when what it reports is one of those and the
+# fix its message names is right wherever it fires. kit check hands squawk these decisions on the
+# command line (--include for the opt-in rules that are on, --exclude for the default rules that
+# are off) and never reads a .squawk.toml.
+#
+#   rule      the name squawk reports. testdata/rules/squawk.txt lists the rules squawk v2.75.0 has.
+#   default   on when squawk runs the rule unless told not to, off for an opt-in rule
+#             (Rule::is_opt_in in crates/squawk_linter/src/lib.rs).
+#   state     on or off.
+#   why       one sentence of fact.
+#
+# Sources: the docs page of each rule at https://github.com/sbdchd/squawk/tree/v2.75.0/docs/docs, its
+# source at crates/squawk_linter/src/rules/, and the survey in atlases/sql/ (tools.md for every rule,
+# recurring-checks.md for the reasons five public configs give for turning rules off).
+squawk: v2.75.0
+# The newest PostgreSQL major the rules of squawk v2.75.0 know: prefer-repack reports only from 19
+# (crates/squawk_linter/src/rules/prefer_repack.rs:61), and squawk lints for 15.0 unless told
+# (crates/squawk_linter/src/version.rs). PostgreSQL 19.0 was released on 2026-11-19
+# (https://www.postgresql.org/support/versioning/).
+postgres: 19
+rules:
+  - rule: adding-field-with-default
+    default: on
+    state: on
+    why: "A volatile default, or a stored generated column, rewrites the whole table under an ACCESS EXCLUSIVE lock (PostgreSQL 19 docs, ALTER TABLE), and squawk passes a constant default from PostgreSQL 11 on."
+  - rule: adding-foreign-key-constraint
+    default: on
+    state: on
+    why: "Adding a foreign key scans the table under a SHARE ROW EXCLUSIVE lock on both tables, which blocks their writes; squawk passes one on a table the same file creates."
+  - rule: adding-not-nullable-field
+    default: on
+    state: on
+    why: "SET NOT NULL scans the table under an ACCESS EXCLUSIVE lock unless a valid CHECK (col IS NOT NULL) proves it first, and squawk passes it after one from PostgreSQL 12 on."
+  - rule: adding-required-field
+    default: on
+    state: on
+    why: "A NOT NULL column without a default fails on a table with rows, and inserts from the code still running fail once it exists."
+  - rule: adding-serial-primary-key-field
+    default: on
+    state: on
+    why: "Adding a primary key builds its index under an ACCESS EXCLUSIVE lock, which blocks reads and writes for the whole build."
+  - rule: ban-add-column
+    default: off
+    state: off
+    why: "Adding a nullable column is how a table grows under expand and contract, and the rule refuses every one."
+  - rule: ban-add-composite-attribute
+    default: off
+    state: on
+    why: "A new attribute changes the values existing clients receive from a composite type and breaks positional composite input, so the migration names the clients it checked in an exception."
+  - rule: ban-add-enum-value
+    default: off
+    state: off
+    why: "Adding an enum value is how an enum grows, and the rule refuses every one."
+  - rule: ban-alter-database-options
+    default: off
+    state: on
+    why: "ALTER DATABASE options change connection behaviour, name resolution or results for every client of the database."
+  - rule: ban-alter-domain-with-add-constraint
+    default: on
+    state: on
+    why: "A constraint added to a domain is checked against every column of the domain, and PostgreSQL has no online way to add one."
+  - rule: ban-alter-extension
+    default: off
+    state: on
+    why: "ALTER EXTENSION changes the functions and types the extension gives every client, so the migration names why in an exception."
+  - rule: ban-alter-function-options
+    default: off
+    state: on
+    why: "Function options such as SECURITY DEFINER, search_path and volatility change what existing callers run and with whose rights."
+  - rule: ban-alter-generated-expression
+    default: off
+    state: off
+    why: "It also reports every generated column added to an existing table, saying inserts may break, while an insert that names its columns or gives fewer values than the table has columns works unchanged; the kit's own set-expression check reports the SET EXPRESSION half."
+  - rule: ban-alter-identity
+    default: on
+    state: on
+    why: "Changing an identity column can make inserts that give or omit its value fail."
+  - rule: ban-alter-policy-condition
+    default: off
+    state: on
+    why: "A changed USING or WITH CHECK changes which rows clients can read or write, a security change a reviewer must see named."
+  - rule: ban-alter-policy-roles
+    default: off
+    state: on
+    why: "Changing a policy's roles changes who can read or write rows, a security change a reviewer must see named."
+  - rule: ban-alter-role-options
+    default: off
+    state: on
+    why: "ALTER ROLE changes the rights and settings of every session of the role, and three public postmortems name role rights as the fix (atlases/sql/incidents.md)."
+  - rule: ban-alter-row-level-security
+    default: off
+    state: on
+    why: "Turning row level security on or off changes which rows every client can reach."
+  - rule: ban-alter-sequence-values
+    default: off
+    state: on
+    why: "Changing a sequence's values can hand out identifiers again or change their range for existing clients."
+  - rule: ban-alter-system-options
+    default: off
+    state: on
+    why: "ALTER SYSTEM changes the configuration of the whole server, for every database and client, from inside one application's migration."
+  - rule: ban-alter-view-options
+    default: off
+    state: on
+    why: "View options such as security_barrier and security_invoker change which rows and whose rights a view runs with."
+  - rule: ban-char-field
+    default: on
+    state: on
+    why: "character(n) pads values with spaces and compares them with the padding removed, which is almost never what the code means; text is the fix in every case."
+  - rule: ban-concurrent-index-creation-in-transaction
+    default: on
+    state: off
+    why: "The kit's transaction check owns it: it reports CREATE INDEX CONCURRENTLY in a transaction and every other statement that cannot run in one, which this rule does not."
+  - rule: ban-create-domain-with-constraint
+    default: on
+    state: on
+    why: "A domain with a constraint cannot be changed online later: every change rechecks every column of the domain."
+  - rule: ban-create-policy
+    default: off
+    state: off
+    why: "Creating a policy is how a project turns on row level security for a table, and the rule refuses every one."
+  - rule: ban-detach-inheritance
+    default: off
+    state: on
+    why: "DETACH PARTITION and NO INHERIT change which rows clients see through the parent table."
+  - rule: ban-disable-trigger
+    default: off
+    state: on
+    why: "Disabling or enabling a trigger changes what every write does, often an audit or integrity rule."
+  - rule: ban-drop-column
+    default: on
+    state: on
+    why: "Code still running from the last deploy reads and writes the column until it is gone, so a drop comes in a later release than the code that stops using it."
+  - rule: ban-drop-constraint
+    default: on
+    state: on
+    why: "Dropping a constraint removes a guarantee that code and other constraints rely on."
+  - rule: ban-drop-database
+    default: on
+    state: on
+    why: "Dropping a database deletes all of its data, and a migration that does it runs on every environment."
+  - rule: ban-drop-default
+    default: on
+    state: on
+    why: "Inserts from running code that omit the column fail on a NOT NULL column, or write NULL, once the default is gone."
+  - rule: ban-drop-domain
+    default: on
+    state: on
+    why: "Clients that use the domain in casts or parameters fail once it is gone."
+  - rule: ban-drop-extension
+    default: on
+    state: on
+    why: "DROP EXTENSION removes every function, type and operator the extension gave clients."
+  - rule: ban-drop-function
+    default: on
+    state: on
+    why: "Clients that call the function fail once it is gone."
+  - rule: ban-drop-generated-expression
+    default: on
+    state: on
+    why: "DROP EXPRESSION turns a computed column into a plain one that nothing updates."
+  - rule: ban-drop-index
+    default: off
+    state: on
+    why: "Dropping an index can remove a unique guarantee and turn the queries that used it into scans."
+  - rule: ban-drop-not-null
+    default: on
+    state: on
+    why: "Clients that read the column as never NULL fail on the first NULL."
+  - rule: ban-drop-policy
+    default: off
+    state: on
+    why: "Dropping a policy changes which rows clients can reach, a security change a reviewer must see named."
+  - rule: ban-drop-schema
+    default: on
+    state: on
+    why: "Dropping a schema drops every object in it."
+  - rule: ban-drop-sequence
+    default: on
+    state: on
+    why: "Clients and defaults that read the sequence fail once it is gone."
+  - rule: ban-drop-table
+    default: on
+    state: on
+    why: "Code still running from the last deploy reads and writes the table until it is gone, and its data goes with it."
+  - rule: ban-drop-trigger
+    default: off
+    state: on
+    why: "Dropping a trigger silently changes what every write does."
+  - rule: ban-drop-type
+    default: on
+    state: on
+    why: "Columns, casts and clients that use the type fail once it is gone."
+  - rule: ban-drop-view
+    default: on
+    state: on
+    why: "Clients that read the view fail once it is gone."
+  - rule: ban-duplicate-column-assignments
+    default: on
+    state: on
+    why: "PostgreSQL rejects a statement that assigns or declares a column twice, so the migration fails when it runs."
+  - rule: ban-new-write-restriction
+    default: off
+    state: off
+    why: "It reports every new constraint, NOT NULL and unique index, which is how a schema enforces its data, and the lock-safe ways to add them are already checked by constraint-missing-not-valid and adding-not-nullable-field."
+  - rule: ban-replace-view-function
+    default: off
+    state: off
+    why: "CREATE OR REPLACE is how a view or function changes, and the rule refuses every one."
+  - rule: ban-replica-identity
+    default: off
+    state: on
+    why: "Changing replica identity changes the row data logical replication consumers receive."
+  - rule: ban-revoke
+    default: off
+    state: on
+    why: "Revoking a privilege makes the clients that use it fail, a security change a reviewer must see named."
+  - rule: ban-set-default
+    default: off
+    state: off
+    why: "Setting a default is a normal step of adding a column under expand and contract, and the rule refuses every one."
+  - rule: ban-set-schema
+    default: on
+    state: on
+    why: "Clients that use the old schema-qualified name fail once the object moves."
+  - rule: ban-truncate-cascade
+    default: on
+    state: on
+    why: "TRUNCATE ... CASCADE also empties every table with a foreign key to the target, the data loss of one public postmortem (atlases/sql/incidents.md)."
+  - rule: ban-uncommitted-transaction
+    default: on
+    state: on
+    why: "A BEGIN with no COMMIT lets the migration report success while its changes are rolled back."
+  - rule: changing-column-type
+    default: on
+    state: on
+    why: "Most type changes rewrite the table and its indexes under an ACCESS EXCLUSIVE lock, and running code may not read the new type."
+  - rule: constraint-missing-not-valid
+    default: on
+    state: on
+    why: "A new constraint scans the table while it blocks writes; added NOT VALID and validated in a later statement, the scan takes only a SHARE UPDATE EXCLUSIVE lock (PostgreSQL 19 docs, ALTER TABLE)."
+  - rule: disallowed-unique-constraint
+    default: on
+    state: on
+    why: "ADD UNIQUE builds its index under an ACCESS EXCLUSIVE lock; CREATE UNIQUE INDEX CONCURRENTLY and then ADD CONSTRAINT ... USING INDEX do not block."
+  - rule: identifier-too-long
+    default: on
+    state: on
+    why: "PostgreSQL cuts a name longer than 63 bytes with only a notice, so the object gets a name nothing in the code uses."
+  - rule: prefer-bigint-over-int
+    default: on
+    state: on
+    why: "A 32-bit key runs out at 2,147,483,647, the outage of one public postmortem (atlases/sql/incidents.md), and the owner kept the rule with bigint required in Drizzle schemas too (kits/sql/README.md, decision 4)."
+  - rule: prefer-bigint-over-smallint
+    default: on
+    state: on
+    why: "A 16-bit column runs out at 32,767, and widening it later rewrites the table under an ACCESS EXCLUSIVE lock."
+  - rule: prefer-identity
+    default: on
+    state: on
+    why: "A serial column's sequence is a separate object with its own owner and grants; an identity column is part of the table and Drizzle writes one with generatedAlwaysAsIdentity()."
+  - rule: prefer-repack
+    default: on
+    state: on
+    why: "VACUUM FULL and CLUSTER block reads and writes for the whole rewrite, and PostgreSQL 19's REPACK CONCURRENTLY does the same work without that lock; squawk reports it only from 19."
+  - rule: prefer-robust-stmts
+    default: on
+    state: off
+    why: "goose runs each file in a transaction and the kit allows one statement in a NO TRANSACTION file, so nothing applies in part; its one remaining finding asks for IF NOT EXISTS on CREATE INDEX CONCURRENTLY, which on a retry keeps the INVALID index a failed build leaves (PostgreSQL 19 docs, CREATE INDEX)."
+  - rule: prefer-text-field
+    default: on
+    state: off
+    why: "Its fix, text in place of varchar(n), drops the length limit unless a CHECK constraint is added too, and three of five surveyed squawk configs turn it off (atlases/sql/recurring-checks.md)."
+  - rule: prefer-timestamp-tz
+    default: on
+    state: on
+    why: "timestamp without time zone drops the offset, so the same instant reads differently in sessions with different time zones; the owner kept the rule with withTimezone required in Drizzle schemas too (kits/sql/README.md, decision 4)."
+  - rule: renaming-column
+    default: on
+    state: on
+    why: "Code still running from the last deploy uses the old name until it is gone."
+  - rule: renaming-object
+    default: on
+    state: on
+    why: "Clients that use an object's old name, or an enum's old value, fail after the rename."
+  - rule: renaming-table
+    default: on
+    state: on
+    why: "Code still running from the last deploy uses the old name until it is gone."
+  - rule: require-concurrent-index-creation
+    default: on
+    state: on
+    why: "CREATE INDEX without CONCURRENTLY takes a SHARE lock that blocks writes for the whole build; squawk passes one on a table the same file creates."
+  - rule: require-concurrent-index-deletion
+    default: on
+    state: on
+    why: "DROP INDEX without CONCURRENTLY takes an ACCESS EXCLUSIVE lock on the table."
+  - rule: require-concurrent-partition-detach
+    default: on
+    state: on
+    why: "DETACH PARTITION without CONCURRENTLY takes an ACCESS EXCLUSIVE lock on the parent table."
+  - rule: require-concurrent-reindex
+    default: on
+    state: on
+    why: "REINDEX without CONCURRENTLY takes an ACCESS EXCLUSIVE lock on the table for the whole rebuild."
+  - rule: require-enum-value-ordering
+    default: on
+    state: off
+    why: "Appending a value keeps the order of every existing one, where a new value belongs depends on queries that compare enum order, which squawk cannot see, and drizzle-kit writes an appended value without AFTER, so the rule fires on nearly every enum change."
+  - rule: require-lock-timeout
+    default: on
+    state: on
+    why: "A DDL statement that waits for a lock makes every query behind it wait too, and a lock_timeout turns the wait into a failure; the owner decided the timeout lives in each migration file (kits/sql/README.md, decision 2)."
+  - rule: require-statement-timeout
+    default: on
+    state: on
+    why: "A statement_timeout caps how long a migration holds what it locks; the owner decided the timeout lives in each migration file (kits/sql/README.md, decision 2)."
+  - rule: require-table-schema
+    default: off
+    state: off
+    why: "It asks for a schema on every name, while the migrations, sqlc and the application resolve names through the same search_path."
+  - rule: require-timeout-settings
+    default: off
+    state: off
+    why: "It is a deprecated alias for require-lock-timeout and require-statement-timeout, which are on (Rule::expands_to in crates/squawk_linter/src/lib.rs)."
+  - rule: transaction-nesting
+    default: on
+    state: on
+    why: "goose runs a migration in its own transaction, so a BEGIN or COMMIT in the file ends that transaction early or warns and does nothing."
+  - rule: unused-ignore
+    default: on
+    state: on
+    why: "It reports a squawk-ignore comment that names no rule (crates/squawk_linter/src/ignore.rs at v2.75.0), no configuration can name it (squawk's TryFrom has no arm for it), and the kit refuses every squawk-ignore comment besides."

@@ -176,14 +176,9 @@ var shellcheckIgnore = eachLine(func(line string) string {
 	return ""
 })
 
-var (
-	squawkComment = regexp.MustCompile(`squawk-ignore(-file)?\b(.*)$`)
-	squawkRules   = regexp.MustCompile(`^\s+[a-z0-9-]+(?:\s*,\s*[a-z0-9-]+)*\s+--\s*\S`)
-)
-
-// squawkIgnore holds an ignore comment to the statement after it, the rules it
-// turns off and a reason. squawk's configuration can only turn a rule off for
-// every migration, so the exception for one statement stays in the file.
+// squawkIgnore refuses every squawk-ignore comment: an exception lifts a
+// rule for one migration in agentic-kit.yaml, where a review sees it, and a
+// migration is one change, so a file is as narrow as a statement.
 var squawkIgnore = eachLine(func(line string) string {
 	// In any comment, it reads every statement of the file as if no
 	// transaction held it (has_disable_assume_in_transaction in
@@ -193,21 +188,11 @@ var squawkIgnore = eachLine(func(line string) string {
 			"a migration that must run outside a transaction says so with -- +goose NO TRANSACTION"
 	}
 
-	m := squawkComment.FindStringSubmatch(line)
-	if m == nil {
-		return ""
-	}
-
-	if m[1] != "" {
-		return "file-wide squawk ignore: ignore each statement instead, as in -- squawk-ignore ban-drop-column -- why"
-	}
-
-	if !squawkRules.MatchString(m[2]) {
-		return "squawk ignore: name the rules and the reason, as in -- squawk-ignore ban-drop-column -- why"
-	}
-
-	return ""
+	return squawkIgnoreComment(line)
 })
+
+var squawkIgnoreComment = refused(regexp.MustCompile(`squawk-ignore`),
+	"squawk-ignore", "agentic-kit.yaml under sql.exceptions, with the rule, the file and why")
 
 // judgeLines returns each line of the files that judge finds wrong.
 func (c *checker) judgeLines(files []string, judge judge) error {

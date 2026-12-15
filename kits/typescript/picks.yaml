@@ -37,3 +37,45 @@ picks:
     why: One runner per project; oxlint's vitest rules, `@effect/vitest` and the Workers pool all plug into Vitest.
     packages: [jest, "@jest/globals", ts-jest, mocha, ava, jasmine, tap, uvu]
     imports: [jest, "@jest/globals", mocha, ava, jasmine, tap, uvu, node:test]
+  # UI rows: the React, TanStack Start and web-app layers.
+  - id: react-data
+    job: Server data in React components
+    use: TanStack Query (`@tanstack/react-query`), with React state for the rest
+    why: TanStack Start carries Query's cache from the server render to the browser (setupRouterSsrQueryIntegration), and one cache library keeps one way to fetch and invalidate.
+    layers: [react]
+    packages: [swr, zustand, jotai, "@reduxjs/toolkit", redux, react-redux]
+    imports: [swr, zustand, jotai, "@reduxjs/toolkit", redux, react-redux]
+  - id: react-forms
+    job: Forms in React
+    use: React 19 form actions (`<form action>`, `useActionState`, `useFormStatus`) with zod/mini
+    why: React 19 builds form submission and pending state in, and react-hook-form 7.73.0 was published with malicious code (OSV MAL-2026-2853).
+    layers: [react]
+    packages: [react-hook-form, "@tanstack/react-form", "@conform-to/react", formik]
+    imports: [react-hook-form, "@tanstack/react-form", "@conform-to/react", formik]
+  - id: react-router
+    job: Routing in a React app
+    use: TanStack Router, through TanStack Start
+    why: Start generates its route tree and types from TanStack Router's files, so a second router would bypass the typed links, loaders and server functions.
+    layers: [tanstack-start]
+    packages: [react-router, react-router-dom, wouter]
+    imports: [react-router, react-router-dom, wouter]
+  - id: document-head
+    job: Title and meta tags
+    use: the route's `head()` with `<HeadContent />` in __root.tsx
+    why: TanStack Router renders each matched route's head() during SSR, so a second head manager writes tags the server render does not know about.
+    layers: [tanstack-start]
+    packages: [react-helmet, react-helmet-async]
+    imports: [react-helmet, react-helmet-async]
+  - id: html-sanitizing
+    job: Rendering user HTML in the browser
+    use: DOMPurify (`dompurify`), called from the one module that sets dangerouslySetInnerHTML
+    why: DOMPurify sanitizes with the browser's own parser, and sanitize-html had a critical XSS advisory in 2026 (GHSA-rpr9-rxv7-x643); isomorphic-dompurify adds jsdom to run on the server, where React's escaping already applies.
+    layers: [web-app]
+    packages: [sanitize-html, isomorphic-dompurify]
+    imports: [sanitize-html, isomorphic-dompurify]
+  - id: bundler
+    job: Building the browser bundle
+    use: Vite 8
+    why: TanStack Start is a Vite plugin and needs Vite 8, and React Compiler runs through Vite's Babel plugin.
+    layers: [web-app]
+    packages: [webpack, parcel, "@rsbuild/core", "@rspack/core"]

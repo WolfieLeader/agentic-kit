@@ -1,0 +1,39 @@
+# The TanStack Start layer: TanStack Start 1.170 with TanStack Router and TanStack Query.
+#
+# Start is stable: "`@tanstack/react-start` 1.169 is the first stable release", from
+# docs/start/framework/react/migrate-from-release-candidate.md:7 at @tanstack/react-start@1.170.1.
+# DOCS below is https://github.com/TanStack/router/blob/@tanstack/react-start@1.170.1/docs/start/framework/react/
+#
+# Conventions, and the tool that holds each one:
+# - Routes live in src/routes, with __root.tsx rendering <html lang="..."> (jsx-a11y/html-has-lang),
+#   <HeadContent /> and <Scripts />. Start's router generator writes src/routeTree.gen.ts, which
+#   the layer marks generated, so oxlint and oxfmt skip it and the build regenerates it.
+# - A route's component is a named function (`component: PostsPage`), not an inline arrow.
+#   react/rules-of-hooks reports hooks in an anonymous arrow in the route options, and React
+#   Compiler compiles a named component.
+# - Server-only code lives in *.server.ts and browser-only code in *.client.ts. Start's import
+#   protection denies those files in the other bundle, and `importProtection.behavior: 'error'`
+#   makes dev fail the same way the build does, where the default only warns and mocks
+#   (DOCS guide/import-protection.md:14, 23-24).
+# - Server functions live in *.functions.ts, one `createServerFn().validator(schema).handler()`
+#   each, with a zod/mini schema as the validator (DOCS guide/server-functions.md:102-108, 192).
+# - Data: TanStack Query owns the cache (picks.yaml, react-data). getRouter creates the
+#   QueryClient, never module scope, so one reader's data never renders in another reader's SSR
+#   HTML. Loaders warm the cache with `context.queryClient.query(options)`, components read it
+#   with `useSuspenseQuery`, and setupRouterSsrQueryIntegration carries it to the browser
+#   (DOCS guide/tanstack-query.md:24-47, 72-85).
+# - A project that writes src/start.ts adds createCsrfMiddleware to its request middleware.
+#   Start installs it by itself only when src/start.ts does not exist (DOCS guide/middleware.md:445-458).
+# - On Workers: the Cloudflare Vite plugin runs the SSR environment
+#   (`cloudflare({ viteEnvironment: { name: 'ssr' } })`), and wrangler's `main` is
+#   `@tanstack/react-start/server-entry` with nodejs_compat (DOCS guide/hosting.md:59-74). The workers layer holds the rest.
+layer: tanstack-start
+axis: framework
+why: TanStack Start is the kit's full-stack React framework, with type-safe routes, server functions that validate their input, and SSR on Node or Workers.
+needs: [react, runtime]
+generated: [src/routeTree.gen.ts]
+tsconfig:
+  - name: verbatimModuleSyntax
+    value: false
+    why: TanStack Start's setup guide says this option can leak server bundles into client bundles and should stay off; typescript/consistent-type-imports keeps type-only imports marked without it.
+    source: https://github.com/TanStack/router/blob/@tanstack/react-start@1.170.1/docs/start/framework/react/build-from-scratch.md?plain=1#L48

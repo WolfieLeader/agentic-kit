@@ -29,18 +29,32 @@ func IsCompose(file string) bool { return composeName.MatchString(path.Base(file
 // maxVariables caps the variables a file may require: each costs one load.
 const maxVariables = 100
 
+// ComposeFile is what the checks of one Compose file found, and what it
+// tells the other checks.
+type ComposeFile struct {
+	Findings []Finding
+	// Builds are the Dockerfiles its services build, with the stage each
+	// deploys when it names one with build.target.
+	Builds []Target
+	// Images are the images its services pull from a registry.
+	Images []Image
+	// Includes are the files of the repository it includes, which are checked
+	// as Compose files whatever their names.
+	Includes []string
+}
+
 // Compose checks the Compose file named file, relative to the repository at
 // repo. It loads the file as Docker Compose does, with no environment and no
 // .env file, so every run reads the same: a variable the file requires gets
-// a stand-in value. Files it includes are checked on their own when their
-// names are Compose names. has reports whether the repository has a file.
-func (k *Kit) Compose(ctx context.Context, repo, file string, data []byte, has func(string) bool) []Finding {
+// a stand-in value. has reports whether the repository has a file.
+func (k *Kit) Compose(ctx context.Context, repo, file string, data []byte, has func(string) bool) *ComposeFile {
 	var raw yaml.Node
 	if err := yaml.Unmarshal(data, &raw); err != nil {
-		return []Finding{k.composeFinding(file, 1, "compose-schema", err.Error())}
+		return &ComposeFile{Findings: []Finding{k.composeFinding(file, 1, "compose-schema", err.Error())}}
 	}
 
 	c := compose{kit: k, file: file, raw: &raw}
+	c.includes(has)
 
 	full := filepath.Join(repo, filepath.FromSlash(file))
 
@@ -49,7 +63,9 @@ func (k *Kit) Compose(ctx context.Context, repo, file string, data []byte, has f
 		// compose-go names the file by its full path.
 		what := strings.ReplaceAll(err.Error(), full, file)
 
-		return []Finding{k.composeFinding(file, 1, "compose-schema", what)}
+		c.Findings = append(c.Findings, k.composeFinding(file, 1, "compose-schema", what))
+
+		return &c.ComposeFile
 	}
 
 	for _, name := range slices.Sorted(func(yield func(string) bool) {
@@ -62,7 +78,47 @@ func (k *Kit) Compose(ctx context.Context, repo, file string, data []byte, has f
 		c.service(project.Services[name], repo, has)
 	}
 
-	return c.findings
+	return &c.ComposeFile
+}
+
+// includes reads the files the Compose file includes: a path, or the path or
+// paths of an entry, relative to the file's folder. A remote one, from Git
+// or a registry, is not the repository's to check.
+func (c *compose) includes(has func(string) bool) {
+	list := lookup(c.raw, "include")
+	if list == nil || list.Kind != yaml.SequenceNode {
+		return
+	}
+
+	for _, entry := range list.Content {
+		paths := []*yaml.Node{entry}
+
+		if entry.Kind == yaml.MappingNode {
+			switch p := lookup(entry, "path"); {
+			case p == nil:
+				paths = nil
+			case p.Kind == yaml.SequenceNode:
+				paths = p.Content
+			default:
+				paths = []*yaml.Node{p}
+			}
+		}
+
+		for _, p := range paths {
+			if p.Kind != yaml.ScalarNode || strings.Contains(p.Value, "://") || strings.HasPrefix(p.Value, "git@") || path.IsAbs(p.Value) {
+				continue
+			}
+
+			included := path.Join(path.Dir(c.file), p.Value)
+
+			switch {
+			case has(included):
+				c.Includes = append(c.Includes, included)
+			case c.kit.own("compose-schema").State == stateOn:
+				c.Findings = append(c.Findings, c.kit.composeFinding(c.file, p.Line, "compose-schema", "it includes "+included+", which the repository does not have"))
+			}
+		}
+	}
 }
 
 // loadCompose loads a Compose file with stand-ins for the variables it requires.
@@ -101,10 +157,11 @@ func loadCompose(ctx context.Context, file string) (*types.Project, error) {
 
 // compose is one run of the checks over a Compose file.
 type compose struct {
-	kit      *Kit
-	file     string
-	raw      *yaml.Node
-	findings []Finding
+	ComposeFile
+
+	kit  *Kit
+	file string
+	raw  *yaml.Node
 }
 
 func (k *Kit) composeFinding(file string, at int, rule, what string) Finding {
@@ -113,7 +170,7 @@ func (k *Kit) composeFinding(file string, at int, rule, what string) Finding {
 
 func (c *compose) report(service, key, rule, what string) {
 	if c.kit.own(rule).State == stateOn {
-		c.findings = append(c.findings, c.kit.composeFinding(c.file, lineOf(c.raw, "services", service, key), rule, "service "+service+": "+what))
+		c.Findings = append(c.Findings, c.kit.composeFinding(c.file, lineOf(c.raw, "services", service, key), rule, "service "+service+": "+what))
 	}
 }
 
@@ -170,8 +227,12 @@ func (c *compose) isolation(s types.ServiceConfig) {
 func (c *compose) source(s types.ServiceConfig, repo string, has func(string) bool) {
 	if s.Build == nil {
 		// The file's own text: a variable in it is the deployer's to pin.
-		if image := scalar(c.raw, "services", s.Name, "image"); !strings.Contains(image, "$") && s.Image != "" && !Pinned(s.Image) {
-			c.report(s.Name, "image", "compose-pinned-image", "image "+s.Image)
+		if image := scalar(c.raw, "services", s.Name, "image"); !strings.Contains(image, "$") && s.Image != "" {
+			if !Pinned(s.Image) {
+				c.report(s.Name, "image", "compose-pinned-image", "image "+s.Image)
+			}
+
+			c.Images = append(c.Images, Image{File: c.file, Line: lineOf(c.raw, "services", s.Name, "image"), Ref: s.Image})
 		}
 
 		return
@@ -200,6 +261,10 @@ func (c *compose) buildIgnore(s types.ServiceConfig, repo string, has func(strin
 		if rel, err := filepath.Rel(repo, s.Build.Dockerfile); err == nil {
 			dockerfile = filepath.ToSlash(rel)
 		}
+	}
+
+	if s.Build.DockerfileInline == "" {
+		c.Builds = append(c.Builds, Target{Dockerfile: dockerfile, Stage: s.Build.Target})
 	}
 
 	if !has(dockerfile+".dockerignore") && !has(path.Join(context, ".dockerignore")) {

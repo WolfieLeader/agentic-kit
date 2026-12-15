@@ -73,6 +73,7 @@ func auditSteps() []step {
 	return []step{
 		{"govulncheck", false, goOnly((*checker).dependencies)},
 		{"osv-scanner", false, (*checker).lockfiles},
+		{"docker images", false, (*checker).dockerImages},
 	}
 }
 

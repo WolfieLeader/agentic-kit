@@ -101,10 +101,10 @@ func (f fixture) check(t *testing.T, k *Kit) []Finding {
 	}
 
 	if strings.HasSuffix(f.name, ".compose.yaml.in") {
-		return k.Compose(t.Context(), f.dir, f.name, f.data, has)
+		return k.Compose(t.Context(), f.dir, f.name, f.data, has).Findings
 	}
 
-	return append(k.Dockerfile(t.Context(), f.name, f.data), hadolint(t, k, f.dir, f.name)...)
+	return append(k.Dockerfile(t.Context(), f.name, f.data, nil), hadolint(t, k, f.dir, f.name)...)
 }
 
 func rules(found []Finding) []string {
@@ -188,7 +188,7 @@ func TestTemplates(t *testing.T) {
 			t.Fatal(err)
 		}
 
-		found := slices.Concat(k.Dockerfile(t.Context(), e.Name(), data), k.Dockerignore(e.Name(), has), hadolint(t, k, "templates", e.Name()))
+		found := slices.Concat(k.Dockerfile(t.Context(), e.Name(), data, nil), k.Dockerignore(e.Name(), has), hadolint(t, k, "templates", e.Name()))
 		if len(found) > 0 {
 			t.Errorf("%s: %v", e.Name(), found)
 		}

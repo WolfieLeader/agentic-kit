@@ -33,8 +33,9 @@ func (offline) ResolveImageConfig(_ context.Context, ref string, _ sourceresolve
 
 // Dockerfile runs the BuildKit checks that are on and the kit's own checks
 // of the Dockerfile in data, named file. A Dockerfile BuildKit cannot read
-// or build is a dockerfile-build finding.
-func (k *Kit) Dockerfile(ctx context.Context, file string, data []byte) []Finding {
+// or build is a dockerfile-build finding. deployed names the stages besides
+// the last that a build deploys with --target: their user is checked too.
+func (k *Kit) Dockerfile(ctx context.Context, file string, data []byte, deployed []string) []Finding {
 	var findings []Finding
 
 	_, err := dockerfile2llb.Dockerfile2LLB(ctx, data, dockerfile2llb.ConvertOpt{
@@ -55,17 +56,63 @@ func (k *Kit) Dockerfile(ctx context.Context, file string, data []byte) []Findin
 	}
 
 	// What BuildKit could not build, it reported above.
-	parsed, err := parser.Parse(bytes.NewReader(data))
+	d, err := k.parse(file, data)
 	if err != nil {
 		return findings
+	}
+
+	if syntax, _, location, ok := parser.ParseDirective("syntax", data); ok {
+		d.image(syntax, line(location))
+	}
+
+	for i := range d.stages {
+		d.stage(i)
+	}
+
+	for _, i := range d.deployed(deployed) {
+		d.user(i)
+	}
+
+	return append(findings, d.findings...)
+}
+
+// Images returns the images the deployed stages of a Dockerfile are built
+// on: what a registry ships in the image, for kit audit to scan.
+func (k *Kit) Images(file string, data []byte, deployed []string) []Image {
+	d, err := k.parse(file, data)
+	if err != nil {
+		return nil
+	}
+
+	var images []Image
+
+	for _, i := range d.deployed(deployed) {
+		for p := d.parent(i); p >= 0; p = d.parent(i) {
+			i = p
+		}
+
+		if ref := d.expand(d.stages[i].BaseName, d.global); ref != "" && !strings.EqualFold(ref, "scratch") &&
+			!slices.ContainsFunc(images, func(img Image) bool { return img.Ref == ref }) {
+			images = append(images, Image{File: file, Line: line(d.stages[i].Location), Ref: ref})
+		}
+	}
+
+	return images
+}
+
+// parse reads the stages and global arguments of a Dockerfile.
+func (k *Kit) parse(file string, data []byte) (*dockerfile, error) {
+	parsed, err := parser.Parse(bytes.NewReader(data))
+	if err != nil {
+		return nil, err
 	}
 
 	stages, globals, err := instructions.Parse(parsed.AST, nil)
 	if err != nil {
-		return findings
+		return nil, err
 	}
 
-	d := dockerfile{kit: k, file: file, stages: stages, lex: shell.NewLex(parsed.EscapeToken), global: map[string]string{}}
+	d := &dockerfile{kit: k, file: file, stages: stages, lex: shell.NewLex(parsed.EscapeToken), global: map[string]string{}}
 
 	for _, a := range globals {
 		for _, kv := range a.Args {
@@ -75,17 +122,7 @@ func (k *Kit) Dockerfile(ctx context.Context, file string, data []byte) []Findin
 		}
 	}
 
-	if syntax, _, location, ok := parser.ParseDirective("syntax", data); ok {
-		d.image(syntax, line(location))
-	}
-
-	for i := range stages {
-		d.stage(i)
-	}
-
-	d.finalUser()
-
-	return append(findings, d.findings...)
+	return d, nil
 }
 
 // line is the first line of a location, or 1 when BuildKit gives none.
@@ -220,41 +257,63 @@ func (d *dockerfile) env(i, n int) map[string]string {
 	return env
 }
 
-// finalUser checks the user the image runs as: the last USER of the last
-// stage, or of the stage it builds on when it has none.
-func (d *dockerfile) finalUser() {
+// deployed returns the stages a build deploys: the last, which a build with
+// no --target makes, and the named ones. A name no stage has is a finding:
+// the build that names it fails.
+func (d *dockerfile) deployed(names []string) []int {
 	if len(d.stages) == 0 {
-		return
+		return nil
 	}
 
-	last := len(d.stages) - 1
-	at := line(d.stages[last].Location)
+	stages := []int{len(d.stages) - 1}
 
-	for i := last; i >= 0; {
-		s := d.stages[i]
+	for _, name := range names {
+		i := slices.IndexFunc(d.stages, func(s instructions.Stage) bool { return s.Name != "" && strings.EqualFold(s.Name, name) })
 
-		for n, cmd := range slices.Backward(s.Commands) {
+		switch {
+		case i < 0:
+			d.report("final-user", 1, "no stage named "+name+" to deploy")
+		case !slices.Contains(stages, i):
+			stages = append(stages, i)
+		}
+	}
+
+	return stages
+}
+
+// parent returns the earlier stage that stage i builds on, or -1 when it
+// builds on an image.
+func (d *dockerfile) parent(i int) int {
+	base := d.expand(d.stages[i].BaseName, d.global)
+
+	if n, err := strconv.Atoi(base); err == nil && n >= 0 && n < i {
+		return n
+	}
+
+	return slices.IndexFunc(d.stages[:i], func(o instructions.Stage) bool { return o.Name != "" && strings.EqualFold(o.Name, base) })
+}
+
+// user checks the user a deployed stage runs as: its last USER, or that of
+// the stage it builds on when it has none.
+func (d *dockerfile) user(stage int) {
+	what := "the final stage"
+	if stage != len(d.stages)-1 {
+		what = "stage " + d.stages[stage].Name
+	}
+
+	for i := stage; i >= 0; i = d.parent(i) {
+		for n, cmd := range slices.Backward(d.stages[i].Commands) {
 			if u, ok := cmd.(*instructions.UserCommand); ok {
-				user := d.expand(u.User, d.env(i, n))
-				if !nonRoot(user) {
-					d.report("final-user", line(u.Location()), "USER "+u.User)
+				if !nonRoot(d.expand(u.User, d.env(i, n))) {
+					d.report("final-user", line(u.Location()), what+" runs as USER "+u.User)
 				}
 
 				return
 			}
 		}
-
-		base := d.expand(s.BaseName, d.global)
-		next := slices.IndexFunc(d.stages[:i], func(o instructions.Stage) bool { return o.Name != "" && strings.EqualFold(o.Name, base) })
-
-		if n, err := strconv.Atoi(base); err == nil && n >= 0 && n < i {
-			next = n
-		}
-
-		i = next
 	}
 
-	d.report("final-user", at, "the final stage sets no USER")
+	d.report("final-user", line(d.stages[stage].Location), what+" sets no USER")
 }
 
 // nonRoot reports whether a USER value names a numeric user other than root.

@@ -304,6 +304,9 @@ func TestCheckReadsWhatTheToolsRead(t *testing.T) {
 		lifted     = "docker:\n  exceptions:\n    - rule: pinned-image\n      path: ^Dockerfile$\n      why: The image is rebuilt from the newest release on purpose.\n"
 		backticks  = "FROM scratch\nCOPY app /app\nRUN echo `date`\nUSER 65532:65532\n"
 		privileged = "services:\n  app:\n    image: registry.example.com/app:1.0@sha256:0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef\n    privileged: true\n"
+		// staged has a debug stage with no USER: only a build that deploys it fails.
+		staged   = "FROM scratch AS debug\nCOPY app /app\n\nFROM scratch\nCOPY app /app\nUSER 65532:65532\nENTRYPOINT [\"/app\"]\n"
+		deployed = "docker:\n  targets:\n    - dockerfile: Dockerfile\n      stage: debug\n"
 		// targetless has no all, clean or test target, and declares no phony one.
 		targetless = "build:\n\tgo build ./...\n"
 		makeQuiet  = "[minphony]\ndisabled = true\n[phonydeclared]\ndisabled = true\n"
@@ -331,6 +334,12 @@ func TestCheckReadsWhatTheToolsRead(t *testing.T) {
 		{name: "a Compose file with a part between", step: "docker", files: map[string]string{"compose.prod.yaml": privileged}, fails: true},
 		{name: "an exception that lifts nothing", step: "docker", files: map[string]string{"agentic-kit.yaml": "go:\n  role: library\n" + lifted}, fails: true},
 		{name: "the project's exception", step: "docker", files: map[string]string{"agentic-kit.yaml": "go:\n  role: library\n" + lifted, "Dockerfile": latest}},
+		{name: "a Compose file another includes", step: "docker", files: map[string]string{"compose.yaml": "include:\n  - deploy/stack.yml\n", "deploy/stack.yml": privileged}, fails: true},
+		{name: "a Dockerfile Compose builds", step: "docker", files: map[string]string{"compose.yaml": built("", "build/app.df"), "build/app.df": latest}, fails: true},
+		{name: "a stage only a debug build makes", step: "docker", files: map[string]string{"Dockerfile": staged}},
+		{name: "a stage Compose deploys", step: "docker", files: map[string]string{"Dockerfile": staged, "compose.yaml": built("debug", "Dockerfile")}, fails: true},
+		{name: "a stage the project deploys", step: "docker", files: map[string]string{"Dockerfile": staged, "agentic-kit.yaml": "go:\n  role: library\n" + deployed}, fails: true},
+		{name: "a deployed target with no Dockerfile", step: "docker", files: map[string]string{"agentic-kit.yaml": "go:\n  role: library\n" + strings.Replace(deployed, "Dockerfile", "deploy/Dockerfile", 1)}, fails: true},
 		{name: "a makefile", step: "checkmake", files: map[string]string{"tools/makefile": targetless}, fails: true},
 		{name: "a .make file", step: "checkmake", files: map[string]string{"tools/rules.make": targetless}, fails: true},
 		{name: "the user's checkmake settings", step: "checkmake", home: map[string]string{"checkmake.ini": makeQuiet}, files: map[string]string{"Makefile": targetless}, fails: true},
@@ -393,6 +402,12 @@ func TestCheckReadsWhatTheToolsRead(t *testing.T) {
 			}
 		})
 	}
+}
+
+// built is a Compose file whose service builds the Dockerfile, deploying the
+// stage when it is not empty.
+func built(stage, dockerfile string) string {
+	return "services:\n  app:\n    build:\n      context: .\n      dockerfile: " + dockerfile + "\n      target: " + cmp.Or(stage, "\"\"") + "\n"
 }
 
 // only returns the steps with the given names.

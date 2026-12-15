@@ -119,6 +119,7 @@ The class comes from a closed list, so a count means something: `go tool kit fin
 | --- | --- |
 | `govulncheck` | A known vulnerability in code the project can reach, the files behind its `build-tags` included. It asks the Go vulnerability database. |
 | `osv-scanner` | A known vulnerability in a dependency of a lockfile other than `go.mod` (`pnpm-lock.yaml`, `Cargo.lock`, `uv.lock` and the others osv-scanner reads), outside `testdata` folders. govulncheck owns Go. It asks the OSV database. |
+| `docker images` | A known vulnerability, with a fix in the image's own distribution, in an image the repository deploys: the base of a deployed Dockerfile stage or a Compose service image. It needs a Docker daemon. See the [Docker kit](../docker/README.md#image-vulnerabilities). |
 
 The Go steps read the module, and are skipped in a folder with no `go.mod`. The others read every file of the git repository the module is in that git does not ignore, so a project in a folder of a larger repository checks that repository's workflows and scripts too.
 

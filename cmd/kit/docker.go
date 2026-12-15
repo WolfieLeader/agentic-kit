@@ -5,6 +5,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"maps"
 	"os"
 	"path"
 	"path/filepath"
@@ -43,72 +44,212 @@ func dockerfile(file string) bool {
 // reads it, and an editor that runs hadolint with it.
 func hadolintFiles() []string { return []string{".hadolint.yaml", ".hadolint.yml"} }
 
+// dockerRepo is what the Docker kit reads of the repository: its Dockerfiles,
+// its Compose files with what each tells, and the stages a build deploys.
+type dockerRepo struct {
+	kit     *docker.Kit
+	project *docker.Project
+	// dockerfiles are those matched by name and those a Compose file builds.
+	dockerfiles []string
+	composes    []string
+	compose     map[string]*docker.ComposeFile
+	// deployed names, for each Dockerfile, the stages besides the last that
+	// a build deploys: Compose's build.target and the project's targets.
+	deployed map[string][]string
+	has      func(string) bool
+	problems []error
+}
+
+// dockerRepo reads the repository for the Docker kit. A Compose file another
+// includes is read whatever its name, and so is a Dockerfile a Compose file
+// builds.
+func (c *checker) dockerRepo(ctx context.Context) (*dockerRepo, error) {
+	k, err := docker.Load()
+	if err != nil {
+		return nil, err
+	}
+
+	project, err := c.dockerProject(k)
+	if err != nil {
+		return nil, err
+	}
+
+	r := &dockerRepo{
+		kit: k, project: project, dockerfiles: c.matched(dockerfile), compose: map[string]*docker.ComposeFile{}, deployed: map[string][]string{},
+		has: func(name string) bool { _, found := slices.BinarySearch(c.files, name); return found },
+	}
+
+	// An included file joins the queue it is read from.
+	for queue := c.matched(docker.IsCompose); len(queue) > 0; queue = queue[1:] {
+		file := queue[0]
+		if r.compose[file] != nil {
+			continue
+		}
+
+		data, err := c.read(file)
+		if err != nil {
+			return nil, err
+		}
+
+		r.composes = append(r.composes, file)
+		r.compose[file] = k.Compose(ctx, c.repo, file, data, r.has)
+		queue = append(queue, r.compose[file].Includes...)
+
+		for _, b := range r.compose[file].Builds {
+			if r.has(b.Dockerfile) && !slices.Contains(r.dockerfiles, b.Dockerfile) {
+				r.dockerfiles = append(r.dockerfiles, b.Dockerfile)
+			}
+
+			if b.Stage != "" {
+				r.deploy(b.Dockerfile, b.Stage)
+			}
+		}
+	}
+
+	slices.Sort(r.dockerfiles)
+
+	for i, t := range project.Targets {
+		if !slices.Contains(r.dockerfiles, t.Dockerfile) {
+			r.problems = append(r.problems, fmt.Errorf("%s: docker target %d names %s, which is no Dockerfile of the repository: "+
+				"name it by its path from the top of the repository", kit.ProjectFile, i+1, t.Dockerfile))
+
+			continue
+		}
+
+		r.deploy(t.Dockerfile, t.Stage)
+	}
+
+	return r, nil
+}
+
+func (r *dockerRepo) deploy(file, stage string) {
+	if !slices.ContainsFunc(r.deployed[file], func(s string) bool { return strings.EqualFold(s, stage) }) {
+		r.deployed[file] = append(r.deployed[file], stage)
+	}
+}
+
 // docker runs the Docker kit over the repository's Dockerfiles and Compose
 // files: hadolint and the ShellCheck codes it runs, BuildKit's checks, and
 // the kit's own. The project's exceptions in agentic-kit.yaml lift findings
 // file by file; a comment in a Dockerfile lifts none.
 func (c *checker) docker(ctx context.Context) error {
-	dockerfiles, composes := c.matched(dockerfile), c.matched(docker.IsCompose)
-	if len(dockerfiles)+len(composes) == 0 {
+	if len(c.matched(dockerfile))+len(c.matched(docker.IsCompose)) == 0 {
 		return inapplicable("the repository has no Dockerfile or Compose file")
 	}
 
-	k, err := docker.Load()
+	r, err := c.dockerRepo(ctx)
 	if err != nil {
 		return err
 	}
 
-	project, err := c.dockerProject(k)
-	if err != nil {
-		return err
-	}
-
-	problems := []error{c.judgeLines(dockerfiles, dockerComment)}
+	problems := append(r.problems, c.judgeLines(r.dockerfiles, dockerComment))
 
 	for _, file := range c.matched(func(file string) bool { return slices.Contains(hadolintFiles(), path.Base(file)) }) {
 		problems = append(problems, fmt.Errorf("%s: the Docker kit gives hadolint its settings, and hadolint run by kit check never reads this file: "+
 			"remove it, and write an exception in %s under docker.exceptions instead", file, kit.ProjectFile))
 	}
 
-	findings, err := c.hadolint(ctx, k, dockerfiles)
+	findings, err := c.hadolint(ctx, r.kit, r.dockerfiles)
 	if err != nil {
 		return errors.Join(append(problems, err)...)
 	}
 
-	has := func(name string) bool { _, found := slices.BinarySearch(c.files, name); return found }
-
-	for _, file := range dockerfiles {
+	for _, file := range r.dockerfiles {
 		data, err := c.read(file)
 		if err != nil {
 			return err
 		}
 
-		findings = append(findings, k.Dockerfile(ctx, file, data)...)
-		findings = append(findings, k.Dockerignore(file, has)...)
+		findings = append(findings, r.kit.Dockerfile(ctx, file, data, r.deployed[file])...)
+		findings = append(findings, r.kit.Dockerignore(file, r.has)...)
 	}
 
-	for _, file := range composes {
-		data, err := c.read(file)
-		if err != nil {
-			return err
-		}
-
-		findings = append(findings, k.Compose(ctx, c.repo, file, data, has)...)
+	for _, file := range r.composes {
+		findings = append(findings, r.compose[file].Findings...)
 	}
 
-	kept, unused := project.Lift(findings)
+	return errors.Join(append(problems, r.lift(findings, false)...)...)
+}
+
+// lift lifts the findings the project's exceptions name, and returns the
+// rest as one error, with the exceptions that lifted nothing.
+func (r *dockerRepo) lift(findings []docker.Finding, vulnerabilities bool) []error {
+	kept, unused := r.project.Lift(findings, vulnerabilities)
 	docker.Sort(kept)
 
-	if len(kept) > 0 {
-		lines := make([]string, 0, len(kept))
-		for _, f := range kept {
-			lines = append(lines, f.String())
-		}
-
-		problems = append(problems, errors.New(strings.Join(lines, "\n")))
+	if len(kept) == 0 {
+		return unused
 	}
 
-	return errors.Join(append(problems, unused...)...)
+	lines := make([]string, 0, len(kept))
+	for _, f := range kept {
+		lines = append(lines, f.String())
+	}
+
+	return append([]error{errors.New(strings.Join(lines, "\n"))}, unused...)
+}
+
+// dockerImages scans the images the repository deploys for known
+// vulnerabilities with osv-scanner: the images its deployed stages are built
+// on, and those its Compose services pull. It fails on a vulnerability that
+// has a fix in the image's own distribution, which a move to a newer release
+// of the image brings.
+func (c *checker) dockerImages(ctx context.Context) error {
+	if len(c.matched(dockerfile))+len(c.matched(docker.IsCompose)) == 0 {
+		return inapplicable("the repository has no Dockerfile or Compose file")
+	}
+
+	r, err := c.dockerRepo(ctx)
+	if err != nil {
+		return err
+	}
+
+	var images []docker.Image
+
+	for _, file := range r.dockerfiles {
+		data, err := c.read(file)
+		if err != nil {
+			return err
+		}
+
+		images = append(images, r.kit.Images(file, data, r.deployed[file])...)
+	}
+
+	for _, file := range r.composes {
+		images = append(images, r.compose[file].Images...)
+	}
+
+	if len(images) == 0 {
+		return inapplicable("the repository deploys no image from a registry")
+	}
+
+	// Each image is scanned once, and its findings are told where each file names it.
+	byRef := map[string][]docker.Image{}
+	for _, img := range images {
+		byRef[img.Ref] = append(byRef[img.Ref], img)
+	}
+
+	problems := r.problems
+
+	var findings []docker.Finding
+
+	for _, ref := range slices.Sorted(maps.Keys(byRef)) {
+		// Empty settings on standard input: osv-scanner reads no osv-scanner.toml of the repository.
+		stdout, stderr, err := execute(ctx, c.repo, "", nil, "osv-scanner", docker.ImageScanArgs(ref)...)
+
+		for _, img := range byRef[ref] {
+			found, readErr := docker.Vulnerabilities(img, []byte(stdout))
+			if readErr != nil {
+				problems = append(problems, fmt.Errorf("scan %s: %w", ref, failure(stdout, stderr, cmp.Or(err, readErr))))
+
+				break
+			}
+
+			findings = append(findings, found...)
+		}
+	}
+
+	return errors.Join(append(problems, r.lift(findings, true)...)...)
 }
 
 // dockerProject reads the docker section of the project's agentic-kit.yaml.

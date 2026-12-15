@@ -8,7 +8,7 @@ The repository is one Go module. Run from its root:
 
 - `go run ./cmd/kit check -fast -quiet` — fast offline checks (quiet on pass).
 - `go run ./cmd/kit check` — every offline check (`kit sync -check`, `modules`, `golangci-lint`, `kit-vet`, `gitleaks`, `typos`, `lychee`, `rumdl`, `skills`, `hidden text`, `actionlint`, `zizmor`, `shellcheck`, `shfmt`, `docker` (hadolint, BuildKit checks, Compose), `squawk`, `migration history`, `sqlc`, `buf`, `go mod tidy -diff`, `go generate`, `go test -json -race -count=1 -shuffle=on` in the `Pacific/Chatham` zone).
-- `go run ./cmd/kit audit` — the checks that ask the network: `govulncheck`, and `osv-scanner` on the other lockfiles.
+- `go run ./cmd/kit audit` — the checks that ask the network: `govulncheck`, `osv-scanner` on the other lockfiles, and `docker images` on the images the repository deploys.
 - `go run ./cmd/kit fix` — sync `.golangci.yml` and apply safe offline Go, shell, Protobuf, and Markdown fixes.
 - `KIT_ONLINE=1 go test ./...` — also verifies third-party paths in `kits/go/picks.yaml` against `proxy.golang.org` and runs the `govulncheck` tests.
 - `sh tools/check.sh` — verify `tools/tools.tsv`, `tools/Brewfile`, `tools/macos.sh`, and `kits/go/decisions.yaml` agree.

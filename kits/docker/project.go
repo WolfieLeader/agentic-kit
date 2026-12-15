@@ -34,6 +34,17 @@ func Sort(findings []Finding) {
 type Project struct {
 	// Exceptions are the findings the project accepts, each with its reason.
 	Exceptions []Exception `yaml:"exceptions"`
+	// Targets are the stages besides the last that a build deploys with
+	// --target, where no Compose file names them as build.target.
+	Targets []Target `yaml:"targets"`
+}
+
+// Target is a stage of a Dockerfile that a build deploys.
+type Target struct {
+	// Dockerfile is the file's path, relative to the top of the repository.
+	Dockerfile string `yaml:"dockerfile"`
+	// Stage is the stage's name.
+	Stage string `yaml:"stage"`
 }
 
 // Exception lifts one rule in the files a pattern matches. It never lifts a
@@ -41,7 +52,8 @@ type Project struct {
 // hear, and the rule's decision is where it goes.
 type Exception struct {
 	// Rule is a hadolint rule (DL3008), a ShellCheck code (SC2086), a
-	// BuildKit check (UndefinedVar) or one of the kit's own (final-user).
+	// BuildKit check (UndefinedVar), one of the kit's own (final-user), or
+	// the id of a vulnerability kit audit reports in an image (CVE-2026-1234).
 	Rule string `yaml:"rule"`
 	// Path is a pattern over the file's path, relative to the top of the
 	// repository.
@@ -76,7 +88,7 @@ func (k *Kit) ParseProject(data []byte, file string) (*Project, error) {
 		e.path, err = regexp.Compile(e.Path)
 
 		switch {
-		case !k.On(e.Rule):
+		case !k.On(e.Rule) && !e.vulnerability():
 			err = fmt.Errorf("%q is no rule the Docker kit has on, so there is nothing to lift", e.Rule)
 		case e.Path == "":
 			err = errors.New("path is missing: an exception lifts a rule in the files a pattern names, never everywhere")
@@ -95,6 +107,16 @@ func (k *Kit) ParseProject(data []byte, file string) (*Project, error) {
 		}
 	}
 
+	for i, t := range p.Targets {
+		if t.Dockerfile == "" || t.Stage == "" {
+			problems = append(problems, fmt.Errorf("docker target %d: name the dockerfile and the stage", i+1))
+		}
+
+		if slices.Contains(p.Targets[:i], t) {
+			problems = append(problems, fmt.Errorf("docker target %d: a target before it names the same", i+1))
+		}
+	}
+
 	if err := errors.Join(problems...); err != nil {
 		return nil, fmt.Errorf("%s:\n%w", file, err)
 	}
@@ -102,17 +124,23 @@ func (k *Kit) ParseProject(data []byte, file string) (*Project, error) {
 	return p, nil
 }
 
+// vulnerability reports whether the exception lifts a vulnerability of an
+// image, which kit audit reports, rather than a rule kit check runs.
+func (e *Exception) vulnerability() bool { return vulnerabilityID.MatchString(e.Rule) }
+
 // Lift drops the findings the project's exceptions lift, and returns the
 // rest with an error for each exception that lifted nothing: one left behind
-// after its finding was fixed would lift the next one unseen.
-func (p *Project) Lift(findings []Finding) ([]Finding, []error) {
+// after its finding was fixed would lift the next one unseen. kit check
+// lifts with the exceptions for rules, kit audit with those for
+// vulnerabilities, so each judges only its own.
+func (p *Project) Lift(findings []Finding, vulnerabilities bool) ([]Finding, []error) {
 	used := make([]bool, len(p.Exceptions))
 
 	findings = slices.DeleteFunc(findings, func(f Finding) bool {
 		lifted := false
 
 		for i, e := range p.Exceptions {
-			if e.Rule == f.Rule && e.path.MatchString(f.File) {
+			if e.vulnerability() == vulnerabilities && e.Rule == f.Rule && e.path.MatchString(f.File) {
 				used[i], lifted = true, true
 			}
 		}
@@ -123,7 +151,7 @@ func (p *Project) Lift(findings []Finding) ([]Finding, []error) {
 	var unused []error
 
 	for i, e := range p.Exceptions {
-		if !used[i] {
+		if !used[i] && e.vulnerability() == vulnerabilities {
 			unused = append(unused, fmt.Errorf("docker exception %d lifts nothing: no %s finding in a file that matches %q. Remove it", i+1, e.Rule, e.Path))
 		}
 	}

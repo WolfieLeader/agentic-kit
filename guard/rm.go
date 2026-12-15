@@ -270,9 +270,14 @@ func (c *checker) writes(k *call) error {
 // and the repository's git hooks.
 func (c *checker) wrote(by, dir string, targets []word) error {
 	for _, t := range targets {
+		// written notes each file, "" for one the guard cannot name.
 		if !t.known || t.s == "" {
+			c.written = append(c.written, "")
+
 			continue
 		}
+
+		c.written = append(c.written, abs(dir, t.s))
 
 		p := abs(dir, t.s)
 		if p == "" {

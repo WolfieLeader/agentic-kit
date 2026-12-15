@@ -85,6 +85,7 @@ func Check(ctx context.Context, command string, opts Options) Verdict {
 		c := newChecker(ctx, opts)
 		c.run(command)
 		c.fail(c.changedFirst())
+		c.fail(c.bodyChanged())
 
 		return c.err
 	})
@@ -160,9 +161,11 @@ type checker struct {
 	// words being walked are ones echo or printf prints there.
 	quiet, printing bool
 	// sharedReads are the reads of secret files that their repository
-	// shares, and written the files redirects write. changers are the
+	// shares, posted the files gh posts, and written the files the
+	// command writes, "" for one the guard cannot name. changers are the
 	// calls that may change files, nil for one the guard cannot read.
 	sharedReads []sharedRead
+	posted      []posted
 	written     []string
 	changers    []*call
 }

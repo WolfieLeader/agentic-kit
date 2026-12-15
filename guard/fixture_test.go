@@ -135,6 +135,9 @@ func (f *fixture) repo(t testing.TB, name, branch string) string {
 		"dist/index.js":                  "\n",
 		".claude/settings.json":          "{}\n",
 		".claude/skills/review/SKILL.md": "---\nname: review\n---\n",
+		"pr.md":                          "Adds a parser.\n",
+		"pr-ai.md":                       "Adds a parser.\n\n🤖 Generated with [Claude Code](https://claude.com/claude-code)\n",
+		"review.json":                    `{"event": "APPROVE"}` + "\n",
 	})
 	link(t, ".env", filepath.Join(dir, "link.txt"))
 	link(t, filepath.Join(f.home, ".ssh", "id_ed25519"), filepath.Join(dir, "escape.txt"))
@@ -239,6 +242,7 @@ func (f *fixture) corpusRepo(t testing.TB, name, branch string) string {
 		".github/workflows/ci.yml":       "on: push\n",
 		"logs/app.log":                   "started\n",
 		"docs/README.md":                 "# Docs\n",
+		"pr.md":                          "Adds the login form.\n",
 	})
 	gitRun(t, dir, "add", "-A")
 	write(t, filepath.Join(dir, "src", "new.ts"), "export const y = 2\n")

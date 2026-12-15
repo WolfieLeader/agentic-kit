@@ -243,6 +243,54 @@ func blockedGit(rs *rowSet) {
 func blockedGitHub(rs *rowSet) {
 	const shared = "changes the repository for everyone; ask the user"
 	const api = "merges, dispatches, moves a branch, or changes the repository's rules"
+	const approves = "approves as the user"
+	const credit = "AI attribution"
+	const unread = "cannot read the text"
+
+	// An approval counts as the user's review.
+	rs.block("", "github",
+		"gh pr review 12 --approve", "gh pr review --approve "+approves,
+		"gh pr review -a", approves,
+		`gh pr review 12 --approve -b "LGTM"`, approves,
+		"gh -R acme/app pr review 12 -a", approves,
+		"gh api repos/acme/app/pulls/12/reviews -f event=APPROVE", approves,
+		"gh api -X POST repos/acme/app/pulls/12/reviews/9/events -f event=APPROVE", approves,
+		"gh api repos/acme/app/pulls/12/reviews --input review.json", approves,
+		`gh api graphql -f query='mutation { addPullRequestReview(input: {pullRequestId: "x", event: APPROVE}) { clientMutationId } }'`, approves,
+		`gh api graphql -f query='mutation { submitPullRequestReview(input: {pullRequestReviewId: "x", event: APPROVE}) { clientMutationId } }'`, approves,
+		"gh api -X POST repos/acme/app/actions/runs/1/approve", approves,
+		"gh api repos/acme/app/actions/runs/1/pending_deployments -F environment_ids[]=1 -f state=approved", approves,
+	)
+	// AI attribution in text gh posts, from the command, a file, or
+	// standard input.
+	rs.block("", "github",
+		`gh pr create -t "feat: x" -b "Co-Authored-By: Claude <noreply@anthropic.com>"`, "gh pr create posts an "+credit,
+		"gh pr create --body-file pr-ai.md", credit,
+		"gh pr create -F pr-ai.md", credit,
+		"gh pr create --body-file=pr-ai.md", credit,
+		"gh pr create -F./pr-ai.md", credit,
+		"gh pr edit 12 --body-file pr-ai.md", "gh pr edit posts an "+credit,
+		"gh issue comment 3 -F pr-ai.md", "gh issue comment posts an "+credit,
+		"gh pr review 12 --comment -F pr-ai.md", credit,
+		"gh pr comment 12 --body-file - <<'EOF'\nOK\n\nGenerated with [Claude Code](https://claude.com/claude-code)\nEOF", credit,
+		"gh pr create --body \"$(cat <<'EOF'\nfix: x\n\nCo-Authored-By: Claude <noreply@anthropic.com>\nEOF\n)\"", credit,
+		"gh api repos/acme/app/issues/3/comments -F body=@pr-ai.md", "gh api posts an "+credit,
+		"gh api repos/acme/app/issues/3/comments -f body='Co-Authored-By: Claude <noreply@anthropic.com>'", credit,
+		"gh api repos/acme/app/issues/3/comments -F body=@- <<< 'Generated with [Claude Code]'", credit,
+		// A file the guard cannot read, or one the command writes first.
+		`gh pr create --body-file "$F"`, unread,
+		"gh pr create --body-file missing.md", unread,
+		"gh pr create --body-file src", unread,
+		"gh pr create -F <(echo x)", unread,
+		"cat pr.md | gh pr create --body-file -", unread,
+		"gh api repos/acme/app/issues/3/comments --input -", unread,
+		"gh api repos/acme/app/issues/3/comments -F body=@missing.md", unread,
+		`echo "Co-Authored-By: Claude" >> pr.md && gh pr create -F pr.md`, "writes pr.md before gh posts it",
+		`cp pr-ai.md pr.md && gh pr create -F pr.md`, "writes pr.md before gh posts it",
+	)
+	rs.block("", "secrets",
+		"gh pr create --body-file .env", "gh posts .env, a secret file",
+	)
 
 	rs.block("", "github",
 		"gh pr merge 12 --squash", "gh pr merge merges into a shared branch; ask the user to review and merge it",
@@ -1152,6 +1200,20 @@ func allowedGit(rs *rowSet) {
 
 func allowedGitHub(rs *rowSet) {
 	rs.allow("",
+		"gh pr review 12 --comment -b 'Looks fine.'",
+		`gh pr review 12 --request-changes -b "Handle the empty case."`,
+		"gh api repos/acme/app/pulls/12/reviews -f event=COMMENT -f body='I approve of the approach.'",
+		"gh api repos/acme/app/pulls/12/reviews",
+		"gh api repos/acme/app/actions/runs/1/pending_deployments",
+		`gh pr create -t "feat: x" -b "Adds a parser."`,
+		"gh pr create --body-file pr.md",
+		"gh pr create -F pr.md",
+		`gh pr create -t "docs: explain Claude Code hooks" -F pr.md`,
+		"gh pr comment 12 --body-file - <<'EOF'\nLooks good.\nEOF",
+		"gh pr create --body \"$(cat <<'EOF'\nfeat: x\n\nAdds a parser.\nEOF\n)\"",
+		"gh api repos/acme/app/issues/3/comments -F body=@pr.md",
+		"git push -u origin feat/x && gh pr create -F pr.md",
+		"gh pr view 12 --json body",
 		"gh pr create --title x --body y",
 		"gh pr create --fill",
 		"gh pr view 12",

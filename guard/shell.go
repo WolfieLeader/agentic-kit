@@ -192,9 +192,25 @@ func (c *checker) walk(node syntax.Node) {
 }
 
 // echoed returns the text s prints when it is echo or printf of words the
-// guard knows, so that echo 'DROP TABLE t;' | psql reads as SQL.
+// guard knows, or cat of a here-document, so that echo 'DROP TABLE t;' |
+// psql reads as SQL.
 func (c *checker) echoed(s *syntax.Stmt) string {
 	ce, ok := s.Cmd.(*syntax.CallExpr)
+	if ok && len(ce.Args) == 1 && ce.Args[0].Lit() == "cat" {
+		// cat with no file writes its here-document or here-string.
+		for _, r := range s.Redirs {
+			if r.Hdoc != nil {
+				return hdoc(r.Hdoc)
+			}
+
+			if r.Op == syntax.WordHdoc {
+				t, _ := c.literal(r.Word)
+
+				return t
+			}
+		}
+	}
+
 	if !ok || len(ce.Args) < 2 || ce.Args[0].Lit() != "echo" && ce.Args[0].Lit() != "printf" {
 		return ""
 	}
@@ -639,12 +655,11 @@ func (c *checker) redirects(s *syntax.Stmt, k *call) error {
 	return nil
 }
 
-// redirectWrite notes the file a redirect writes, and checks it.
+// redirectWrite checks the file a redirect writes; one the guard cannot
+// name may be any file.
 func (c *checker) redirectWrite(dir string, w *syntax.Word) error {
 	p, ok := c.literal(w)
-	if full := abs(dir, p); ok && full != "" {
-		c.written = append(c.written, full)
-	} else {
+	if !ok || abs(dir, p) == "" {
 		c.changers = append(c.changers, nil)
 	}
 

@@ -212,6 +212,17 @@ func TestCheckPasses(t *testing.T) {
 
 	dir := repository(t, ".", passing())
 
+	// A skill Claude Code and Codex both read, for the skill mirror step.
+	write(t, dir, ".claude/skills/both/SKILL.md", "---\nname: both\ndescription: Example skill for both agents.\n---\n\n# Both\n\nBody.\n")
+
+	if err := os.MkdirAll(filepath.Join(dir, ".agents", "skills"), 0o750); err != nil {
+		t.Fatal(err)
+	}
+
+	if err := os.Symlink("../../.claude/skills/both", filepath.Join(dir, ".agents", "skills", "both")); err != nil {
+		t.Fatal(err)
+	}
+
 	var out bytes.Buffer
 	if err := run(t.Context(), []string{"check", "-fast"}, dir, &out); err != nil {
 		t.Fatalf("kit check -fast: %v\n%s", err, out.String())
@@ -705,7 +716,7 @@ func TestHooksLeaveAnotherHookAlone(t *testing.T) {
 	var out bytes.Buffer
 
 	err := run(t.Context(), []string{"hooks"}, dir, &out)
-	wantError(t, err, "the pre-push hook was not written by kit hooks: add `(cd '.' && go tool kit hook-pre-push)` to it")
+	wantError(t, err, "the pre-push hook was not written by kit hooks: add `(cd '.' && go tool kit hook-pre-push \"$2\")` to it")
 
 	if got := read(t, dir, ".git/hooks/pre-push"); got != theirs {
 		t.Errorf("the pre-push hook was replaced: %q", got)
@@ -1230,7 +1241,7 @@ func TestHookPrePushGuards(t *testing.T) {
 
 	// Refuses direct push to main.
 	refs := "refs/heads/feat/work 1111111 refs/heads/main 2222222\n"
-	wantError(t, hookPrePush(t.Context(), dir, strings.NewReader(refs), &out), "direct pushes to refs/heads/main are refused")
+	wantError(t, hookPrePush(t.Context(), dir, "", githubAPI{}, strings.NewReader(refs), &out), "direct pushes to refs/heads/main are refused")
 
 	// Refuses pushing a commit HEAD does not hold: kit check reads HEAD.
 	git(t, dir, "switch", "-q", "-c", "feat/other")
@@ -1245,7 +1256,7 @@ func TestHookPrePushGuards(t *testing.T) {
 	start := head(t, dir)
 	zero := strings.Repeat("0", len(start))
 	otherRefs := "refs/heads/feat/other " + other + " refs/heads/feat/other " + zero + "\n"
-	wantError(t, hookPrePush(t.Context(), dir, strings.NewReader(otherRefs), &out), "which HEAD does not hold")
+	wantError(t, hookPrePush(t.Context(), dir, "", githubAPI{}, strings.NewReader(otherRefs), &out), "which HEAD does not hold")
 
 	// HEAD's own commits, and a deleted branch, pass.
 	ownRefs := "refs/heads/feat/work " + start + " refs/heads/feat/work " + zero + "\n(delete) " + zero + " refs/heads/old " + other + "\n"
@@ -1256,7 +1267,7 @@ func TestHookPrePushGuards(t *testing.T) {
 	// Refuses pushing with dirty tracked file.
 	write(t, dir, "README.md", "# app\n\nChanged locally.\n")
 	featureRefs := "refs/heads/feat/work " + start + " refs/heads/feat/work " + zero + "\n"
-	wantError(t, hookPrePush(t.Context(), dir, strings.NewReader(featureRefs), &out), "uncommitted changes")
+	wantError(t, hookPrePush(t.Context(), dir, "", githubAPI{}, strings.NewReader(featureRefs), &out), "uncommitted changes")
 }
 
 func TestValidateCommitMessage(t *testing.T) {

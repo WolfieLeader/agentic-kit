@@ -29,8 +29,8 @@
 //	                   vulnerabilities in the dependencies
 //	kit fix            syncs .golangci.yml and applies safe mechanical fixes
 //	kit hooks          writes git hooks: check -fast before a commit,
-//	                   commit-msg hygiene, protected-branch + full check
-//	                   before a push, and a fresh install of the kit the
+//	                   commit-msg hygiene, protected-branch, private-name
+//	                   and full checks before a push, and a fresh install of the kit the
 //	                   agent hooks run after a checkout, merge or rebase;
 //	                   it installs that kit too
 //	kit guard          the agent guard, as the agent hooks run it
@@ -52,6 +52,7 @@ import (
 	"fmt"
 	"io"
 	"io/fs"
+	"net/http"
 	"os"
 	"path"
 	"slices"
@@ -119,7 +120,13 @@ func run(ctx context.Context, args []string, dir string, out io.Writer) error {
 
 		return hookCommitMsg(ctx, dir, args[1])
 	case "hook-pre-push":
-		return hookPrePush(ctx, dir, os.Stdin, out)
+		// git passes the remote's name and URL (githooks(5), pre-push).
+		remote := ""
+		if len(args) > 1 {
+			remote = args[1]
+		}
+
+		return hookPrePush(ctx, dir, remote, githubAPI{&http.Client{Timeout: 10 * time.Second}, githubAPIURL}, os.Stdin, out)
 	case "hook-stop":
 		return hookStop(ctx, dir, os.Stdin, out)
 	case "hook-install":

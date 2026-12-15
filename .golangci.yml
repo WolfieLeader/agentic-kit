@@ -941,6 +941,10 @@ linters:
       - gosec
       path: ^kits/kubernetes/cmd/refresh/main\.go$
       text: ^G204
+    - linters:
+      - gosec
+      path: ^cmd/kit/leaks\.go$
+      text: ^G704
 
 formatters:
   enable:

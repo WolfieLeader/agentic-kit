@@ -105,5 +105,5 @@ Before enabling any external skill or agent in a repository:
 5. **Check the license.** No LICENSE file means no right to reuse; a share-alike license (CC-BY-SA) binds edited copies.
 6. **Update one skill at a time.** Re-pin, read the diff of the folder, scan again.
 7. **Keep the active skill surface small.** Every model-invoked skill's description is loaded into context; load only the skills the repository needs.
-8. **Validate project-local skills.** Run `kit check -fast` so any `SKILL.md` committed to a repository stays compliant with AAIF `agentskills.io` frontmatter rules.
+8. **Validate project-local skills.** Verify every committed `SKILL.md` conforms to the `agentskills.io` frontmatter specification (name matches parent directory, lowercase hyphenated, valid description).
 9. **Measure before keeping.** Test that the skill triggers on the prompts it should and not on near misses, and compare results with and without it (`claude plugin eval` runs each case with and without the plugin).

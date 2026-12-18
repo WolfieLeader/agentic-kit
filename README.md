@@ -1,12 +1,27 @@
-# agentic-kit
+# paved
 
-A framework for coding agents: deterministic checks, custom static analyzers, tool pins, execution guards, and lean on-demand skills that let agents build projects to a high standard and let people trust what they ship.
+Modular, opinionated engineering kits, static analyzers, execution guards, copyable templates, and curated skills that give coding agents paved paths and give people a reason to trust what ships.
 
-## Contents
+## Philosophy
 
-- [ROADMAP.md](ROADMAP.md): what the kit holds and the order it gets built in.
-- [atlases/](atlases/README.md): research catalogs on what public projects, companies, and skill ecosystems do, with verified sources. Facts only.
-- [kits/](kits/README.md): the decisions per language — every linter rule on or off with a reason, a stack of picks, fixtures, custom analyzers, and a single `kit check` entrypoint. The [Go kit](kits/go/README.md) (targeting Go 1.27 and `golangci-lint v2.16.0`) plus [`kit-vet`](kits/go/analyzers/README.md) is the first.
-- [tools/](tools/README.md): pinned, checksum-verified command-line tools for macOS and Ubuntu.
-- [guard/](guard/README.md): cross-kit `agent-guard` hook for Claude Code and Codex that parses each shell command and fails closed. It stops an honest agent's costly mistakes: force pushes and pushes to the default branch, discarding work, skipping git hooks, shared GitHub changes, reading or printing secrets, recursive deletes of the home folder or project, infrastructure changes, deploys, publishes, database resets, and writes to its own settings. It is not a security boundary; a container or VM is.
-- [SKILLS.md](SKILLS.md): curated public skills and agents, with provenance, licenses, and a vetting checklist.
+Put every rule on the strongest layer that can hold it:
+
+1. **Codebase & types** — strict compiler options, narrow APIs, deep modules.
+2. **Static analysis & linters** — every rule decided with a reason, fixture-proved, failing on upstream rule drift.
+3. **Runtime & formal verification** — diff-aware verify scripts, browser/CLI self-verification, property tests, selective TLA+ models.
+4. **Prose & skills** — lean instruction maps and ablated, security-scanned skills for judgment calls only.
+5. **Human review** — never leave a recurring correction here; turn it into a check.
+
+## Distribution
+
+Each ecosystem uses its native mechanism instead of a monolithic wrapper binary:
+
+- **TypeScript, HTML, and CSS (`packages/paved`, npm package `paved`):** composable `oxlint.config.ts` layers, `oxfmt`, `tsconfig` bases, `stylelint` (with Baseline and Tailwind 4), `html-validate`, `knip`, and a custom Oxlint plugin. Extend in 5 lines or vendor individual rules directly into your repo.
+- **Go ([kits/go/](kits/go/README.md)):** `golangci-lint` profiles, [`kit-vet`](kits/go/analyzers/README.md) (20 `go/analysis` passes), parallel `Makefile`, and tested Go templates.
+- **Execution guard ([guard/](guard/README.md)):** standalone `agent-guard` Go binary (one dependency: `mvdan.cc/sh/v3`) for Claude Code and Codex shell hooks.
+- **Infrastructure & SQL kits:** decided configs, completeness/fixture tests, and copyable guard scripts and templates for [SQL](kits/sql/README.md), [GitHub Actions](kits/github-actions/README.md), [Docker](kits/docker/README.md), [Kubernetes](kits/kubernetes/README.md), and [Terraform](kits/terraform/README.md).
+- **Tools ([tools/](tools/README.md)):** checksum-verified CLI pins for macOS and Ubuntu.
+- **Templates, skills & reviewers:** copy-and-adapt scaffolding (`AGENTS.md`, diff-aware `scripts/verify.ts`, `.githooks/`, feature-map verification, TLA+/property-test starters), curated `agentskills.io` skills, and fresh-context reviewer agents.
+- **Atlases ([atlases/](atlases/README.md)):** dated, facts-only research catalogs backing every decision.
+
+See [ROADMAP.md](ROADMAP.md) for the locked v1 scope and migration status, and [SKILLS.md](SKILLS.md) for the vetted external skills catalog.

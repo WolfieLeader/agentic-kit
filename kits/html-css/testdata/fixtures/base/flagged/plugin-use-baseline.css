@@ -1,4 +1,0 @@
-/* field-sizing is not Baseline widely available at web-features 3.x, and nothing guards it with @supports. */
-textarea {
-  field-sizing: content;
-}

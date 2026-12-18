@@ -28,7 +28,7 @@ import (
 )
 
 // RoleEnv names the environment variable that tells the analyzers the
-// project's role; `kit check` sets it from agentic-kit.yaml.
+// project's role (service, library, or cli).
 const RoleEnv = typeutil.RoleEnv
 
 // All returns every analyzer run by kit-vet: upstream x/tools passes not yet

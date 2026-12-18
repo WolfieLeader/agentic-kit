@@ -1,8 +1,7 @@
 name: Audit
 
-# The checks that ask the network: their answer changes when a vulnerability
-# database does, so they run every day and when a dependency changes, not as
-# a required check.
+# Network-dependent checks: vulnerability databases and online GitHub Actions
+# audits change over time, so they run on a schedule and on lockfile changes.
 on:
   schedule:
     - cron: "17 5 * * *"
@@ -11,6 +10,7 @@ on:
     paths:
       - "**/go.mod"
       - "**/go.sum"
+      - "pnpm-lock.yaml"
       - ".github/workflows/audit.yml"
 
 permissions: {}
@@ -23,28 +23,27 @@ jobs:
   audit:
     name: Audit
     runs-on: ubuntu-24.04
-    timeout-minutes: 30
+    timeout-minutes: 20
     permissions:
       contents: read
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      # Only to run go: the next step installs the Go that tools.tsv pins.
-      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
-        with:
-          go-version-file: go.mod
-          cache: false
-      # The tools the kit runs, each at the release and sha256 its
-      # tools/tools.tsv pins, from the kit's module at the version go.mod pins.
-      - name: Install the tools
+      - name: Install pinned tools
         run: |
-          go mod download github.com/WolfieLeader/agentic-kit
-          dir="$(go list -m -f '{{.Dir}}' github.com/WolfieLeader/agentic-kit)"
-          PREFIX="$RUNNER_TEMP/tools" sh "$dir/tools/ubuntu.sh"
+          PREFIX="$RUNNER_TEMP/tools" sh tools/ubuntu.sh
           echo "$RUNNER_TEMP/tools/bin" >> "$GITHUB_PATH"
-      - name: Audit
-        run: go tool kit audit
+      - name: Scan npm lockfile with osv-scanner
+        run: osv-scanner scan source --lockfile=pnpm-lock.yaml
+      - name: Scan Go modules with govulncheck
+        run: |
+          go install golang.org/x/vuln/cmd/govulncheck@v1.11.0
+          govulncheck="$(go env GOPATH)/bin/govulncheck"
+          for dir in . guard kits/go/analyzers; do
+            (cd "$dir" && "$govulncheck" ./...)
+          done
+      - name: Online GitHub Actions audit with zizmor
+        run: zizmor --persona=auditor --no-ignores --strict-collection .github
         env:
-          # zizmor online and release age ask the GitHub API.
           GH_TOKEN: ${{ github.token }}

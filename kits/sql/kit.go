@@ -1,6 +1,6 @@
-// Package sql holds the SQL kit: its decision on every squawk rule, its own
-// checks of goose migrations, Drizzle schemas and migration runners, and the
-// goose files it derives from drizzle-kit's migrations. PostgreSQL only.
+// Package sql holds the SQL kit: its decision on every squawk rule and its
+// own checks of goose migrations, Drizzle schemas, and migration runners.
+// PostgreSQL only.
 package sql
 
 import (

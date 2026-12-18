@@ -35,14 +35,6 @@ rules:
     state: on
     why: "ALTER COLUMN ... SET EXPRESSION changes the values existing clients read, and on a STORED column rewrites the table under an ACCESS EXCLUSIVE lock (PostgreSQL 19 docs, ALTER TABLE)."
     message: "SET EXPRESSION changes what existing clients read: add a new generated column with the new expression and move the readers to it"
-  - rule: drizzle-folder
-    state: on
-    why: "goose applies the migrations of a Drizzle project from the files the kit derives, so a drizzle-kit folder that no sql.drizzle entry names is never applied."
-    message: "drizzle-kit writes migrations here and no sql.drizzle entry in agentic-kit.yaml derives goose files from them: add one, then run kit fix"
-  - rule: drizzle-derived
-    state: on
-    why: "The goose files of a Drizzle project are derived from drizzle-kit's migrations, so one edited by hand, missing or left over differs from what drizzle-kit wrote and goose applies something else."
-    message: "the goose files differ from what the kit derives from drizzle-kit's migrations: run kit fix, and change the SQL in drizzle-kit's migration.sql, never in the goose folder"
   - rule: drizzle-timestamptz
     state: on
     why: "Drizzle's timestamp() is timestamp without time zone unless withTimezone is true (drizzle-orm/src/pg-core/columns/timestamp.ts at v1.0.0-rc.6), and squawk's prefer-timestamp-tz would report it only in the generated SQL, after drizzle-kit wrote it."
@@ -67,7 +59,3 @@ rules:
     state: on
     why: "goose's package-level functions run with no lock, so two deploys that migrate at once apply the same migration twice; a Provider with WithSessionLocker holds a PostgreSQL advisory lock for the run (provider_run.go, initialize, at v3.30.2)."
     message: "apply migrations with goose.NewProvider(goose.DialectPostgres, db, fsys, goose.WithSessionLocker(locker)), where locker comes from lock.NewPostgresSessionLocker"
-  - rule: squawk-settings
-    state: on
-    why: "kit check hands squawk the kit's decisions and the project's PostgreSQL release from agentic-kit.yaml, so a .squawk.toml would only mislead whoever reads it, and an editor that runs squawk with it."
-    message: "the SQL kit gives squawk its settings: remove this file, set sql.postgres and write exceptions under sql.exceptions in agentic-kit.yaml"

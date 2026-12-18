@@ -1,3 +1,0 @@
-/* The tailwind layer lifts @apply only: an invalid prelude elsewhere is still reported. */
-@property foo {
-}

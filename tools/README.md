@@ -5,7 +5,7 @@ The command-line tools the kits call and agents work with, the same set on macOS
 | Tool | For |
 | --- | --- |
 | `go`, `golangci-lint`, `delve` (`dlv`) | The [Go kit](../kits/go/README.md): compiler, linter, and debugger, at the versions it pins. |
-| `node`, `pnpm` | The [TypeScript kit](../kits/typescript/README.md): the runtime its tools and tests run on, and the package manager that installs them. The npm tools themselves (oxlint, oxfmt, tsrs, Vitest) are pinned in each project's `package.json`. |
+| `node`, `pnpm` | The [`paved` package](../packages/paved/README.md) (TypeScript, HTML, CSS): the runtime its tools and tests run on, and the package manager that installs them. |
 | `rg`, `fd`, `ast-grep` | Search: text, files, syntax. |
 | `jq`, `yq` | Read and change JSON and YAML. |
 | `gh` | GitHub. |
@@ -19,7 +19,7 @@ The command-line tools the kits call and agents work with, the same set on macOS
 | `typos`, `lychee`, `rumdl` | Spelling, offline Markdown links, and Markdown linting. |
 | `scc` | Count code. |
 
-Two Go tools come from the project's `go.mod` instead, at the version it requires: `kit-vet` and `deadcode` (`go get -tool golang.org/x/tools/cmd/deadcode@v0.54.0`). `kit check` runs `go tool <name>`, or the one on `PATH` when `go.mod` has no such tool.
+Two Go tools come from the project's `go.mod` instead, at the version it requires: `kit-vet` and `deadcode` (`go get -tool golang.org/x/tools/cmd/deadcode@v0.54.0`). Run them via `go tool <name>` (or through the Go `Makefile` template).
 
 ## Install
 

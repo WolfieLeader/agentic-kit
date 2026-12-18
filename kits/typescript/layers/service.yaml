@@ -1,5 +1,0 @@
-# The service role: a long-running program that serves requests.
-layer: service
-axis: role
-why: A service serves requests, so it reads its configuration once at start and takes the HTTP server pick.
-needs: [runtime]

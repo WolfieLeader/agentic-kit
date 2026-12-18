@@ -1,0 +1,185 @@
+import { execFileSync } from "node:child_process";
+import fs from "node:fs";
+import path from "node:path";
+import { pathToFileURL } from "node:url";
+
+import stylelint from "stylelint";
+import { describe, expect, it } from "vitest";
+
+import { htmlValidateDecisions } from "../src/html-validate/decisions.ts";
+import { oxlintDecisions, pendingOxlintPlugins } from "../src/oxlint/decisions.ts";
+import { effectDiagnostics } from "../src/oxlint/effect-diagnostics.ts";
+import { regexp } from "../src/oxlint/index.ts";
+import type { OxlintPluginKey } from "../src/oxlint/types.ts";
+import { baselineDecisions, stylelintDecisions } from "../src/stylelint/decisions.ts";
+
+interface OxlintRuleEntry {
+  readonly scope: string;
+  readonly value: string;
+}
+
+function getInstalledOxlintRules(): Map<string, Set<string>> {
+  const binPath = path.resolve(import.meta.dirname, "../node_modules/.bin/oxlint");
+  const stdout = execFileSync(binPath, ["--rules", "-f", "json"], {
+    encoding: "utf8",
+    maxBuffer: 10 * 1024 * 1024,
+  });
+  const parsed = JSON.parse(stdout) as OxlintRuleEntry[];
+  const byPlugin = new Map<string, Set<string>>();
+
+  for (const entry of parsed) {
+    let set = byPlugin.get(entry.scope);
+    if (set === undefined) {
+      set = new Set<string>();
+      byPlugin.set(entry.scope, set);
+    }
+    set.add(entry.value);
+  }
+  return byPlugin;
+}
+
+describe("upstream rule completeness", () => {
+  it("decides every rule in installed oxlint with no stale entries", () => {
+    const upstream = getInstalledOxlintRules();
+    const pendingSet = new Set(pendingOxlintPlugins.map((p) => p.plugin));
+    const decidedPlugins = new Set<string>(Object.keys(oxlintDecisions));
+
+    const undecidedPlugins: string[] = [];
+    const undecidedRules: string[] = [];
+    const staleRules: string[] = [];
+    const missingReasons: string[] = [];
+
+    for (const [plugin, upstreamRules] of upstream) {
+      if (!decidedPlugins.has(plugin)) {
+        if (!pendingSet.has(plugin)) {
+          undecidedPlugins.push(plugin);
+        }
+        continue;
+      }
+
+      const pluginKey = plugin as OxlintPluginKey;
+      const decided = oxlintDecisions[pluginKey];
+
+      for (const ruleName of upstreamRules) {
+        if (!(ruleName in decided)) {
+          undecidedRules.push(`${plugin}/${ruleName}`);
+        }
+      }
+
+      for (const [ruleName, decision] of Object.entries(decided)) {
+        if (!upstreamRules.has(ruleName)) {
+          staleRules.push(`${plugin}/${ruleName}`);
+        }
+        const reason = "off" in decision ? decision.off : decision.why;
+        if (reason.trim().length < 10) {
+          missingReasons.push(`${plugin}/${ruleName}`);
+        }
+      }
+    }
+
+    const stalePlugins = [...decidedPlugins].filter((p) => !upstream.has(p));
+
+    expect(undecidedPlugins, "undecided oxlint plugins").toEqual([]);
+    expect(stalePlugins, "removed oxlint plugins still in decisions").toEqual([]);
+    expect(undecidedRules, "undecided oxlint rules").toEqual([]);
+    expect(staleRules, "removed oxlint rules still in decisions").toEqual([]);
+    expect(missingReasons, "oxlint decisions with missing/short reasons").toEqual([]);
+  });
+
+  it("decides every diagnostic in installed @effect/tsgo with no stale entries", () => {
+    const schemaPath = path.resolve(import.meta.dirname, "../node_modules/@effect/tsgo/schema.json");
+    const schema = JSON.parse(fs.readFileSync(schemaPath, "utf8")) as {
+      definitions: {
+        effectLanguageServicePluginDiagnosticSeverityDefinition: {
+          properties: Record<string, unknown>;
+        };
+      };
+    };
+    const upstream = new Set(
+      Object.keys(schema.definitions.effectLanguageServicePluginDiagnosticSeverityDefinition.properties),
+    );
+
+    const undecided = [...upstream].filter((name) => !(name in effectDiagnostics)).sort();
+    const stale = Object.keys(effectDiagnostics)
+      .filter((name) => !upstream.has(name))
+      .sort();
+    const missingReasons = Object.entries(effectDiagnostics)
+      .filter(([, decision]) => {
+        const reason = "off" in decision ? decision.off : decision.why;
+        return reason.trim().length < 10;
+      })
+      .map(([name]) => name);
+
+    expect(undecided, "undecided @effect/tsgo diagnostics").toEqual([]);
+    expect(stale, "removed @effect/tsgo diagnostics still in decisions").toEqual([]);
+    expect(missingReasons, "@effect/tsgo decisions with missing/short reasons").toEqual([]);
+  });
+
+  it("decides every built-in rule in installed stylelint and stylelint-plugin-use-baseline", async () => {
+    const upstreamCore = new Set(Object.keys(stylelint.rules));
+    const undecidedCore = [...upstreamCore].filter((name) => !(name in stylelintDecisions)).sort();
+    const staleCore = Object.keys(stylelintDecisions)
+      .filter((name) => !upstreamCore.has(name))
+      .sort();
+    const missingCoreReasons = Object.entries(stylelintDecisions)
+      .filter(([, decision]) => {
+        const reason = "off" in decision ? decision.off : decision.why;
+        return reason.trim().length < 10;
+      })
+      .map(([name]) => name);
+
+    expect(undecidedCore, "undecided stylelint rules").toEqual([]);
+    expect(staleCore, "removed stylelint rules still in decisions").toEqual([]);
+    expect(missingCoreReasons, "stylelint decisions with missing/short reasons").toEqual([]);
+
+    const baselinePath = path.resolve(
+      import.meta.dirname,
+      "../node_modules/stylelint-plugin-use-baseline/dist/index.js",
+    );
+    const baselineMod = (await import(pathToFileURL(baselinePath).href)) as {
+      default: { readonly ruleName: string } | readonly { readonly ruleName: string }[];
+    };
+    const pluginEntries = [baselineMod.default].flat();
+    const upstreamBaseline = new Set(pluginEntries.map((entry) => entry.ruleName));
+    const undecidedBaseline = [...upstreamBaseline].filter((name) => !(name in baselineDecisions)).sort();
+    const staleBaseline = Object.keys(baselineDecisions)
+      .filter((name) => !upstreamBaseline.has(name))
+      .sort();
+
+    expect(undecidedBaseline, "undecided stylelint-plugin-use-baseline rules").toEqual([]);
+    expect(staleBaseline, "removed stylelint-plugin-use-baseline rules").toEqual([]);
+  });
+
+  it("decides every built-in rule in installed html-validate with no stale entries", async () => {
+    const htmlValidateMod = (await import("html-validate")) as unknown as {
+      readonly builtinRules: Readonly<Record<string, unknown>>;
+    };
+    const upstream = new Set(Object.keys(htmlValidateMod.builtinRules));
+    const undecided = [...upstream].filter((name) => !(name in htmlValidateDecisions)).sort();
+    const stale = Object.keys(htmlValidateDecisions)
+      .filter((name) => !upstream.has(name))
+      .sort();
+    const missingReasons = Object.entries(htmlValidateDecisions)
+      .filter(([, decision]) => {
+        const reason = "off" in decision ? decision.off : decision.why;
+        return reason.trim().length < 10;
+      })
+      .map(([name]) => name);
+
+    expect(undecided, "undecided html-validate rules").toEqual([]);
+    expect(stale, "removed html-validate rules still in decisions").toEqual([]);
+    expect(missingReasons, "html-validate decisions with missing/short reasons").toEqual([]);
+  });
+
+  it("only enables real rules from installed eslint-plugin-regexp", async () => {
+    const pluginMod = (await import("eslint-plugin-regexp")) as {
+      default: { rules: Record<string, unknown> };
+    };
+    const upstream = new Set(Object.keys(pluginMod.default.rules));
+    const configured = Object.keys(regexp.rules ?? {}).map((name) => name.replace(/^regexp\//, ""));
+    const unknown = configured.filter((name) => !upstream.has(name));
+
+    expect(configured.length).toBeGreaterThan(0);
+    expect(unknown, "unknown eslint-plugin-regexp rules").toEqual([]);
+  });
+});

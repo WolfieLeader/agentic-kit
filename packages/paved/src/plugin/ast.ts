@@ -1,0 +1,336 @@
+export interface AstPosition {
+  readonly line: number;
+  readonly column: number;
+}
+
+export interface AstSourceLocation {
+  readonly start: AstPosition;
+  readonly end: AstPosition;
+}
+
+export interface AstTemplateElement {
+  readonly type: "TemplateElement";
+  readonly value: {
+    readonly raw: string;
+    readonly cooked?: string | null;
+  };
+  readonly tail?: boolean;
+}
+
+export interface AstNode {
+  readonly type: string;
+  readonly range: [number, number];
+  readonly loc?: AstSourceLocation | null;
+  readonly parent?: AstNode | null;
+  readonly name?: unknown;
+  readonly value?: unknown;
+  readonly operator?: string;
+  readonly kind?: string;
+  readonly computed?: boolean;
+  readonly shorthand?: boolean;
+  readonly async?: boolean;
+  readonly object?: AstNode | null;
+  readonly property?: AstNode | null;
+  readonly callee?: AstNode | null;
+  readonly arguments?: readonly AstNode[];
+  readonly expression?: AstNode | null;
+  readonly expressions?: readonly AstNode[];
+  readonly quasis?: readonly AstTemplateElement[];
+  readonly left?: AstNode | null;
+  readonly right?: AstNode | null;
+  readonly argument?: AstNode | null;
+  readonly id?: AstNode | null;
+  readonly init?: AstNode | null;
+  readonly declarations?: readonly AstNode[];
+  readonly properties?: readonly AstNode[];
+  readonly elements?: readonly (AstNode | null)[];
+  readonly key?: AstNode | null;
+  readonly params?: readonly AstNode[];
+  readonly param?: AstNode | null;
+  readonly body?: AstNode | readonly AstNode[] | null;
+  readonly specifiers?: readonly AstNode[];
+  readonly local?: AstNode | null;
+  readonly source?: AstNode | null;
+  readonly meta?: AstNode | null;
+  readonly tag?: AstNode | null;
+  readonly quasi?: AstNode | null;
+  readonly typeAnnotation?: AstNode | null;
+  readonly typeName?: AstNode | null;
+  readonly attributes?: readonly AstNode[];
+  readonly openingElement?: AstNode | null;
+  readonly test?: AstNode | null;
+  readonly consequent?: AstNode | readonly AstNode[] | null;
+  readonly alternate?: AstNode | null;
+  readonly block?: AstNode | null;
+  readonly handler?: AstNode | null;
+  readonly finalizer?: AstNode | null;
+  readonly cases?: readonly AstNode[];
+  readonly discriminant?: AstNode | null;
+  readonly declaration?: AstNode | null;
+  readonly label?: AstNode | null;
+}
+
+export interface RuleSourceCode {
+  getText(node?: AstNode): string;
+}
+
+export interface RuleReportDescriptor {
+  readonly node: AstNode;
+  readonly messageId: string;
+  readonly data?: Record<string, string>;
+}
+
+export interface RuleContext {
+  readonly filename?: string;
+  readonly sourceCode: RuleSourceCode;
+  report(descriptor: RuleReportDescriptor): void;
+}
+
+export interface RuleDocs {
+  readonly description: string;
+  readonly recommended?: boolean;
+  readonly url?: string;
+}
+
+export interface RuleMeta {
+  readonly type: "problem" | "suggestion" | "layout";
+  readonly docs: RuleDocs;
+  readonly messages: Readonly<Record<string, string>>;
+  readonly schema: readonly [];
+}
+
+export type RuleVisitor = Record<string, ((node: AstNode) => void) | undefined>;
+
+export interface RuleModule {
+  readonly meta: RuleMeta;
+  create(context: RuleContext): RuleVisitor;
+}
+
+export interface PavedPlugin {
+  readonly meta: {
+    readonly name: "paved";
+  };
+  readonly rules: Readonly<Record<string, RuleModule>>;
+}
+
+const TRANSPARENT_WRAPPERS = new Set([
+  "ChainExpression",
+  "ParenthesizedExpression",
+  "TSAsExpression",
+  "TSNonNullExpression",
+  "TSSatisfiesExpression",
+  "TSTypeAssertion",
+]);
+
+/** Unwrap TypeScript type assertions, non-null assertions, and optional chain wrappers. */
+export function unwrapExpression(node: AstNode | null | undefined): AstNode | undefined {
+  let current = node ?? undefined;
+  while (current !== undefined && TRANSPARENT_WRAPPERS.has(current.type)) {
+    current = current.expression ?? undefined;
+  }
+  return current;
+}
+
+/** Return the string value of a string literal or zero-expression template literal. */
+export function getStringValue(node: AstNode | null | undefined): string | undefined {
+  const target = unwrapExpression(node);
+  if (target === undefined) return undefined;
+  if (target.type === "Literal" && typeof target.value === "string") {
+    return target.value;
+  }
+  if (target.type === "TemplateLiteral" && (target.expressions?.length ?? 0) === 0) {
+    const first = target.quasis?.[0];
+    return first?.value.cooked ?? first?.value.raw;
+  }
+  return undefined;
+}
+
+/** True when a node evaluates statically to a string without runtime interpolation. */
+export function isStaticString(node: AstNode | null | undefined): boolean {
+  const target = unwrapExpression(node);
+  if (target === undefined) return false;
+  if (getStringValue(target) !== undefined) return true;
+  if (target.type === "BinaryExpression" && target.operator === "+") {
+    return isStaticString(target.left) && isStaticString(target.right);
+  }
+  return false;
+}
+
+/** True for any literal or zero-expression template literal. */
+export function isConstantLiteral(node: AstNode | null | undefined): boolean {
+  const target = unwrapExpression(node);
+  if (target === undefined) return false;
+  if (target.type === "Literal") return true;
+  if (target.type === "TemplateLiteral" && (target.expressions?.length ?? 0) === 0) return true;
+  return false;
+}
+
+/** Extract identifier name when node is an Identifier. */
+export function getIdentifierName(node: AstNode | null | undefined): string | undefined {
+  if (node?.type === "Identifier" && typeof node.name === "string") {
+    return node.name;
+  }
+  return undefined;
+}
+
+/** Extract static key/property name from an Identifier, Literal, or static TemplateLiteral. */
+export function getPropertyName(node: AstNode | null | undefined, computed = false): string | undefined {
+  if (node === null || node === undefined) return undefined;
+  if (!computed && node.type === "Identifier" && typeof node.name === "string") {
+    return node.name;
+  }
+  const str = getStringValue(node);
+  if (str !== undefined) return str;
+  if (node.type === "Literal" && typeof node.value === "number") {
+    return String(node.value);
+  }
+  return undefined;
+}
+
+/** Extract static property name from a MemberExpression. */
+export function getMemberPropertyName(node: AstNode | null | undefined): string | undefined {
+  if (node?.type !== "MemberExpression") return undefined;
+  return getPropertyName(node.property, Boolean(node.computed));
+}
+
+/** Walk a MemberExpression chain to the leftmost Identifier name. */
+export function getRootIdentifierName(node: AstNode | null | undefined): string | undefined {
+  let current = unwrapExpression(node);
+  while (current?.type === "MemberExpression") {
+    current = unwrapExpression(current.object);
+  }
+  return getIdentifierName(current);
+}
+
+const GLOBAL_RECEIVERS = new Set(["globalThis", "window", "self"]);
+
+/** True when node is `<name>` or `globalThis.<name>` / `window.<name>` / `self.<name>`. */
+export function isGlobalOrBareIdentifier(node: AstNode | null | undefined, expected: string): boolean {
+  const target = unwrapExpression(node);
+  if (target === undefined) return false;
+  if (getIdentifierName(target) === expected) return true;
+  if (target.type === "MemberExpression") {
+    const objName = getIdentifierName(unwrapExpression(target.object));
+    const propName = getMemberPropertyName(target);
+    return objName !== undefined && GLOBAL_RECEIVERS.has(objName) && propName === expected;
+  }
+  return false;
+}
+
+/** True when node is `undefined` identifier or `void <expr>`. */
+export function isUndefinedNode(node: AstNode | null | undefined): boolean {
+  const target = unwrapExpression(node);
+  if (target === undefined) return false;
+  if (getIdentifierName(target) === "undefined") return true;
+  return target.type === "UnaryExpression" && target.operator === "void";
+}
+
+/** True when node is `null`, `undefined`, `void ...`, or empty string literal. */
+export function isNullishOrEmpty(node: AstNode | null | undefined): boolean {
+  const target = unwrapExpression(node);
+  if (target === undefined) return false;
+  if (isUndefinedNode(target)) return true;
+  if (target.type === "Literal" && target.value === null) return true;
+  const str = getStringValue(target);
+  return str === "";
+}
+
+/** Find a named property on an ObjectExpression. */
+export function getObjectProperty(obj: AstNode, propName: string): AstNode | undefined {
+  if (obj.type !== "ObjectExpression" || obj.properties === undefined) return undefined;
+  for (const prop of obj.properties) {
+    if (prop.type !== "Property") continue;
+    if (getPropertyName(prop.key, Boolean(prop.computed)) === propName) {
+      return prop;
+    }
+  }
+  return undefined;
+}
+
+/** True when an ObjectExpression contains a SpreadElement (`...rest`). */
+export function hasSpreadElement(obj: AstNode): boolean {
+  if (obj.type !== "ObjectExpression" || obj.properties === undefined) return false;
+  return obj.properties.some((prop) => prop.type === "SpreadElement");
+}
+
+/** True when a node is `... as const`. */
+export function isAsConstExpression(node: AstNode | null | undefined): boolean {
+  if (node?.type !== "TSAsExpression") return false;
+  const annotation = node.typeAnnotation;
+  if (annotation?.type !== "TSTypeReference") return false;
+  return getIdentifierName(annotation.typeName) === "const";
+}
+
+/** Collect all bound identifier names from a destructuring or identifier pattern. */
+export function collectPatternIdentifiers(pattern: AstNode | null | undefined, out: Set<string>): void {
+  if (pattern === null || pattern === undefined) return;
+  switch (pattern.type) {
+    case "Identifier": {
+      if (typeof pattern.name === "string") out.add(pattern.name);
+      break;
+    }
+    case "AssignmentPattern": {
+      collectPatternIdentifiers(pattern.left, out);
+      break;
+    }
+    case "RestElement": {
+      collectPatternIdentifiers(pattern.argument, out);
+      break;
+    }
+    case "ArrayPattern": {
+      for (const el of pattern.elements ?? []) {
+        collectPatternIdentifiers(el, out);
+      }
+      break;
+    }
+    case "ObjectPattern": {
+      for (const prop of pattern.properties ?? []) {
+        if (prop.type === "RestElement") {
+          collectPatternIdentifiers(prop.argument, out);
+        } else if (prop.type === "Property" && isAstNode(prop.value)) {
+          collectPatternIdentifiers(prop.value, out);
+        }
+      }
+      break;
+    }
+    default:
+      break;
+  }
+}
+
+export function isAstNode(value: unknown): value is AstNode {
+  return (
+    typeof value === "object" &&
+    value !== null &&
+    "type" in value &&
+    typeof (value as { type: unknown }).type === "string"
+  );
+}
+
+const SKIP_WALK_KEYS = new Set(["parent", "loc", "range", "start", "end", "tokens", "comments"]);
+
+/** Walk AST descendants of `root`. Return `false` from `visit` to prune a subtree. */
+export function walkAst(root: AstNode | null | undefined, visit: (node: AstNode) => boolean | void): void {
+  if (root === null || root === undefined) return;
+  if (visit(root) === false) return;
+
+  for (const [key, value] of Object.entries(root)) {
+    if (SKIP_WALK_KEYS.has(key) || value === null || value === undefined) continue;
+    if (Array.isArray(value)) {
+      for (const item of value) {
+        if (isAstNode(item)) {
+          walkAst(item, visit);
+        }
+      }
+    } else if (isAstNode(value)) {
+      walkAst(value, visit);
+    }
+  }
+}
+
+/** Return the statement array of a BlockStatement or Program. */
+export function getBlockStatements(node: AstNode | null | undefined): readonly AstNode[] {
+  if (node === null || node === undefined) return [];
+  if (Array.isArray(node.body)) return node.body;
+  return [];
+}

@@ -1,15 +1,15 @@
 # Go kit analyzers (`kit-vet`)
 
-Custom `go/analysis` passes and upstream `golang.org/x/tools` passes not yet wired into `golangci-lint`'s `govet`. They ship as a standalone Go module (`github.com/WolfieLeader/agentic-kit/kits/go/analyzers`).
+Custom `go/analysis` passes and upstream `golang.org/x/tools` passes not yet wired into `golangci-lint`'s `govet`. They ship as a standalone Go module (`github.com/WolfieLeader/coding-kit/kits/go/analyzers`).
 
 ## Install
 
 ```sh
 # Pinned in the project's go.mod as a tool (run via `go tool kit-vet ./...`)
-go get -tool github.com/WolfieLeader/agentic-kit/kits/go/analyzers/cmd/kit-vet@latest
+go get -tool github.com/WolfieLeader/coding-kit/kits/go/analyzers/cmd/kit-vet@latest
 
 # Or a standalone binary on PATH
-go install github.com/WolfieLeader/agentic-kit/kits/go/analyzers/cmd/kit-vet@latest
+go install github.com/WolfieLeader/coding-kit/kits/go/analyzers/cmd/kit-vet@latest
 ```
 
 Run directly on any module:

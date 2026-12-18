@@ -7,7 +7,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/WolfieLeader/agentic-kit/guard"
+	"github.com/WolfieLeader/coding-kit/guard"
 )
 
 // TestMain runs the tests with an empty home and no global or system git

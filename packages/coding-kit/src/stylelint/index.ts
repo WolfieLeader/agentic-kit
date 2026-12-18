@@ -1,0 +1,206 @@
+import type { Config as StylelintConfig } from "stylelint";
+
+import {
+  baselineDecisions,
+  stylelintDecisions,
+  type EnabledStylelintRule,
+  type StylelintLayerName,
+  type StylelintRuleDecision,
+} from "./decisions.ts";
+
+export { baselineDecisions, stylelintDecisions };
+export type {
+  DisabledStylelintRule,
+  EnabledStylelintRule,
+  StylelintLayerName,
+  StylelintOptionDecision,
+  StylelintRuleDecision,
+} from "./decisions.ts";
+
+export interface StylelintException {
+  readonly rule: string;
+  readonly files: readonly string[];
+  readonly reason: string;
+}
+
+export interface StylelintConfigOptions {
+  readonly baseline?: "widely" | "newly" | number;
+  readonly tailwind?: boolean;
+  readonly logical?: boolean;
+  readonly motion?: boolean;
+  readonly ignoreFiles?: readonly string[];
+  readonly exceptions?: readonly StylelintException[];
+}
+
+const BASELINE_PLUGIN = "stylelint-plugin-use-baseline";
+const BASELINE_RULE = "plugin/use-baseline";
+
+const TAILWIND_OPTIONS: Readonly<Record<string, Readonly<Record<string, unknown>>>> = {
+  "at-rule-no-unknown": {
+    ignoreAtRules: ["theme", "source", "utility", "variant", "custom-variant", "reference", "plugin"],
+  },
+  "at-rule-prelude-no-invalid": {
+    ignoreAtRules: ["apply"],
+  },
+  "declaration-property-value-no-unknown": {
+    ignoreProperties: {
+      "/.+/": ["/--(alpha|spacing)\\(/"],
+    },
+  },
+};
+
+const CSS_MODULE_OVERRIDE_OPTIONS: Readonly<Record<string, Readonly<Record<string, unknown>>>> = {
+  "selector-pseudo-class-no-unknown": {
+    ignorePseudoClasses: ["global", "local"],
+  },
+  "property-no-unknown": {
+    ignoreProperties: ["composes"],
+  },
+};
+
+function mergeOptionValue(existing: unknown, addition: unknown): unknown {
+  if (Array.isArray(addition)) {
+    const base = Array.isArray(existing) ? existing : [];
+    return [...base, ...addition];
+  }
+  if (addition !== null && typeof addition === "object" && !Array.isArray(addition)) {
+    const base =
+      existing !== null && typeof existing === "object" && !Array.isArray(existing)
+        ? (existing as Record<string, unknown>)
+        : {};
+    return { ...base, ...(addition as Record<string, unknown>) };
+  }
+  return addition;
+}
+
+function buildRuleOptions(
+  ruleName: string,
+  decision: EnabledStylelintRule,
+  tailwind: boolean,
+): Record<string, unknown> {
+  const opts: Record<string, unknown> = {};
+  if (decision.options !== undefined) {
+    for (const [key, entry] of Object.entries(decision.options)) {
+      opts[key] = Array.isArray(entry.value) ? [...entry.value] : entry.value;
+    }
+  }
+  if (tailwind) {
+    const twOpts = TAILWIND_OPTIONS[ruleName];
+    if (twOpts !== undefined) {
+      for (const [key, value] of Object.entries(twOpts)) {
+        opts[key] = mergeOptionValue(opts[key], value);
+      }
+    }
+  }
+  return opts;
+}
+
+function formatRuleSetting(decision: EnabledStylelintRule, opts: Record<string, unknown>): unknown {
+  const primary = decision.primary !== undefined ? decision.primary.value : true;
+  if (Object.keys(opts).length === 0) {
+    return primary;
+  }
+  return [primary, opts];
+}
+
+export function stylelintConfig(options: StylelintConfigOptions = {}): StylelintConfig {
+  const baseline = options.baseline ?? "widely";
+  const tailwind = options.tailwind ?? false;
+  const logical = options.logical ?? false;
+  const motion = options.motion ?? false;
+
+  const activeLayers = new Set<StylelintLayerName>(["base"]);
+  if (logical) activeLayers.add("logical");
+  if (tailwind) activeLayers.add("tailwind");
+  if (motion) activeLayers.add("motion");
+
+  const enabled = new Map<string, EnabledStylelintRule>();
+  const allDecisions: [string, StylelintRuleDecision][] = [
+    ...Object.entries(stylelintDecisions),
+    ...Object.entries(baselineDecisions),
+  ];
+
+  for (const [name, decision] of allDecisions) {
+    if ("off" in decision) continue;
+    if (decision.on.some((l) => activeLayers.has(l))) {
+      enabled.set(name, decision);
+    }
+  }
+
+  const rules: Record<string, unknown> = {};
+  for (const [name, decision] of enabled) {
+    const opts = buildRuleOptions(name, decision, tailwind);
+    if (name === BASELINE_RULE) {
+      opts["available"] = baseline;
+    }
+    rules[name] = formatRuleSetting(decision, opts);
+  }
+
+  if (motion) {
+    rules["declaration-property-value-disallowed-list"] = [
+      {
+        transition: ["/\\ball\\b/"],
+        "transition-property": ["/\\ball\\b/"],
+      },
+      {
+        message: "Avoid transitioning `all` — name explicit composited properties such as `transform` and `opacity`.",
+      },
+    ];
+  }
+
+  const overrides: NonNullable<StylelintConfig["overrides"]> = [];
+
+  const cssModuleRules: Record<string, unknown> = {};
+  for (const [ruleName, additions] of Object.entries(CSS_MODULE_OVERRIDE_OPTIONS)) {
+    const decision = enabled.get(ruleName);
+    if (decision === undefined) continue;
+    const opts = buildRuleOptions(ruleName, decision, tailwind);
+    for (const [key, value] of Object.entries(additions)) {
+      opts[key] = mergeOptionValue(opts[key], value);
+    }
+    cssModuleRules[ruleName] = formatRuleSetting(decision, opts);
+  }
+  if (Object.keys(cssModuleRules).length > 0) {
+    overrides.push({
+      files: ["**/*.module.css"],
+      rules: cssModuleRules as NonNullable<StylelintConfig["rules"]>,
+    });
+  }
+
+  for (const exception of options.exceptions ?? []) {
+    const trimmedReason = exception.reason.trim();
+    if (trimmedReason.length < 10) {
+      throw new Error(
+        `coding-kit stylelintConfig() exception for "${exception.rule}" requires a reason of at least 10 non-whitespace characters (got ${String(trimmedReason.length)}).`,
+      );
+    }
+    if (exception.files.length === 0) {
+      throw new Error(
+        `coding-kit stylelintConfig() exception for "${exception.rule}" requires at least one file glob in \`files\`.`,
+      );
+    }
+    overrides.push({
+      files: [...exception.files],
+      rules: { [exception.rule]: null },
+    });
+  }
+
+  const config: StylelintConfig = {
+    plugins: [BASELINE_PLUGIN],
+    rules: rules as NonNullable<StylelintConfig["rules"]>,
+  };
+
+  if (options.ignoreFiles !== undefined && options.ignoreFiles.length > 0) {
+    config.ignoreFiles = [...options.ignoreFiles];
+  }
+
+  if (overrides.length > 0) {
+    config.overrides = overrides;
+  }
+
+  return config;
+}
+
+export const defaultStylelintConfig: StylelintConfig = stylelintConfig();
+
+export default defaultStylelintConfig;

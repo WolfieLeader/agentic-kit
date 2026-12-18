@@ -1,0 +1,27 @@
+#!/bin/sh
+set -eu
+
+while read -r local_ref local_sha remote_ref _remote_sha; do
+	case "$remote_ref" in
+	refs/heads/main | refs/heads/master)
+		echo "pre-push: refusing to push directly to $remote_ref" >&2
+		exit 1
+		;;
+	esac
+	if [ "$local_sha" = "0000000000000000000000000000000000000000" ]; then
+		continue
+	fi
+	if [ -n "$local_ref" ] && [ -f .git/info/private-terms ]; then
+		if git log -p "$local_sha" --not --remotes | grep -Eif .git/info/private-terms >/dev/null 2>&1; then
+			echo "pre-push: outgoing commits matched a private term in .git/info/private-terms" >&2
+			exit 1
+		fi
+	fi
+done
+
+if [ ! -f scripts/verify.ts ]; then
+	echo "pre-push: missing scripts/verify.ts" >&2
+	exit 1
+fi
+
+node scripts/verify.ts --quiet

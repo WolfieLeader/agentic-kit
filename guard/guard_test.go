@@ -12,7 +12,7 @@ import (
 
 	"mvdan.cc/sh/v3/syntax"
 
-	"github.com/WolfieLeader/agentic-kit/guard"
+	"github.com/WolfieLeader/coding-kit/guard"
 )
 
 func TestBlocked(t *testing.T) {

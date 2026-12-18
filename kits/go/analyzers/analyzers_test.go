@@ -6,7 +6,7 @@ import (
 
 	"golang.org/x/tools/go/analysis"
 
-	"github.com/WolfieLeader/agentic-kit/kits/go/analyzers"
+	"github.com/WolfieLeader/coding-kit/kits/go/analyzers"
 )
 
 func TestAllAnalyzersValid(t *testing.T) {

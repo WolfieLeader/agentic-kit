@@ -5,7 +5,7 @@ import (
 
 	"golang.org/x/tools/go/analysis/analysistest"
 
-	"github.com/WolfieLeader/agentic-kit/kits/go/analyzers/unfailabletest"
+	"github.com/WolfieLeader/coding-kit/kits/go/analyzers/unfailabletest"
 )
 
 func TestAnalyzer(t *testing.T) {

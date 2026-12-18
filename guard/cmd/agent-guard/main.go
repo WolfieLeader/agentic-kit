@@ -6,7 +6,7 @@ import (
 	"context"
 	"os"
 
-	"github.com/WolfieLeader/agentic-kit/guard/hook"
+	"github.com/WolfieLeader/coding-kit/guard/hook"
 )
 
 func main() {

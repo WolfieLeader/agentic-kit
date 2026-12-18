@@ -1,27 +1,158 @@
-# paved
+<div align="center">
+<img src="./assets/coding-kit-banner.svg" align="center" alt="coding-kit banner" />
 
-Modular, opinionated engineering kits, static analyzers, execution guards, copyable templates, and curated skills that give coding agents paved paths and give people a reason to trust what ships.
+<br/><br/>
 
-## Philosophy
+<p>Opinionated paved paths, deterministic checks, and copy-and-adapt scaffolding for humans and coding agents.<br/>
+Strongest layer first. Native tooling. Zero monolithic wrappers.</p>
 
-Put every rule on the strongest layer that can hold it:
+<p align="center">
+  <a href="https://opensource.org/licenses/MIT" rel="nofollow"><img src="https://img.shields.io/github/license/WolfieLeader/coding-kit?color=DC343B" alt="License"></a>
+  <a href="https://www.npmjs.com/package/coding-kit" rel="nofollow"><img src="https://img.shields.io/npm/v/coding-kit?color=0078D4" alt="npm version"></a>
+  <a href="https://www.npmjs.com/package/coding-kit" rel="nofollow"><img src="https://img.shields.io/npm/dt/coding-kit.svg?color=03C03C" alt="npm downloads"></a>
+  <a href="https://github.com/WolfieLeader/coding-kit" rel="nofollow"><img src="https://img.shields.io/github/stars/WolfieLeader/coding-kit" alt="stars"></a>
+</p>
 
-1. **Codebase & types** — strict compiler options, narrow APIs, deep modules.
-2. **Static analysis & linters** — every rule decided with a reason, fixture-proved, failing on upstream rule drift.
-3. **Runtime & formal verification** — diff-aware verify scripts, browser/CLI self-verification, property tests, selective TLA+ models.
-4. **Prose & skills** — lean instruction maps and ablated, security-scanned skills for judgment calls only.
-5. **Human review** — never leave a recurring correction here; turn it into a check.
+<p align="center">
+  <a href="./packages/coding-kit/README.md"><img alt="coding-kit" src="https://img.shields.io/badge/coding--kit-2563EB?style=for-the-badge&logoColor=white"></a>
+  <a href="./kits/go/README.md"><img alt="Go" src="https://img.shields.io/badge/go-00ADD8?style=for-the-badge&logoColor=white"></a>
+  <a href="./kits/sql/README.md"><img alt="SQL" src="https://img.shields.io/badge/sql-336791?style=for-the-badge&logoColor=white"></a>
+  <a href="./kits/github-actions/README.md"><img alt="Actions" src="https://img.shields.io/badge/github--actions-2088FF?style=for-the-badge&logoColor=white"></a>
+  <a href="./kits/docker/README.md"><img alt="Docker" src="https://img.shields.io/badge/docker-2496ED?style=for-the-badge&logoColor=white"></a>
+  <a href="./kits/kubernetes/README.md"><img alt="Kubernetes" src="https://img.shields.io/badge/kubernetes-326CE5?style=for-the-badge&logoColor=white"></a>
+  <a href="./kits/terraform/README.md"><img alt="Terraform" src="https://img.shields.io/badge/terraform-7B42BC?style=for-the-badge&logoColor=white"></a>
+  <a href="./guard/README.md"><img alt="agent-guard" src="https://img.shields.io/badge/agent--guard-DC2626?style=for-the-badge&logoColor=white"></a>
+  <a href="./templates/README.md"><img alt="templates" src="https://img.shields.io/badge/templates-059669?style=for-the-badge&logoColor=white"></a>
+  <a href="./skills/README.md"><img alt="skills" src="https://img.shields.io/badge/skills-D97706?style=for-the-badge&logoColor=white"></a>
+  <a href="./agents/README.md"><img alt="agents" src="https://img.shields.io/badge/reviewers-7C3AED?style=for-the-badge&logoColor=white"></a>
+</p>
 
-## Distribution
+</div>
 
-Each ecosystem uses its native mechanism instead of a monolithic wrapper binary:
+## Philosophy ✨
 
-- **TypeScript, HTML, and CSS (`packages/paved`, npm package `paved`):** composable `oxlint.config.ts` layers, `oxfmt`, `tsconfig` bases, `stylelint` (with Baseline and Tailwind 4), `html-validate`, `knip`, and a custom Oxlint plugin. Extend in 5 lines or vendor individual rules directly into your repo.
-- **Go ([kits/go/](kits/go/README.md)):** `golangci-lint` profiles, [`kit-vet`](kits/go/analyzers/README.md) (20 `go/analysis` passes), parallel `Makefile`, and tested Go templates.
-- **Execution guard ([guard/](guard/README.md)):** standalone `agent-guard` Go binary (one dependency: `mvdan.cc/sh/v3`) for Claude Code and Codex shell hooks.
-- **Infrastructure & SQL kits:** decided configs, completeness/fixture tests, and copyable guard scripts and templates for [SQL](kits/sql/README.md), [GitHub Actions](kits/github-actions/README.md), [Docker](kits/docker/README.md), [Kubernetes](kits/kubernetes/README.md), and [Terraform](kits/terraform/README.md).
-- **Tools ([tools/](tools/README.md)):** checksum-verified CLI pins for macOS and Ubuntu.
-- **Templates, skills & reviewers:** copy-and-adapt scaffolding (`AGENTS.md`, diff-aware `scripts/verify.ts`, `.githooks/`, feature-map verification, TLA+/property-test starters), curated `agentskills.io` skills, and fresh-context reviewer agents.
-- **Atlases ([atlases/](atlases/README.md)):** dated, facts-only research catalogs backing every decision.
+`coding-kit` enforces every invariant on the **strongest layer that holds it**:
 
-See [ROADMAP.md](ROADMAP.md) for the locked v1 scope and migration status, and [SKILLS.md](SKILLS.md) for the vetted external skills catalog.
+1. **Types & architecture** — strict TypeScript 7 (`tsrs`), Go 1.27 packages, deep modules, single config/error boundaries
+2. **Linters & custom AST rules** — every upstream rule explicitly decided with a reason and completeness-tested, plus 18 custom Oxlint rules and 20 custom Go analyzers
+3. **Automated tests & formal checks** — unit, fixture, consumer E2E, property-based (`fast-check`), and TLA+ models
+4. **Prose last** — lean `AGENTS.md`, ablated skills, and read-only fresh-context reviewers only for judgment calls tools cannot check
+
+Every ecosystem uses its **native tools directly** — no monolithic wrapper CLI, no hidden codegen, and no lock-in.
+
+## What's Inside 📦
+
+### TypeScript, HTML & CSS — `coding-kit` npm package 🟦
+
+<a href="https://www.npmjs.com/package/coding-kit" rel="nofollow"><img src="https://img.shields.io/npm/v/coding-kit?color=0078D4" alt="npm version"></a>
+<a href="https://www.npmjs.com/package/coding-kit" rel="nofollow"><img src="https://img.shields.io/npm/dt/coding-kit.svg?color=03C03C" alt="npm downloads"></a>
+
+One modular ESM package with **3 clean exports** (`"coding-kit"`, `"coding-kit/plugin"`, `"coding-kit/tsconfig/*"`) and peer version ranges.
+
+- **100% rule parity** — dynamically tested against 889 Oxlint rules, 158 `@effect/tsgo` diagnostics, 154 Stylelint rules, 101 `html-validate` rules, and 16 `eslint-plugin-regexp` rules
+- **18 custom Oxlint AST rules** — zero runtime dependencies, self-contained and vendorable if you prefer owning rules locally
+- **Reason-enforced overrides** — `override({ files, rules, reason })` throws if `reason` is missing or under 10 characters
+- **Composable monorepo layers** — `base`, `node`, `workers`, `browser`, `react`, `tanstackStart`, `effect`, `plain`, `service`, `webApp`, `library`, `cli`, `regexp`
+- **All companion configs included** — `oxfmtConfig`, `stylelintConfig` (Baseline, Tailwind 4, logical RTL, motion), `htmlValidateConfig`, `knipConfig`, and 7 `tsconfig` bases
+
+```bash
+pnpm add -D coding-kit oxlint oxfmt tsrs
+```
+
+[View package docs](./packages/coding-kit/README.md)
+
+---
+
+### Language & Infrastructure Kits 🛠️
+
+Visible, copy-and-adapt rule matrices, fixture proofs, configs, and scripts backed by 13 dated research [atlases](./atlases/README.md).
+
+| Kit | Stack | What it ships |
+| --- | --- | --- |
+| [**Go**](./kits/go/README.md) | Go 1.27, `golangci-lint` 2.16, [`kit-vet`](./kits/go/analyzers/README.md) | `service`, `library`, and `cli` profiles, 20 standalone `go/analysis` passes (`kits/go/analyzers`), parallel `Makefile`, route & architecture test templates |
+| [**SQL**](./kits/sql/README.md) | PostgreSQL 18 / 19, `squawk`, `sqlc`, `goose`, Drizzle | Every `squawk` rule decided, POSIX migration immutability checker, DB invariant SQL templates (`utc`, `roles`, `query-plans`) |
+| [**GitHub Actions**](./kits/github-actions/README.md) | `actionlint`, `zizmor` | Every audit decided, copyable `zizmor.yml`, cross-workflow SHA/version pin-parity checker |
+| [**Docker**](./kits/docker/README.md) | `hadolint`, ShellCheck, BuildKit, Compose | Decided rules, distroless Go & Node Dockerfile templates + `.dockerignore` |
+| [**Kubernetes**](./kits/kubernetes/README.md) | Kubernetes 1.37, Helm 4, `kubeconform`, `kube-linter` | Pod Security restricted checks, Helm values & graceful drain test templates |
+| [**Terraform**](./kits/terraform/README.md) | OpenTofu 1.13 / Terraform 1.17, TFLint 0.66 (`aws`, `google`, `azurerm`) | Decided rules, `.tflint.hcl`, lock/pin/state-locking guards |
+
+---
+
+### Agent Seatbelt, Templates, Skills & Reviewers 🤖
+
+| Path | Purpose |
+| --- | --- |
+| [**`guard/`**](./guard/README.md) | Standalone `agent-guard` Go module (1 dep: `mvdan.cc/sh/v3`) — AST shell-hook seatbelt for Claude Code & Codex |
+| [**`templates/`**](./templates/README.md) | Copyable lean `AGENTS.md`, diff-aware `verify.ts`, `.githooks/`, feature-map verification CLI, TLA+ & property-test starters, tested TS runtime helpers, and SHA-pinned OIDC CI workflows |
+| [**`skills/`**](./skills/README.md) | 7 `agentskills.io`-compliant skills (`adopt-coding-kit`, `add-check`, `codebase-design`, `grilling`, `first-principles`, `formal-verify`, `upgrade-deps`), validated by [`scripts/check-skills.ts`](./scripts/check-skills.ts) |
+| [**`agents/`**](./agents/README.md) | 5 read-only fresh-context reviewer agents (`security-auditor`, `data-integrity-reviewer`, `invariant-reviewer`, `plan-reviewer`, `code-reviewer`) |
+| [**`tools/`**](./tools/README.md) | Pinned, SHA-256 verified CLI installers for macOS (`macos.sh` / `Brewfile`) and Ubuntu (`ubuntu.sh` / `tools.tsv`) |
+| [**`atlases/`**](./atlases/README.md) | 13 dated, facts-only research catalogs (zero decisions) that every kit cites |
+
+## Quick Start 🚀
+
+### TypeScript / HTML / CSS
+
+```typescript
+// oxlint.config.ts
+import { defineConfig } from "oxlint";
+import { base, effect, override, service, workers } from "coding-kit";
+
+export default defineConfig({
+  extends: [base, workers, effect, service],
+  overrides: [
+    override({
+      files: ["src/config.ts"],
+      rules: { "coding-kit/env-only-in-config": "off" },
+      reason: "Dedicated config module reads environment variables once at boot.",
+    }),
+  ],
+});
+```
+
+```json
+// tsconfig.json
+{
+  "extends": ["coding-kit/tsconfig/base.json", "coding-kit/tsconfig/node.json"]
+}
+```
+
+### Go
+
+```bash
+cp kits/go/profiles/service.golangci.yml .golangci.yml
+go get -tool github.com/WolfieLeader/coding-kit/kits/go/analyzers/cmd/kit-vet@latest
+```
+
+### Agent Guard & CLI Tools
+
+```bash
+go install github.com/WolfieLeader/coding-kit/guard/cmd/agent-guard@latest
+sh tools/macos.sh   # or: sh tools/ubuntu.sh
+```
+
+## Verification ⚒️
+
+Run the diff-aware offline verifier after edits, or `--full` for the complete CI suite:
+
+```bash
+pnpm verify         # fast diff-aware checks on changed files
+pnpm verify --full  # full offline suite across docs, shell, workflows, packages, and Go modules
+```
+
+See [ROADMAP.md](./ROADMAP.md) for the locked v1 scope and toolchain picks, [SKILLS.md](./SKILLS.md) for vetted external skills, and [AGENTS.md](./AGENTS.md) for repo rules.
+
+## Contributions 🤝
+
+- Open an [issue](https://github.com/WolfieLeader/coding-kit/issues) or feature request
+- Submit a PR to improve a kit, rule, template, or atlas
+- Star the repo if you find it useful
+
+<div align="center">
+<br/>
+
+Crafted carefully by [WolfieLeader](https://github.com/WolfieLeader)
+
+This project is licensed under the [MIT License](https://opensource.org/licenses/MIT).
+
+</div>

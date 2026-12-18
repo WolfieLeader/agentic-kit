@@ -2,7 +2,7 @@
 
 A kit turns an [atlas](../atlases/README.md) of researched facts into explicit, fixture-proved engineering decisions: every rule of every linter on or off with a one-sentence reason, one pick per job, and copyable configs, guards, and templates.
 
-TypeScript, HTML, and CSS live in the modular npm package [`packages/paved`](../packages/paved/README.md) (`paved`). Go, SQL, and infrastructure kits live here:
+TypeScript, HTML, and CSS live in the modular npm package [`packages/coding-kit`](../packages/coding-kit/README.md) (`coding-kit`). Go, SQL, and infrastructure kits live here:
 
 | Kit | Owns |
 | --- | --- |
@@ -20,4 +20,4 @@ TypeScript, HTML, and CSS live in the modular npm package [`packages/paved`](../
 - **High signal, actionable fixes.** A rule stays on only when its finding is nearly always right and its remediation message produces correct code when applied literally.
 - **One owner per finding.** When two checks overlap completely, one stays on.
 - **One pick per job.** Alternatives are banned with messages naming the pick; projects record narrow exceptions with written reasons.
-- **Native tooling.** Every kit exports standard configs, scripts, or standalone analyzers (`kit-vet`, `paved`) that plug into a repository's own fast verification loop rather than locking projects into a monolithic wrapper CLI.
+- **Native tooling.** Every kit exports standard configs, scripts, or standalone analyzers (`kit-vet`, `coding-kit`) that plug into a repository's own fast verification loop rather than locking projects into a monolithic wrapper CLI.

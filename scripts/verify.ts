@@ -113,10 +113,14 @@ if (matches(/\.(?:md|mdx|txt)$/)) {
   }
 }
 
-if (matches(/(?:^\.githooks\/|\.(?:sh|bash)$)/)) {
+if (matches(/(?:^(?:\.githooks|templates\/githooks)\/|\.(?:sh|bash)$)/)) {
   const shFiles = full
-    ? [...gitLines(["ls-files", "*.sh"]), ...gitLines(["ls-files", ".githooks/*"])].filter((f) => existsSync(f))
-    : matchingFiles(/(?:^\.githooks\/|\.(?:sh|bash)$)/);
+    ? [
+        ...gitLines(["ls-files", "*.sh"]),
+        ...gitLines(["ls-files", ".githooks/*"]),
+        ...gitLines(["ls-files", "templates/githooks/*"]),
+      ].filter((f) => existsSync(f))
+    : matchingFiles(/(?:^(?:\.githooks|templates\/githooks)\/|\.(?:sh|bash)$)/);
   if (shFiles.length > 0) {
     steps.push(
       {
@@ -145,6 +149,51 @@ if (matches(/^\.github\/workflows\//)) {
       program: "zizmor",
       args: ["--offline", "--persona=auditor", "--no-ignores", "--strict-collection", ".github"],
     },
+    {
+      name: "workflow pin parity",
+      program: "node",
+      args: ["kits/github-actions/scripts/check-pin-parity.ts", ".github"],
+    },
+  );
+}
+
+if (existsSync("scripts/check-skills.ts") && matches(/^(?:skills\/|agents\/|scripts\/check-skills\.ts$)/)) {
+  steps.push({
+    name: "skills & agents check",
+    program: "node",
+    args: ["scripts/check-skills.ts"],
+  });
+}
+
+if (existsSync("templates/ts/tsconfig.json") && matches(/^templates\//)) {
+  steps.push(
+    {
+      name: "templates typecheck",
+      program: "pnpm",
+      args: ["--filter", "coding-kit", "exec", "tsrs", "--noEmit", "-p", "../../templates/ts/tsconfig.json"],
+    },
+    {
+      name: "templates tests",
+      program: "./packages/coding-kit/node_modules/.bin/vitest",
+      args: ["run", "templates/ts/tests", "templates/formal/property.test.ts"],
+    },
+    {
+      name: "templates workflows (actionlint)",
+      program: "actionlint",
+      args: ["templates/workflows/verify.yml", "templates/workflows/publish-npm.yml"],
+    },
+    {
+      name: "templates workflows (zizmor)",
+      program: "zizmor",
+      args: [
+        "--offline",
+        "--persona=auditor",
+        "--no-ignores",
+        "--strict-collection",
+        "templates/workflows/verify.yml",
+        "templates/workflows/publish-npm.yml",
+      ],
+    },
   );
 }
 
@@ -156,17 +205,17 @@ if (matches(/^(?:tools\/|kits\/go\/decisions\.yaml$)/)) {
   });
 }
 
-if (existsSync("packages/paved/package.json") && matches(/^(?:packages\/|package\.json$|pnpm-workspace\.yaml$|pnpm-lock\.yaml$)/)) {
+if (existsSync("packages/coding-kit/package.json") && matches(/^(?:packages\/|package\.json$|pnpm-workspace\.yaml$|pnpm-lock\.yaml$)/)) {
   steps.push(
     {
-      name: "paved package check",
+      name: "coding-kit package check",
       program: "pnpm",
-      args: ["--filter", "paved", "check"],
+      args: ["--filter", "coding-kit", "check"],
     },
     {
-      name: "paved package test",
+      name: "coding-kit package test",
       program: "pnpm",
-      args: ["--filter", "paved", "test"],
+      args: ["--filter", "coding-kit", "test"],
     },
   );
 }

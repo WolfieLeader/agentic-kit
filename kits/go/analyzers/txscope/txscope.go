@@ -16,7 +16,7 @@ import (
 	"golang.org/x/tools/go/analysis/passes/inspect"
 	"golang.org/x/tools/go/ast/inspector"
 
-	"github.com/WolfieLeader/agentic-kit/kits/go/analyzers/internal/typeutil"
+	"github.com/WolfieLeader/coding-kit/kits/go/analyzers/internal/typeutil"
 )
 
 // Analyzer reports outer DB/pool/query calls inside transaction callbacks.

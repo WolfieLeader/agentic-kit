@@ -1,4 +1,4 @@
-module github.com/WolfieLeader/agentic-kit
+module github.com/WolfieLeader/coding-kit
 
 go 1.27.5
 

@@ -185,7 +185,7 @@ importers:
 
   .: {}
 
-  packages/paved:
+  packages/coding-kit:
     devDependencies:
       '@arethetypeswrong/cli':
         specifier: 0.18.6

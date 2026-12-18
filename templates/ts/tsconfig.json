@@ -26,5 +26,5 @@
       "vitest": ["../../packages/coding-kit/node_modules/vitest/dist/index.d.ts"]
     }
   },
-  "include": ["./*.ts", "./tests/**/*.ts"]
+  "include": ["./*.ts", "./tests/**/*.ts", "../testing/**/*.ts", "../setups/**/*.ts"]
 }

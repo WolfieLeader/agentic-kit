@@ -242,6 +242,8 @@ import type {
 
 ## Contributions 🤝
 
+See [STACK.md](./STACK.md) for the complete recommended TypeScript stack (Effect, Hono, React 19, TanStack Start & Query, Drizzle + PG 18/19, Valkey, queues, Kafka/NATS, and Vitest/Playwright testing).
+
 - Open an [issue](https://github.com/WolfieLeader/coding-kit/issues) or feature request
 - Submit a PR to improve a preset, rule, or decision
 - Star the repo if you find it useful

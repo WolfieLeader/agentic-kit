@@ -20,8 +20,11 @@ Every template is self-contained, dependency-free at runtime, and verified direc
 | [`formal/verify-tla.ts`](formal/verify-tla.ts) | Node 26 TLC runner executing all `*.tla` specs in a directory | `scripts/verify-tla.ts` |
 | [`formal/property.test.ts`](formal/property.test.ts) | Seeded PRNG Vitest property-test starter (round-trip, idempotency, state-machine safety) | `tests/property.test.ts` |
 | [`ts/`](ts/tsconfig.json) | 7 strict, dependency-free TS runtime helpers + Vitest unit tests (`tests/`) | `src/runtime/` |
+| [`testing/`](testing/vitest.config.ts) | Vitest 5 & Playwright 1.66 configs, architecture boundary test, and authz/security invariant test | `vitest.config.ts`, `playwright.config.ts`, `tests/` |
+| [`setups/`](setups/README.md) | Recommended stack starters: PG 18 + Valkey 9 compose, Drizzle TLS pool, Hono + Effect bridge, TanStack Start + Query, Valkey cache | repo root / `src/` |
 | [`workflows/verify.yml`](workflows/verify.yml) | Hardened PR/push CI workflow (SHA-pinned checkout, `permissions: {}`, `pnpm verify --full`) | `.github/workflows/verify.yml` |
 | [`workflows/publish-npm.yml`](workflows/publish-npm.yml) | Hardened npm release workflow using OIDC Trusted Publishing (`id-token: write`, `--provenance`) | `.github/workflows/publish-npm.yml` |
+| [`workflows/security.yml`](workflows/security.yml) | Weekly + PR `gitleaks`, `osv-scanner`, `zizmor`, and `knip` dead-code workflow | `.github/workflows/security.yml` |
 
 ## Runtime Helpers (`ts/`)
 

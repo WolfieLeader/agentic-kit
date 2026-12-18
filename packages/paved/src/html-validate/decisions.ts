@@ -346,7 +346,7 @@ export const htmlValidateDecisions: Readonly<Record<string, HtmlValidateRuleDeci
     off: "It reports every custom element until the project writes element metadata for it.",
   },
   "no-unused-disable": {
-    off: "`kit check` refuses every html-validate directive comment, used or not, so this rule never has one to report. With it off, html-validate 11.29.0 crashes on any directive (core.js reportUnused reads this rule), so a directive also fails the html-validate step.",
+    off: "Inline html-validate directive comments are disallowed by project policy; use htmlValidateConfig({ exceptions }) with a written reason instead.",
   },
   "no-utf8-bom": {
     off: "Browsers read a UTF-8 byte order mark as the encoding and render the page the same.",

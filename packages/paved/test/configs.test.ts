@@ -133,7 +133,7 @@ describe("oxlint layers and definePavedConfig()", () => {
 
     const rules = byName.rules as Record<string, unknown>;
     expect(rules["node/no-path-concat"]).toBe("error");
-    expect(rules["node/no-process-env"]).toBe("error");
+    expect(rules["node/no-process-env"]).toBeUndefined();
     expect(rules["eslint/no-console"]).toBe("error");
     expect(rules["paved/env-only-in-config"]).toBe("error");
     expect(rules["paved/drizzle-write-needs-where"]).toBe("error");

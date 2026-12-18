@@ -54,10 +54,10 @@ Everything in v1 is built to completion, tested by fixtures, and used directly i
 | Go kit (`golangci-lint` profiles, `kit-vet` 20 analyzers, fixtures) | done |
 | `agent-guard` standalone hook binary + checksum-verified `tools/` | done |
 | SQL, Docker, Kubernetes, Terraform, GitHub Actions rule decisions & fixtures | done |
-| Foundation & repo-owned `scripts/verify.ts` + `.githooks/` | in progress |
-| `packages/paved` npm package (composable TS + HTML/CSS configs + 18 custom Oxlint rules) | next |
-| Retire `kits/cmd/kit`, isolate `guard/` & `kit-vet` Go modules, decouple infra kits | next |
-| Copyable SDLC `templates/`, curated `skills/`, fresh-context `agents/` + consumer proof | next |
+| Foundation & repo-owned `scripts/verify.ts` + `.githooks/` | done |
+| [`packages/paved`](packages/paved/README.md) npm package (composable TS + HTML/CSS configs + 18 custom Oxlint rules) | done |
+| Retire `kits/cmd/kit`, isolate `guard/` & `kit-vet` Go modules, decouple infra kits | done |
+| Copyable SDLC [`templates/`](templates/README.md), curated [`skills/`](skills/README.md), fresh-context [`agents/`](agents/README.md) + consumer proof | done |
 
 ## Later (explicitly deferred out of v1)
 

@@ -1340,8 +1340,7 @@ export const oxlintDecisions: AllOxlintDecisions = {
       why: '`dirname + "/file"` breaks on Windows and on a trailing slash; `path.join(import.meta.dirname, "file")` does not.',
     },
     "no-process-env": {
-      on: ["service"],
-      why: "A service reads and validates its configuration in one module, so a missing variable fails at start and not on the first request that reads it; that module takes an exception in agentic-kit.yaml.",
+      off: "Superseded by paved/env-only-in-config, which covers process.env, Bun.env, Deno.env, and import.meta.env with one owner per finding.",
     },
     "no-sync": {
       off: "A command-line tool and a service's start-up read files synchronously on purpose; the rule cannot tell them from a request path.",
@@ -1542,7 +1541,7 @@ export const oxlintDecisions: AllOxlintDecisions = {
       off: "`exhaustive-deps` reports the same missing effect dependencies and is in React's recommended preset; this compiler twin is in no preset.",
     },
     "forbid-component-props": {
-      off: "It has no default list; a project bans its own props through agentic-kit.yaml.",
+      off: "It has no default list; a project bans its own props via override() in oxlint.config.ts.",
     },
     "forbid-dom-props": {
       on: ["react"],
@@ -1562,7 +1561,7 @@ export const oxlintDecisions: AllOxlintDecisions = {
         "https://github.com/oxc-project/oxc/blob/oxlint_v1.98.0/crates/oxc_linter/src/rules/react/forbid_dom_props.rs",
     },
     "forbid-elements": {
-      off: "It has no default list; a project bans its own elements through agentic-kit.yaml.",
+      off: "It has no default list; a project bans its own elements via override() in oxlint.config.ts.",
     },
     "forward-ref-uses-ref": {
       off: "The React layer bans importing forwardRef (React 19 passes ref as a prop), so no forwardRef call is left to check.",
@@ -1685,7 +1684,7 @@ export const oxlintDecisions: AllOxlintDecisions = {
     },
     "no-danger": {
       on: ["react"],
-      why: "`dangerouslySetInnerHTML` renders a string as HTML, the XSS sink React's escaping exists to avoid; the one module that sanitizes with DOMPurify gets an exception in agentic-kit.yaml.",
+      why: "`dangerouslySetInnerHTML` renders a string as HTML, the XSS sink React's escaping exists to avoid; the one module that sanitizes with DOMPurify takes an override() with a reason.",
       source: "https://github.com/oxc-project/oxc/blob/oxlint_v1.98.0/crates/oxc_linter/src/rules/react/no_danger.rs",
     },
     "no-danger-with-children": {

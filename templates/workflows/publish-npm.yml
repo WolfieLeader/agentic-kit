@@ -1,0 +1,40 @@
+name: Publish npm
+
+# Copy to .github/workflows/publish-npm.yml.
+# Uses npm OIDC Trusted Publishing (--provenance) with zero long-lived NPM_TOKEN secrets.
+on:
+  push:
+    tags:
+      - "v*.*.*"
+  workflow_dispatch:
+
+permissions: {}
+
+concurrency:
+  group: publish-npm-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  publish:
+    name: Publish package via OIDC
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    environment: npm
+    permissions:
+      contents: read # Required to check out repository source code.
+      id-token: write # Required for npm OIDC Trusted Publishing and provenance attestation.
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Install pinned toolchain
+        run: |
+          PREFIX="$RUNNER_TEMP/tools" sh tools/ubuntu.sh
+          echo "$RUNNER_TEMP/tools/bin" >> "$GITHUB_PATH"
+      - name: Install dependencies
+        run: pnpm install --frozen-lockfile
+      - name: Verify before publishing
+        run: pnpm verify --full
+      - name: Publish with OIDC provenance
+        run: npm publish --provenance --access public

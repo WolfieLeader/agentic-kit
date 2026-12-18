@@ -15,7 +15,7 @@ export default defineConfig({
   clean: true,
   fixedExtension: true,
   outDir: "dist",
-  copy: [{ from: "src/tsconfig", to: "dist/tsconfig" }],
+  copy: [{ from: "src/tsconfig", to: "dist" }],
   deps: {
     neverBundle: [
       "oxlint",

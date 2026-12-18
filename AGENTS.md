@@ -7,11 +7,14 @@ This repository is public. Keep all code, comments, fixtures, docs, commit messa
 | Path | Owns |
 | --- | --- |
 | `README.md`, `ROADMAP.md` | Purpose, architecture, locked v1 scope, toolchain picks |
+| `packages/paved/` | Modular `paved` npm package (TypeScript + HTML/CSS configs, tsconfigs, 18 custom Oxlint rules) |
 | `atlases/` | Facts-only, dated research catalogs (no decisions) |
-| `kits/` | Per-ecosystem rule decisions, completeness tests, fixtures, templates |
-| `guard/` | Standalone `agent-guard` shell-hook binary for Claude Code & Codex |
+| `kits/` | Go, SQL, GitHub Actions, Docker, Kubernetes, and Terraform rule decisions, completeness tests, fixtures, templates |
+| `guard/` | Standalone `agent-guard` Go module (shell-hook seatbelt for Claude Code & Codex) |
 | `tools/` | Pinned, checksum-verified CLI installers (`tools.tsv`, `Brewfile`, `macos.sh`, `ubuntu.sh`) |
-| `scripts/verify.ts` | Fast diff-aware (`pnpm verify`) and full (`pnpm verify --full`) repository checks |
+| `templates/` | Copy-and-adapt scaffolding (`AGENTS.md`, `verify.ts`, `.githooks/`, feature-map verification, TLA+/property tests, TS helpers, CI workflows) |
+| `skills/`, `agents/` | Curated `agentskills.io` skills and read-only fresh-context reviewer agents |
+| `scripts/verify.ts`, `scripts/check-skills.ts` | Diff-aware (`pnpm verify`) & full (`pnpm verify --full`) verification and skill security/frontmatter validation |
 | `.githooks/` | `commit-msg` (Conventional Commits, no AI trailers, no `main`) and `pre-push` (private-name scan, verify) |
 | `SKILLS.md` | Curated external skills catalog and vetting checklist |
 

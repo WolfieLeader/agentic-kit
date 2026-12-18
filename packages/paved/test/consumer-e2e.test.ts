@@ -1,0 +1,193 @@
+import { execFileSync } from "node:child_process";
+import { cpSync, mkdtempSync, mkdirSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { dirname, join, resolve } from "node:path";
+import { fileURLToPath } from "node:url";
+
+import { afterAll, beforeAll, describe, expect, it } from "vitest";
+
+const here = dirname(fileURLToPath(import.meta.url));
+const pkgRoot = resolve(here, "..");
+const binDir = join(pkgRoot, "node_modules", ".bin");
+
+function runBin(
+  bin: string,
+  args: readonly string[],
+  cwd: string,
+): { readonly status: number; readonly output: string } {
+  try {
+    const stdout = execFileSync(join(binDir, bin), args, {
+      cwd,
+      encoding: "utf8",
+      stdio: ["ignore", "pipe", "pipe"],
+      env: {
+        ...process.env,
+        NODE_PATH: join(pkgRoot, "node_modules"),
+      },
+    });
+    return { status: 0, output: stdout };
+  } catch (err: unknown) {
+    const e = err as { status?: number; stdout?: string; stderr?: string };
+    return {
+      status: e.status ?? 1,
+      output: `${e.stdout ?? ""}\n${e.stderr ?? ""}`,
+    };
+  }
+}
+
+describe("end-to-end consumer monorepo proof", () => {
+  let root = "";
+
+  beforeAll(() => {
+    root = mkdtempSync(join(tmpdir(), "paved-consumer-e2e-"));
+
+    // Simulate an installed consumer node_modules/paved from built dist + package.json.
+    const installedPaved = join(root, "node_modules", "paved");
+    mkdirSync(installedPaved, { recursive: true });
+    cpSync(join(pkgRoot, "package.json"), join(installedPaved, "package.json"));
+    cpSync(join(pkgRoot, "dist"), join(installedPaved, "dist"), { recursive: true });
+
+    writeFileSync(
+      join(root, "package.json"),
+      JSON.stringify({ name: "consumer-monorepo", private: true, type: "module" }, null, 2),
+    );
+
+    // 1. Workers + Effect + Service app
+    const apiDir = join(root, "apps", "api", "src");
+    mkdirSync(apiDir, { recursive: true });
+    writeFileSync(
+      join(root, "apps", "api", "oxlint.config.ts"),
+      [
+        'import { definePavedConfig, override } from "paved/oxlint";',
+        "export default definePavedConfig({",
+        '  layers: ["workers", "effect", "service"],',
+        '  pluginSpecifier: "../../node_modules/paved/dist/plugin/index.mjs",',
+        "  overrides: [",
+        "    override({",
+        '      files: ["src/config.ts"],',
+        '      rules: { "paved/env-only-in-config": "off" },',
+        '      reason: "Dedicated config module reads environment variables once at startup.",',
+        "    }),",
+        "  ],",
+        "});",
+        "",
+      ].join("\n"),
+    );
+    writeFileSync(
+      join(apiDir, "config.ts"),
+      [
+        "declare const process: { readonly env: Readonly<Record<string, string | undefined>> };",
+        "export function readApiBase(): string {",
+        '  return process.env["API_BASE"] ?? "https://api.example.com";',
+        "}",
+        "",
+      ].join("\n"),
+    );
+    writeFileSync(
+      join(apiDir, "clean.ts"),
+      [
+        "export async function fetchStatus(url: string): Promise<number> {",
+        "  const res = await fetch(url, { signal: AbortSignal.timeout(5000) });",
+        "  return res.status;",
+        "}",
+        'export const RELEASE_AT = "2026-12-18T12:00:00Z";',
+        "",
+      ].join("\n"),
+    );
+    writeFileSync(
+      join(apiDir, "flagged.ts"),
+      [
+        'export const BAD_DATE = "2026-12-18T12:00";',
+        "export async function badFetch(url: string): Promise<Response> {",
+        "  return fetch(url);",
+        "}",
+        'export const badEnv = process.env["SECRET"];',
+        "export function badDelete(db: { delete(t: unknown): unknown }, users: unknown): unknown {",
+        "  return db.delete(users);",
+        "}",
+        "",
+      ].join("\n"),
+    );
+
+    // 2. Web app (React + TanStack Start + Stylelint + html-validate + oxfmt)
+    const webDir = join(root, "apps", "web", "src");
+    mkdirSync(webDir, { recursive: true });
+    writeFileSync(
+      join(root, "apps", "web", "oxlint.config.ts"),
+      [
+        'import { definePavedConfig } from "paved/oxlint";',
+        "export default definePavedConfig({",
+        '  layers: ["browser", "react", "tanstackStart", "webApp"],',
+        '  pluginSpecifier: "../../node_modules/paved/dist/plugin/index.mjs",',
+        "});",
+        "",
+      ].join("\n"),
+    );
+    writeFileSync(
+      join(webDir, "bad-viewport.tsx"),
+      'export function Head(): unknown {\n  return <meta name="viewport" content="width=device-width, maximum-scale=1" />;\n}\n',
+    );
+
+    // 3. Library package extending paved/tsconfig/*
+    const libDir = join(root, "packages", "lib", "src");
+    mkdirSync(libDir, { recursive: true });
+    writeFileSync(
+      join(root, "packages", "lib", "tsconfig.json"),
+      JSON.stringify(
+        {
+          extends: [
+            "../../node_modules/paved/dist/tsconfig/base.json",
+            "../../node_modules/paved/dist/tsconfig/node.json",
+            "../../node_modules/paved/dist/tsconfig/library.json",
+          ],
+          compilerOptions: {
+            outDir: "dist",
+            types: [],
+          },
+          include: ["src/**/*.ts"],
+        },
+        null,
+        2,
+      ),
+    );
+    writeFileSync(
+      join(libDir, "index.ts"),
+      "export function add(a: number, b: number): number {\n  return a + b;\n}\n",
+    );
+  });
+
+  afterAll(() => {
+    if (root.length > 0) {
+      rmSync(root, { recursive: true, force: true });
+    }
+  });
+
+  it("passes clean API files and lifts env-only-in-config via override()", () => {
+    const res = runBin(
+      "oxlint",
+      ["-c", "oxlint.config.ts", "src/config.ts", "src/clean.ts"],
+      join(root, "apps", "api"),
+    );
+    expect(res.status, res.output).toBe(0);
+  });
+
+  it("catches all expected custom paved/* violations in flagged API file", () => {
+    const res = runBin("oxlint", ["-c", "oxlint.config.ts", "src/flagged.ts"], join(root, "apps", "api"));
+    expect(res.status).not.toBe(0);
+    expect(res.output).toContain("paved(no-local-date-string)");
+    expect(res.output).toContain("paved(require-fetch-deadline)");
+    expect(res.output).toContain("paved(env-only-in-config)");
+    expect(res.output).toContain("paved(drizzle-write-needs-where)");
+  });
+
+  it("catches zoom lock violation in React web-app layer", () => {
+    const res = runBin("oxlint", ["-c", "oxlint.config.ts", "src/bad-viewport.tsx"], join(root, "apps", "web"));
+    expect(res.status).not.toBe(0);
+    expect(res.output).toContain("paved(no-zoom-lock)");
+  });
+
+  it("typechecks a library package extending paved/tsconfig/{base,node,library}.json with tsrs", () => {
+    const res = runBin("tsrs", ["--noEmit", "-p", "tsconfig.json"], join(root, "packages", "lib"));
+    expect(res.status, res.output).toBe(0);
+  });
+});

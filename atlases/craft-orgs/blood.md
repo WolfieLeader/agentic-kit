@@ -1,0 +1,72 @@
+# Blood (`blood-lang.org` / `anomalyco/blood`)
+
+Facts gathered on 2026-12-18 from `https://blood-lang.org/`, `https://github.com/anomalyco/blood`, and the public Blood-authored repositories `anomalyco/thorn`, `anomalyco/casket`, and `anomalyco/bpack`.
+
+## Language design and status
+
+Sources: `blood-lang.org` and `anomalyco/blood` `README.md` (2026-12-18; `2,451` stars, MIT license).
+
+- **Release status on 2026-12-18:** Five native CLI utilities written in Blood are live and installable (`brew install anomalyco/tap/blood-tools` or direct install scripts). The README states: "The full Blood compiler and standard library source drops next week."
+- **Stated language properties:**
+  - **Targets:** Compiles to native code and WebAssembly.
+  - **Zero `unsafe` and no garbage collector:** "The compiler, standard library, and every tool above are written in safe Blood with zero `unsafe` blocks." Memory management uses lexical ownership and value semantics.
+  - **Refinement types:** "refinement types prove bounds at compile time." "the compiler removes bounds and overflow checks it can prove redundant."
+  - **Typed effects and capabilities (`needs` / `fails`):** "Functions declare the services they require (`Fs`, `Net`, `Tasks`, `Arena`) and the errors they can fail with." "tests can replace the filesystem or clock at compile time" with "in-memory handlers · static dispatch · 0 temp dirs".
+  - **Incremental, definition-addressed compiler:** "One store holds the program by definition so type-checking, ownership verification, and affected tests rerun in milliseconds."
+  - **Explicit FFI opt-in (observed in `anomalyco/casket` README):** Direct dependencies requiring FFI must declare `allow_ffi: true` and executables must opt into FFI explicitly; entry points pass concrete capability providers such as `std.sys.ProcSys`, `std.sys.SystemFs`, `std.sys.SystemStdio`, and `std.mem.Arena`.
+
+## Five Blood CLI tools and published benchmarks
+
+Source: `anomalyco/blood` `README.md` and `https://blood-lang.org/` (2026-12-18).
+
+| Tool | Drop-in for | Published headline claim |
+| --- | --- | --- |
+| [`bgrep`](https://blood-lang.org/bgrep) | `rg` (ripgrep) | Faster than ripgrep on multi-core search, with pure-Blood `-z` decompression |
+| [`bfd`](https://blood-lang.org/bfd) | `fd` | "1.88x faster than `fd`, 3.58x less RAM" |
+| [`bdu`](https://blood-lang.org/bdu) | `du` / `dua` / `dust` | "1.12x faster than `dua`, 12.6x less RAM than `dust`" |
+| [`bjq`](https://blood-lang.org/bjq) | `jq` / `jaq` | "7.28x faster than `jaq` (14.96x on NDJSON)" |
+| [`bawk`](https://blood-lang.org/bawk) | `gawk` / `mawk` | "3.04x faster than the fastest rival" |
+
+Published `bgrep 0.1.5` vs `ripgrep 16.0.0` breakdown on Apple M5 Max (`blood-lang.org`, 2026-12-18; "5/5 byte-identical (sorted)"):
+
+| Workload | `bgrep` | `ripgrep 16.0.0` | Published ratio |
+| --- | ---: | ---: | --- |
+| Literal `'fn '` | 21.50 ms | 24.81 ms | 1.15x faster |
+| `-l fn` | 19.63 ms | 35.19 ms | 1.79x faster |
+| `-c fn` | 20.14 ms | 36.21 ms | 1.80x faster |
+| `--files` | 3.98 ms | 7.91 ms | 1.99x faster |
+| `-z` (40 `.zst` files) | 5.51 ms | 17.97 ms | 3.26x faster |
+| Stripped binary size | 2.447 MB | 4.569 MB | 1.87x smaller |
+
+## Systems infrastructure written in Blood
+
+Three public `anomalyco` repositories on 2026-12-18 form a layered, daemon-free build and packaging stack authored in Blood:
+
+### `casket` — native build isolation
+
+Source: `anomalyco/casket` `README.md` (`4` stars, pushed 2026-12-18).
+
+- **Purpose:** Blood library and single executable running one cooperative build action in a fresh native workspace on Linux, macOS, and Windows x64 — "No daemon, image, Docker or Bubblewrap." Explicitly documented as dependency isolation, not a security boundary for hostile code.
+- **Action model (`action.json`):** Declares typed roots (`read`, `copy`, `empty`, `output`), explicit rooted `argv`/`cwd` (no shell, `PATH` search, or interpolation), explicit `env`, and `network: "off"` (default private network namespace with no interfaces up, blocking even host loopback) or `"host"` (for fetch steps only). There is no silent fallback to an unisolated host process on setup failure.
+- **OS isolation primitives:** Linux uses unprivileged user/mount/network/UTS/IPC/PID namespaces under a dedicated PID 1; macOS uses Apple's sandbox profile API with unique private writable paths; Windows uses per-run AppContainer + kill-on-close Job Object.
+- **Exit code & outcome semantics:** Tool exit codes pass through; runner errors exit `125`, cancellation exits `130`, signals map to `128 + signal`. Library API distinguishes `Outcome.Exited`, `Signaled`, `Cancelled`, and `Unsettled` (preserving staging for inspection when cleanup could not be confirmed).
+
+### `thorn` — package manager and build system
+
+Source: `anomalyco/thorn` `README.md` (`83` stars, pushed 2026-12-18).
+
+- **Purpose:** Installs CLI tools for Linux x86-64 and Apple Silicon (macOS 26+) into immutable versioned store directories from JavaScript recipes. Built in Blood (`src/api.blood`), evaluating JS recipes via **Psychoscript** and executing isolated build actions via **Casket**.
+- **Two-phase fetch/build reproducibility:** Networked fetch steps run separately from offline build steps (recommending `--ignore-scripts` during fetch and running builds offline). `thorn lock` records canonical digests of fetch outputs in `thorn.lock` and fails if a subsequent fetch differs (`fetch output differs from thorn.lock`). `THORN_OFFLINE=1` fails any fetch step that is not already cached.
+- **CLI ergonomics and exit codes:** `--json` on any command prints structured results or errors to stdout while progress goes to stderr; supports `NO_COLOR=1`; uniform exit codes (`0` success, `1` op failed, `2` usage error, `3` build failed, `130` cancelled).
+- **Offline test suite:** `tests/all.sh` runs offline tests against loopback HTTPS servers and disposable keys, ignoring inherited `THORN_*` env vars (`tests/lib.sh`); platform-specific skips exit `77`.
+
+### `bpack` — daemonless Dockerfile-to-OCI image builder
+
+Source: `anomalyco/bpack` `README.md` (`21` stars, MIT license, pushed 2026-12-18).
+
+- **Purpose:** Statically linked Linux binary written in Blood that builds OCI layouts or tar archives from Dockerfiles without Docker, BuildKit, a daemon, or a separate container runtime. Executes `RUN` inside Linux user/mount/PID/UTS/IPC namespaces with optional `--network=none` and read-only OverlayFS lower layers.
+- **Concurrency and verification:** Fetches up to 6 registry blobs concurrently (largest first, 256 MiB in-flight budget) and verifies every blob digest before publishing references.
+- **Published benchmarks (Linux amd64, 5 base images: Caddy, Redis, Nginx, PostgreSQL, Apache; `anomalyco/bpack` README, 2026-12-18):**
+  - **Cold pulls vs Docker Buildx (`--pull --no-cache`):** `bpack` won 27 of 30 alternating pairs and took **39% less time** (geometric mean of median ratios; `1.28x` to `1.76x` faster across the 5 bases).
+  - **Rootless Podman 6.1.4 (`--no-cache`, `--network=none`):** **41% less time** starting from empty stores and **91% less time** with pre-pulled bases (`0.044s–0.096s` vs `0.662s–0.841s` local Podman).
+  - **Rootless Buildah 1.46.0 (`--no-cache`, `--network=none`):** **16% less time** empty (`29%` OCI-to-OCI) and **74% less time** pre-pulled (`71%` OCI-to-OCI).

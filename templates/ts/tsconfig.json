@@ -21,9 +21,9 @@
     "moduleResolution": "nodenext",
     "rewriteRelativeImportExtensions": true,
     "types": ["node"],
-    "typeRoots": ["./node_modules/@types", "../../packages/paved/node_modules/@types"],
+    "typeRoots": ["./node_modules/@types", "../../packages/coding-kit/node_modules/@types"],
     "paths": {
-      "vitest": ["../../packages/paved/node_modules/vitest/dist/index.d.ts"]
+      "vitest": ["../../packages/coding-kit/node_modules/vitest/dist/index.d.ts"]
     }
   },
   "include": ["./*.ts", "./tests/**/*.ts"]

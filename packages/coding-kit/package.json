@@ -1,8 +1,32 @@
 {
-  "name": "paved",
-  "version": "0.1.0",
+  "name": "coding-kit",
+  "version": "0.1.1",
   "description": "Opinionated, composable TypeScript, HTML, and CSS lint, format, typecheck, and custom Oxlint plugin configs for humans and coding agents.",
+  "keywords": [
+    "oxlint",
+    "oxfmt",
+    "stylelint",
+    "html-validate",
+    "knip",
+    "tsconfig",
+    "typescript",
+    "lint",
+    "coding-agents",
+    "guardrails"
+  ],
   "license": "MIT",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/WolfieLeader/coding-kit.git",
+    "directory": "packages/coding-kit"
+  },
+  "homepage": "https://github.com/WolfieLeader/coding-kit/tree/main/packages/coding-kit#readme",
+  "bugs": {
+    "url": "https://github.com/WolfieLeader/coding-kit/issues"
+  },
+  "publishConfig": {
+    "access": "public"
+  },
   "type": "module",
   "sideEffects": false,
   "files": [
@@ -15,29 +39,9 @@
       "types": "./dist/index.d.mts",
       "import": "./dist/index.mjs"
     },
-    "./oxlint": {
-      "types": "./dist/oxlint/index.d.mts",
-      "import": "./dist/oxlint/index.mjs"
-    },
     "./plugin": {
       "types": "./dist/plugin/index.d.mts",
       "import": "./dist/plugin/index.mjs"
-    },
-    "./oxfmt": {
-      "types": "./dist/oxfmt/index.d.mts",
-      "import": "./dist/oxfmt/index.mjs"
-    },
-    "./stylelint": {
-      "types": "./dist/stylelint/index.d.mts",
-      "import": "./dist/stylelint/index.mjs"
-    },
-    "./html-validate": {
-      "types": "./dist/html-validate/index.d.mts",
-      "import": "./dist/html-validate/index.mjs"
-    },
-    "./knip": {
-      "types": "./dist/knip/index.d.mts",
-      "import": "./dist/knip/index.mjs"
     },
     "./tsconfig/*": "./dist/tsconfig/*"
   },

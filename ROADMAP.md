@@ -1,11 +1,11 @@
 # Roadmap
 
-`paved` gives coding agents paved paths to build software to a high standard and gives people deterministic proof that the result holds.
+`coding-kit` gives coding agents paved paths to build software to a high standard and gives people deterministic proof that the result holds.
 
 ## Design principles
 
 - **Native-first, zero monolithic runner.** Each ecosystem uses its own tools and fast, diff-aware verification (`scripts/verify.ts` + Turborepo for TypeScript; parallel `Makefile` for Go). The only two compiled Go binaries are [`agent-guard`](guard/README.md) (shell hook seatbelt) and [`kit-vet`](kits/go/analyzers/README.md) (`go/analysis` passes).
-- **Hybrid distribution.** Heavy, composable rule matrices (TypeScript, HTML, CSS) ship as one npm package (`paved`) using peer version ranges — never rigid exact-patch lock-in — with `extends` support for monorepos and project-local plugins. Templates, scripts, hooks, infra configs, and skills are visible, copy-and-adapt files owned by each repository.
+- **Hybrid distribution.** Heavy, composable rule matrices (TypeScript, HTML, CSS) ship as one npm package (`coding-kit`) using peer version ranges — never rigid exact-patch lock-in — with `extends` support for monorepos and project-local plugins. Templates, scripts, hooks, infra configs, and skills are visible, copy-and-adapt files owned by each repository.
 - **Atlas first.** An [atlas](atlases/README.md) records verifiable facts with sources. Kits cite the atlas and decide every upstream rule explicitly with a reason; completeness tests fail when a tool adds or drops a rule.
 - **Newest stable release.** Target the newest stable release of each language, runtime, and framework. A release candidate is used only where explicitly approved (`drizzle-orm` 1.0.0-rc.6, `tsrs` 7.1).
 - **One pick per job.** Every kit chooses one tool or library per job, bans alternatives with actionable messages, and lets projects record narrowed exceptions with a written reason.
@@ -17,8 +17,8 @@ Everything in v1 is built to completion, tested by fixtures, and used directly i
 
 | Area | v1 Targets | Layers / Contents | Atlas |
 | --- | --- | --- | --- |
-| **TypeScript (`paved` npm package)** | Node 26, TypeScript 7 (`tsrs`), Oxlint, Oxfmt, Vitest 5, Knip, React 19 (+ React Compiler), TanStack Start / Router / Query, Effect 4, Zod 4, Hono, Drizzle ORM | Runtime: `node`, `workers`, `browser`. UI: `react`. Framework: `tanstack-start`. Style: `effect`, `plain`. Role: `service`, `web-app`, `library` (`tsdown` + `publint` + `attw`), `cli`. Custom Oxlint plugin (`paved/plugin`) + `eslint-plugin-regexp`. | [typescript](atlases/typescript/README.md), [picks](atlases/picks/README.md) |
-| **HTML & CSS (`paved` npm package)** | Stylelint 18, `stylelint-plugin-use-baseline`, `html-validate`, Oxfmt, Tailwind CSS 4 | `base` (Baseline target), `tailwind`, `logical` (RTL/flow-relative), motion/UI static checks. | [html-css](atlases/html-css/README.md), [ui-ux](atlases/ui-ux/README.md) |
+| **TypeScript (`coding-kit` npm package)** | Node 26, TypeScript 7 (`tsrs`), Oxlint, Oxfmt, Vitest 5, Knip, React 19 (+ React Compiler), TanStack Start / Router / Query, Effect 4, Zod 4, Hono, Drizzle ORM | Runtime: `node`, `workers`, `browser`. UI: `react`. Framework: `tanstack-start`. Style: `effect`, `plain`. Role: `service`, `web-app`, `library` (`tsdown` + `publint` + `attw`), `cli`. Custom Oxlint plugin (`coding-kit/plugin`) + `eslint-plugin-regexp`. | [typescript](atlases/typescript/README.md), [picks](atlases/picks/README.md) |
+| **HTML & CSS (`coding-kit` npm package)** | Stylelint 18, `stylelint-plugin-use-baseline`, `html-validate`, Oxfmt, Tailwind CSS 4 | `base` (Baseline target), `tailwind`, `logical` (RTL/flow-relative), motion/UI static checks. | [html-css](atlases/html-css/README.md), [ui-ux](atlases/ui-ux/README.md) |
 | **Go** | Go 1.27, `golangci-lint` 2.16, `kit-vet` | Roles: `service`, `library`, `cli`. 20 `go/analysis` passes, parallel `Makefile`, architecture & route test templates. | [go-lint](atlases/go-lint/README.md) |
 | **SQL** | PostgreSQL 18 / 19, `squawk`, `sqlc`, `goose`, Drizzle | Decided `squawk` rules, migration immutability & runner checks, DB invariant SQL templates (`utc`, `roles`, `query-plans`). | [sql](atlases/sql/README.md) |
 | **GitHub Actions** | `actionlint`, `zizmor` | Decided audits, `zizmor.yml`, reusable CI templates, cross-workflow version-pin parity check. | [github-actions](atlases/github-actions/README.md) |
@@ -32,7 +32,7 @@ Everything in v1 is built to completion, tested by fixtures, and used directly i
 
 | Job | Pick | Refused |
 | --- | --- | --- |
-| Lint | `oxlint` (type-aware via `tsrs-lint`) + `paved/plugin` + `eslint-plugin-regexp` | ESLint, typescript-eslint, Biome, XO, TSLint, `oxlint-tsgolint` |
+| Lint | `oxlint` (type-aware via `tsrs-lint`) + `coding-kit/plugin` + `eslint-plugin-regexp` | ESLint, typescript-eslint, Biome, XO, TSLint, `oxlint-tsgolint` |
 | Format | `oxfmt` (`rumdl` owns Markdown) | Prettier, Biome, dprint |
 | Type check | `tsrs` (TypeScript 7 in Rust); `@effect/tsgo` in Effect projects | Legacy TypeScript 6 and older |
 | Dead code | `knip` | Unused-export lint heuristics |
@@ -55,7 +55,7 @@ Everything in v1 is built to completion, tested by fixtures, and used directly i
 | `agent-guard` standalone hook binary + checksum-verified `tools/` | done |
 | SQL, Docker, Kubernetes, Terraform, GitHub Actions rule decisions & fixtures | done |
 | Foundation & repo-owned `scripts/verify.ts` + `.githooks/` | done |
-| [`packages/paved`](packages/paved/README.md) npm package (composable TS + HTML/CSS configs + 18 custom Oxlint rules) | done |
+| [`packages/coding-kit`](packages/coding-kit/README.md) npm package (composable TS + HTML/CSS configs + 18 custom Oxlint rules) | done |
 | Retire `kits/cmd/kit`, isolate `guard/` & `kit-vet` Go modules, decouple infra kits | done |
 | Copyable SDLC [`templates/`](templates/README.md), curated [`skills/`](skills/README.md), fresh-context [`agents/`](agents/README.md) + consumer proof | done |
 

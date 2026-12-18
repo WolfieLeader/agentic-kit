@@ -170,11 +170,11 @@ if (existsSync("templates/ts/tsconfig.json") && matches(/^templates\//)) {
     {
       name: "templates typecheck",
       program: "pnpm",
-      args: ["--filter", "paved", "exec", "tsrs", "--noEmit", "-p", "../../templates/ts/tsconfig.json"],
+      args: ["--filter", "coding-kit", "exec", "tsrs", "--noEmit", "-p", "../../templates/ts/tsconfig.json"],
     },
     {
       name: "templates tests",
-      program: "./packages/paved/node_modules/.bin/vitest",
+      program: "./packages/coding-kit/node_modules/.bin/vitest",
       args: ["run", "templates/ts/tests", "templates/formal/property.test.ts"],
     },
     {
@@ -205,17 +205,17 @@ if (matches(/^(?:tools\/|kits\/go\/decisions\.yaml$)/)) {
   });
 }
 
-if (existsSync("packages/paved/package.json") && matches(/^(?:packages\/|package\.json$|pnpm-workspace\.yaml$|pnpm-lock\.yaml$)/)) {
+if (existsSync("packages/coding-kit/package.json") && matches(/^(?:packages\/|package\.json$|pnpm-workspace\.yaml$|pnpm-lock\.yaml$)/)) {
   steps.push(
     {
-      name: "paved package check",
+      name: "coding-kit package check",
       program: "pnpm",
-      args: ["--filter", "paved", "check"],
+      args: ["--filter", "coding-kit", "check"],
     },
     {
-      name: "paved package test",
+      name: "coding-kit package test",
       program: "pnpm",
-      args: ["--filter", "paved", "test"],
+      args: ["--filter", "coding-kit", "test"],
     },
   );
 }

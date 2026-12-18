@@ -5,7 +5,7 @@ import (
 
 	"golang.org/x/tools/go/analysis/analysistest"
 
-	"github.com/WolfieLeader/agentic-kit/kits/go/analyzers/connstream"
+	"github.com/WolfieLeader/coding-kit/kits/go/analyzers/connstream"
 )
 
 func TestAnalyzer(t *testing.T) {

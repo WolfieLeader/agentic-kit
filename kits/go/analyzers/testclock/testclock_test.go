@@ -6,7 +6,7 @@ import (
 
 	"golang.org/x/tools/go/analysis/analysistest"
 
-	"github.com/WolfieLeader/agentic-kit/kits/go/analyzers/testclock"
+	"github.com/WolfieLeader/coding-kit/kits/go/analyzers/testclock"
 )
 
 func TestAnalyzer(t *testing.T) {

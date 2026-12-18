@@ -171,12 +171,12 @@ export function stylelintConfig(options: StylelintConfigOptions = {}): Stylelint
     const trimmedReason = exception.reason.trim();
     if (trimmedReason.length < 10) {
       throw new Error(
-        `paved stylelintConfig() exception for "${exception.rule}" requires a reason of at least 10 non-whitespace characters (got ${String(trimmedReason.length)}).`,
+        `coding-kit stylelintConfig() exception for "${exception.rule}" requires a reason of at least 10 non-whitespace characters (got ${String(trimmedReason.length)}).`,
       );
     }
     if (exception.files.length === 0) {
       throw new Error(
-        `paved stylelintConfig() exception for "${exception.rule}" requires at least one file glob in \`files\`.`,
+        `coding-kit stylelintConfig() exception for "${exception.rule}" requires at least one file glob in \`files\`.`,
       );
     }
     overrides.push({

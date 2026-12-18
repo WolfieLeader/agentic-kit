@@ -10,7 +10,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/WolfieLeader/agentic-kit/guard/hook"
+	"github.com/WolfieLeader/coding-kit/guard/hook"
 )
 
 // runAsGuard makes the test binary act as agent-guard, so the process tests

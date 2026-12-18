@@ -5,7 +5,7 @@ import (
 
 	"golang.org/x/tools/go/analysis/analysistest"
 
-	"github.com/WolfieLeader/agentic-kit/kits/go/analyzers/boundedio"
+	"github.com/WolfieLeader/coding-kit/kits/go/analyzers/boundedio"
 )
 
 func TestAnalyzer(t *testing.T) {

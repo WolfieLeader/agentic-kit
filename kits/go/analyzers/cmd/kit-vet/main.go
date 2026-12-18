@@ -9,7 +9,7 @@ package main
 import (
 	"golang.org/x/tools/go/analysis/multichecker"
 
-	"github.com/WolfieLeader/agentic-kit/kits/go/analyzers"
+	"github.com/WolfieLeader/coding-kit/kits/go/analyzers"
 )
 
 func main() {

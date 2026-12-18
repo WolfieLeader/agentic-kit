@@ -1,4 +1,4 @@
-module github.com/WolfieLeader/agentic-kit/guard
+module github.com/WolfieLeader/coding-kit/guard
 
 go 1.27.5
 

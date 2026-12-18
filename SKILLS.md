@@ -1,10 +1,10 @@
 # Skills
 
-`agentic-kit` ships no skills of its own: a rule it can check is a check (`golangci-lint`, [`kit-vet`](kits/go/analyzers/README.md), [`agent-guard`](guard/README.md), `kit check`). This is a curated list of public skill and agent repositories worth consulting or selectively adopting alongside it. Metadata verified on 2026-12-10; rows added on 2026-12-13 were read at the commit they name, that day; research notes and rule-to-enforcement extractions live in [atlases/go-lint/skills-and-harnesses.md](atlases/go-lint/skills-and-harnesses.md).
+`coding-kit` ships curated first-party skills in [`skills/`](skills/README.md) alongside mechanical checks (`coding-kit`, `golangci-lint`, [`kit-vet`](kits/go/analyzers/README.md), [`agent-guard`](guard/README.md)). This catalog tracks third-party public skill and agent repositories worth consulting or selectively adopting. Metadata verified on 2026-12-10; rows added on 2026-12-13 were read at the commit they name, that day; research notes and rule-to-enforcement extractions live in [atlases/go-lint/skills-and-harnesses.md](atlases/go-lint/skills-and-harnesses.md).
 
 ## Go debugging, profiling, and idioms
 
-| Repository / URL | License | What it brings | How to use with `agentic-kit` |
+| Repository / URL | License | What it brings | How to use with `coding-kit` |
 | --- | --- | --- | --- |
 | [go-delve/delve](https://github.com/go-delve/delve) | MIT | Standard Go source-level debugger (`dlv v1.27.2`), including built-in DAP server (`dlv dap`). | Pinned in [tools/tools.tsv](tools/tools.tsv) for breakpoint debugging without print statements. |
 | [go-delve/mcp-dap-server](https://github.com/go-delve/mcp-dap-server) | MIT | Official Delve MCP bridge to DAP (13 tools, loopback-only socket, `source`/`binary`/`core`/`attach` modes, 4 debug playbooks in `skills/`). | Add as a local stdio MCP server and adopt its upstream `skills/debug-*.md` playbooks directly. |
@@ -28,7 +28,7 @@
 
 ## TypeScript, Effect and web frameworks
 
-| Repository / URL | License | What it brings | How to use with `agentic-kit` |
+| Repository / URL | License | What it brings | How to use with `coding-kit` |
 | --- | --- | --- | --- |
 | [Effect-TS/tsgo](https://github.com/Effect-TS/tsgo) (`@effect/tsgo`) | MIT | 158 Effect diagnostics for TypeScript 7, each with an oxlint name (`effecttsgo/*`) and a `TS377xxx` code, runnable in CI through `effect-tsgo tsc` or `effect-tsgo oxlint --type-aware`. | A tool, not a skill: the Effect lint layer. Use the wrapper commands rather than `effect-tsgo patch`, which rewrites `node_modules`. Its `@effect-diagnostics` comments cannot be turned off, so a check outside the linter refuses them. |
 | [Effect-TS/skills](https://github.com/Effect-TS/skills) and the `effect` package's `AGENTS.md` and `ai-docs/` | MIT | A short `effect-ts` skill that points the agent at the `AGENTS.md` shipped inside the installed `effect` package. | Pin at `155c50c`. 133 of the 134 `ai-docs` files import from the `"effect"` barrel, so state the `effect/<Module>` rule in the project's own instructions. |
@@ -42,7 +42,7 @@
 
 ## Infrastructure, security and databases
 
-| Repository / URL | License | What it brings | How to use with `agentic-kit` |
+| Repository / URL | License | What it brings | How to use with `coding-kit` |
 | --- | --- | --- | --- |
 | [trailofbits/skills](https://github.com/trailofbits/skills) | CC-BY-SA-4.0 | 100 skills, among them `agentic-actions-auditor`, `static-analysis` (Semgrep with metrics off, CodeQL, SARIF), `supply-chain-risk-auditor`, `sharp-edges` and `differential-review`. | Pin at `c8b8821` and use the security skills as they are: an edited copy must stay CC-BY-SA. Skip the plugins that add hooks or send diffs to other models. |
 | [hashicorp/agent-skills](https://github.com/hashicorp/agent-skills) | MPL-2.0 | Official Terraform and Packer skills: style guide, `terraform test`, refactoring modules, search and import. | Pin at `5e30fa5`; most of the style guide maps onto tflint rules. |
@@ -57,7 +57,7 @@
 
 ## Frontend, design and SEO
 
-| Repository / URL | License | What it brings | How to use with `agentic-kit` |
+| Repository / URL | License | What it brings | How to use with `coding-kit` |
 | --- | --- | --- | --- |
 | [emilkowalski/skills](https://github.com/emilkowalski/skills) | MIT | Motion and interaction skills with exact easing curves, duration ranges, spring settings, interruptibility and mobile web rules; Markdown only. | Install `animate`, `review-animations`, `interrupt-ui`, `animation-performance`, `fix-layout-shift` (made headless) and `mobile-native` at `8660ace`; move the checkable rules (`transition: all`, `ease-in`, `scale(0)`) into stylelint. |
 | [addyosmani/web-quality-skills](https://github.com/addyosmani/web-quality-skills) | MIT | Six measurement-first skills for Core Web Vitals, performance, SEO, accessibility and best practices. | Vendor at `afa8da9` after correcting large text to 18pt / 14pt bold in `accessibility/SKILL.md`; hold the thresholds with Lighthouse CI. |
@@ -71,7 +71,7 @@
 
 ## Docs, testing and mobile
 
-| Repository / URL | License | What it brings | How to use with `agentic-kit` |
+| Repository / URL | License | What it brings | How to use with `coding-kit` |
 | --- | --- | --- | --- |
 | [canonical/copilot-collections](https://github.com/canonical/copilot-collections) | Apache-2.0 | Skills that classify docs by Diátaxis and check that docs match the code. | Vendor `documentation-diataxis` and `documentation-verify` at `481cc93`. |
 | [currents-dev/playwright-best-practices-skill](https://github.com/currents-dev/playwright-best-practices-skill) | MIT | Playwright test design: locators, fixtures, flaky tests, CI. | Pin at `0b75b58`. It shows `networkidle` as a normal wait, which Playwright discourages; lint for it. |

@@ -14,13 +14,13 @@ import {
   base,
   browser,
   cli,
-  definePavedConfig,
+  defineCodingKitConfig,
   effect,
   effectPluginConfig,
   library,
   node,
   override,
-  pavedPlugin,
+  codingKitPlugin,
   plain,
   react,
   regexp,
@@ -82,8 +82,8 @@ describe("oxlint override()", () => {
   });
 });
 
-describe("oxlint layers and definePavedConfig()", () => {
-  it("configures base with all categories off, strict options, paved plugin, and test overrides", () => {
+describe("oxlint layers and defineCodingKitConfig()", () => {
+  it("configures base with all categories off, strict options, coding-kit plugin, and test overrides", () => {
     expect(base.categories).toEqual({
       correctness: "off",
       suspicious: "off",
@@ -101,45 +101,45 @@ describe("oxlint layers and definePavedConfig()", () => {
       reportUnusedDisableDirectives: "error",
     });
 
-    expect(base.jsPlugins).toEqual([pavedPlugin()]);
+    expect(base.jsPlugins).toEqual([codingKitPlugin()]);
 
     const rules = base.rules as Record<string, unknown>;
     expect(rules["eslint/no-debugger"]).toBe("error");
     expect(rules["eslint/curly"]).toBeUndefined();
-    expect(rules["paved/no-local-date-string"]).toBe("error");
-    expect(rules["paved/require-fetch-deadline"]).toBe("error");
-    expect(rules["paved/no-module-state"]).toBe("error");
-    expect(rules["paved/structured-logs"]).toBe("error");
-    expect(rules["paved/no-second-way"]).toBeUndefined();
-    expect(rules["paved/no-unfailable-test"]).toBeUndefined();
-    expect(rules["paved/no-real-time-wait-in-tests"]).toBeUndefined();
+    expect(rules["coding-kit/no-local-date-string"]).toBe("error");
+    expect(rules["coding-kit/require-fetch-deadline"]).toBe("error");
+    expect(rules["coding-kit/no-module-state"]).toBe("error");
+    expect(rules["coding-kit/structured-logs"]).toBe("error");
+    expect(rules["coding-kit/no-second-way"]).toBeUndefined();
+    expect(rules["coding-kit/no-unfailable-test"]).toBeUndefined();
+    expect(rules["coding-kit/no-real-time-wait-in-tests"]).toBeUndefined();
 
     const testOverride = base.overrides?.find((o) => JSON.stringify(o.files) === JSON.stringify(TEST_FILES));
     expect(testOverride).toBeDefined();
     const testRules = testOverride?.rules as Record<string, unknown>;
     expect(testRules["eslint/complexity"]).toBe("off");
     expect(testRules["eslint/no-script-url"]).toBe("off");
-    expect(testRules["paved/no-module-state"]).toBe("off");
-    expect(testRules["paved/structured-logs"]).toBe("off");
-    expect(testRules["paved/require-fetch-deadline"]).toBe("off");
-    expect(testRules["paved/no-unfailable-test"]).toBe("error");
-    expect(testRules["paved/no-real-time-wait-in-tests"]).toBe("error");
+    expect(testRules["coding-kit/no-module-state"]).toBe("off");
+    expect(testRules["coding-kit/structured-logs"]).toBe("off");
+    expect(testRules["coding-kit/require-fetch-deadline"]).toBe("off");
+    expect(testRules["coding-kit/no-unfailable-test"]).toBe("error");
+    expect(testRules["coding-kit/no-real-time-wait-in-tests"]).toBe("error");
   });
 
   it("composes node + effect + service layers by name or by preset reference identically", () => {
-    const byName = definePavedConfig({ layers: ["node", "effect", "service"] });
-    const byPreset = definePavedConfig({ layers: [node, effect, service] });
+    const byName = defineCodingKitConfig({ layers: ["node", "effect", "service"] });
+    const byPreset = defineCodingKitConfig({ layers: [node, effect, service] });
     expect(byName).toEqual(byPreset);
 
     const rules = byName.rules as Record<string, unknown>;
     expect(rules["node/no-path-concat"]).toBe("error");
     expect(rules["node/no-process-env"]).toBeUndefined();
     expect(rules["eslint/no-console"]).toBe("error");
-    expect(rules["paved/env-only-in-config"]).toBe("error");
-    expect(rules["paved/drizzle-write-needs-where"]).toBe("error");
-    expect(rules["paved/no-raw-sql-sinks"]).toBe("error");
-    expect(rules["paved/effect-pipe"]).toBe("error");
-    expect(rules["paved/effect-error-channel"]).toBe("error");
+    expect(rules["coding-kit/env-only-in-config"]).toBe("error");
+    expect(rules["coding-kit/drizzle-write-needs-where"]).toBe("error");
+    expect(rules["coding-kit/no-raw-sql-sinks"]).toBe("error");
+    expect(rules["coding-kit/effect-pipe"]).toBe("error");
+    expect(rules["coding-kit/effect-error-channel"]).toBe("error");
 
     const importsJson = JSON.stringify(rules["eslint/no-restricted-imports"]);
     expect(importsJson).toContain('"name":"neverthrow"');
@@ -151,13 +151,13 @@ describe("oxlint layers and definePavedConfig()", () => {
   });
 
   it("composes workers + plain + library with generated ignores and plain bans", () => {
-    const config = definePavedConfig({ layers: [workers, plain, library] });
+    const config = defineCodingKitConfig({ layers: [workers, plain, library] });
     const rules = config.rules as Record<string, unknown>;
 
     expect(config.ignorePatterns).toContain("worker-configuration.d.ts");
     expect(rules["eslint/no-console"]).toBe("error");
     expect(rules["node/no-process-env"]).toBeUndefined();
-    expect(rules["paved/env-only-in-config"]).toBe("error");
+    expect(rules["coding-kit/env-only-in-config"]).toBe("error");
 
     const importsJson = JSON.stringify(rules["eslint/no-restricted-imports"]);
     expect(importsJson).toContain('"name":"effect"');
@@ -166,7 +166,7 @@ describe("oxlint layers and definePavedConfig()", () => {
   });
 
   it("composes browser + react + tanstackStart + webApp + regexp layers cleanly", () => {
-    const config = definePavedConfig({
+    const config = defineCodingKitConfig({
       layers: [browser, react, tanstackStart, webApp, regexp],
       ignorePatterns: ["dist/**"],
       overrides: [
@@ -180,14 +180,14 @@ describe("oxlint layers and definePavedConfig()", () => {
 
     expect(config.plugins).toContain("react");
     expect(config.plugins).toContain("jsx-a11y");
-    expect(config.jsPlugins).toContain("paved/plugin");
+    expect(config.jsPlugins).toContain("coding-kit/plugin");
     expect(config.jsPlugins).toContain("eslint-plugin-regexp");
     expect(config.ignorePatterns).toContain("src/routeTree.gen.ts");
     expect(config.ignorePatterns).toContain("dist/**");
 
     const rules = config.rules as Record<string, unknown>;
-    expect(rules["paved/react-effect-discipline"]).toBe("error");
-    expect(rules["paved/no-zoom-lock"]).toBe("error");
+    expect(rules["coding-kit/react-effect-discipline"]).toBe("error");
+    expect(rules["coding-kit/no-zoom-lock"]).toBe("error");
     expect(rules["regexp/no-super-linear-backtracking"]).toBe("error");
     expect(rules["regexp/no-super-linear-move"]).toBe("error");
 
@@ -201,7 +201,7 @@ describe("oxlint layers and definePavedConfig()", () => {
   });
 
   it("exports cli preset without breaking composition", () => {
-    const config = definePavedConfig({ layers: [node, plain, cli] });
+    const config = defineCodingKitConfig({ layers: [node, plain, cli] });
     const rules = config.rules as Record<string, unknown>;
     expect(rules["eslint/no-console"]).toBeUndefined();
     expect(rules["node/no-path-concat"]).toBe("error");
@@ -379,7 +379,7 @@ describe("src/tsconfig presets", () => {
 
   it("resolves local-time.d.ts and composes layers cleanly under tsrs", () => {
     const tsrsBin = path.resolve(import.meta.dirname, "../node_modules/.bin/tsrs");
-    const tmp = fs.mkdtempSync(path.join(os.tmpdir(), "paved-tsconfig-test-"));
+    const tmp = fs.mkdtempSync(path.join(os.tmpdir(), "coding-kit-tsconfig-test-"));
     try {
       fs.mkdirSync(path.join(tmp, "src"));
       fs.writeFileSync(path.join(tmp, "worker-configuration.d.ts"), "declare const BINDING: string;\n");

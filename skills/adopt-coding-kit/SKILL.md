@@ -1,23 +1,23 @@
 ---
-name: adopt-paved
-description: Step-by-step workflow to adopt paved in a TypeScript, HTML/CSS, or Go repository (npm package extends, vendored Oxlint rules, Go profiles and kit-vet, verify scripts, and git hooks). Use when onboarding a new or existing repo onto paved tooling.
+name: adopt-coding-kit
+description: Step-by-step workflow to adopt coding-kit in a TypeScript, HTML/CSS, or Go repository (npm package extends, vendored Oxlint rules, Go profiles and kit-vet, verify scripts, and git hooks). Use when onboarding a new or existing repo onto coding-kit tooling.
 license: MIT
 ---
 
-# Adopt `paved`
+# Adopt `coding-kit`
 
-Adopt `paved` through each ecosystem's native tooling rather than a monolithic wrapper. Pick the path that matches the repository and prove every layer catches a deliberate defect before finishing.
+Adopt `coding-kit` through each ecosystem's native tooling rather than a monolithic wrapper. Pick the path that matches the repository and prove every layer catches a deliberate defect before finishing.
 
 ## 1. TypeScript, HTML, and CSS
 
 Choose either the composable npm package (recommended for full stacks and monorepos) or direct rule vendoring (recommended when adopting only a few AST checks).
 
-### Path A: Install `paved` and compose layers
+### Path A: Install `coding-kit` and compose layers
 
 1. Install the core peers (pin exact versions; honor your `pnpm-workspace.yaml` release-age policy):
 
    ```sh
-   pnpm add -D paved oxlint oxfmt tsrs
+   pnpm add -D coding-kit oxlint oxfmt tsrs
    ```
 
    Add optional peers only for layers you use:
@@ -30,14 +30,14 @@ Choose either the composable npm package (recommended for full stacks and monore
 
    ```ts
    import { defineConfig } from "oxlint";
-   import { base, node, override, plain, service } from "paved/oxlint";
+   import { base, node, override, plain, service } from "coding-kit";
 
    export default defineConfig({
      extends: [base, node, plain, service],
      overrides: [
        override({
          files: ["src/config.ts"],
-         rules: { "paved/env-only-in-config": "off" },
+         rules: { "coding-kit/env-only-in-config": "off" },
          reason: "Single startup module parses and validates environment variables.",
        }),
      ],
@@ -47,20 +47,20 @@ Choose either the composable npm package (recommended for full stacks and monore
    In monorepos, give each workspace package its own `oxlint.config.ts` instead of flattening rules into one root config.
 
 3. Wire companion configs only for tools installed in step 1:
-   - `oxfmt.config.ts`: `import { oxfmtConfig } from "paved/oxfmt"; export default oxfmtConfig();`
-   - `tsconfig.json`: `"extends": ["paved/tsconfig/base.json", "paved/tsconfig/node.json"]` (swap `node.json` for `workers.json`, `browser.json`, `react.json`, `tanstack-start.json`, or `library.json`)
-   - Optional: `stylelint.config.mjs` (`paved/stylelint`), `.htmlvalidate.mjs` (`paved/html-validate`), `knip.config.ts` (`paved/knip`).
+   - `oxfmt.config.ts`: `import { oxfmtConfig } from "coding-kit"; export default oxfmtConfig();`
+   - `tsconfig.json`: `"extends": ["coding-kit/tsconfig/base.json", "coding-kit/tsconfig/node.json"]` (swap `node.json` for `workers.json`, `browser.json`, `react.json`, `tanstack-start.json`, or `library.json`)
+   - Optional: `stylelint.config.mjs` (`stylelintConfig`), `.htmlvalidate.mjs` (`htmlValidateConfig`), `knip.config.ts` (`knipConfig`) — all imported directly from `"coding-kit"`.
 
 ### Path B: Vendor individual Oxlint rules
 
 When a repository already has its own linter config and only wants specific checks:
 
-1. Copy the desired self-contained rule files from `packages/paved/src/plugin/rules/` (for example `require-fetch-deadline.ts`, `no-plain-secret-compare.ts`, `drizzle-write-needs-where.ts`) into a local directory such as `tools/oxlint-rules/`.
+1. Copy the desired self-contained rule files from `packages/coding-kit/src/plugin/rules/` (for example `require-fetch-deadline.ts`, `no-plain-secret-compare.ts`, `drizzle-write-needs-where.ts`) into a local directory such as `tools/oxlint-rules/`.
 2. Register them as a local JS plugin in `oxlint.config.ts` and add a positive + negative fixture test for each vendored rule.
 
 ### Incremental rollout in legacy TypeScript repos
 
-- Enable `paved` package-by-package in monorepos, starting with new packages.
+- Enable `coding-kit` package-by-package in monorepos, starting with new packages.
 - Narrow any temporary exceptions with `override({ files, rules, reason })` naming a cleanup condition, never with broad `disable` comments across source files.
 
 ## 2. Go repositories
@@ -72,7 +72,7 @@ When a repository already has its own linter config and only wants specific chec
 2. Pin `kit-vet` and `deadcode` as Go tools in `go.mod` using explicit versions or commits:
 
    ```sh
-   go get -tool github.com/WolfieLeader/agentic-kit/kits/go/analyzers/cmd/kit-vet@<tag-or-commit-sha>
+   go get -tool github.com/WolfieLeader/coding-kit/kits/go/analyzers/cmd/kit-vet@<tag-or-commit-sha>
    go get -tool golang.org/x/tools/cmd/deadcode@v0.54.0
    ```
 

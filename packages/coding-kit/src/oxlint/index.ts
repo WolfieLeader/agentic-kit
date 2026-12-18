@@ -10,8 +10,8 @@ import type {
   DecisionLayerName,
   OxlintPluginKey,
   OverrideInput,
-  PavedConfigOptions,
-  PavedLayerName,
+  CodingKitConfigOptions,
+  CodingKitLayerName,
   PickSpec,
   RuleDecision,
 } from "./types.ts";
@@ -32,8 +32,8 @@ export type {
   LayerSpec,
   OverrideInput,
   OxlintPluginKey,
-  PavedConfigOptions,
-  PavedLayerName,
+  CodingKitConfigOptions,
+  CodingKitLayerName,
   PendingPluginDecision,
   PickSpec,
   PluginRuleDecisions,
@@ -57,39 +57,42 @@ const ALL_CATEGORIES_OFF: RuleCategories = {
   nursery: "off",
 };
 
-const DEFAULT_PLUGIN_SPECIFIER = "paved/plugin";
+const DEFAULT_PLUGIN_SPECIFIER = "coding-kit/plugin";
 const REGEXP_PLUGIN_SPECIFIER = "eslint-plugin-regexp";
 
 const RULE_IMPORTS = "eslint/no-restricted-imports";
 const RULE_GLOBALS = "eslint/no-restricted-globals";
 const RULE_PROPERTIES = "eslint/no-restricted-properties";
 
-const PAVED_BASE_ALWAYS_RULES: readonly string[] = [
-  "paved/no-local-date-string",
-  "paved/no-plain-secret-compare",
-  "paved/no-dynamic-regexp",
-  "paved/safe-redirect",
-  "paved/require-catch-binding",
-  "paved/no-junk-drawer-folders",
+const KIT_BASE_ALWAYS_RULES: readonly string[] = [
+  "coding-kit/no-local-date-string",
+  "coding-kit/no-plain-secret-compare",
+  "coding-kit/no-dynamic-regexp",
+  "coding-kit/safe-redirect",
+  "coding-kit/require-catch-binding",
+  "coding-kit/no-junk-drawer-folders",
 ];
 
-const PAVED_BASE_PROD_ONLY_RULES: readonly string[] = [
-  "paved/require-fetch-deadline",
-  "paved/no-module-state",
-  "paved/structured-logs",
+const KIT_BASE_PROD_ONLY_RULES: readonly string[] = [
+  "coding-kit/require-fetch-deadline",
+  "coding-kit/no-module-state",
+  "coding-kit/structured-logs",
 ];
 
-const PAVED_BASE_TEST_ONLY_RULES: readonly string[] = ["paved/no-unfailable-test", "paved/no-real-time-wait-in-tests"];
-
-const PAVED_BACKEND_RULES: readonly string[] = [
-  "paved/env-only-in-config",
-  "paved/drizzle-write-needs-where",
-  "paved/no-raw-sql-sinks",
+const KIT_BASE_TEST_ONLY_RULES: readonly string[] = [
+  "coding-kit/no-unfailable-test",
+  "coding-kit/no-real-time-wait-in-tests",
 ];
 
-const PAVED_EFFECT_RULES: readonly string[] = ["paved/effect-pipe", "paved/effect-error-channel"];
+const KIT_BACKEND_RULES: readonly string[] = [
+  "coding-kit/env-only-in-config",
+  "coding-kit/drizzle-write-needs-where",
+  "coding-kit/no-raw-sql-sinks",
+];
 
-const PAVED_REACT_RULES: readonly string[] = ["paved/react-effect-discipline", "paved/no-zoom-lock"];
+const KIT_EFFECT_RULES: readonly string[] = ["coding-kit/effect-pipe", "coding-kit/effect-error-channel"];
+
+const KIT_REACT_RULES: readonly string[] = ["coding-kit/react-effect-discipline", "coding-kit/no-zoom-lock"];
 
 const REGEXP_RULES: readonly string[] = [
   "regexp/no-super-linear-backtracking",
@@ -253,67 +256,67 @@ function decisionRuleValue(decision: RuleDecision): unknown {
   return tuple;
 }
 
-function normalizeDecisionLayer(layer: PavedLayerName | DecisionLayerName): DecisionLayerName | undefined {
+function normalizeDecisionLayer(layer: CodingKitLayerName | DecisionLayerName): DecisionLayerName | undefined {
   if (layer === "tanstackStart") return "tanstack-start";
   if (layer === "webApp") return "web-app";
   if (layer === "regexp") return undefined;
   return layer;
 }
 
-function normalizePavedLayer(layer: PavedLayerName | DecisionLayerName): PavedLayerName {
+function normalizeKitLayer(layer: CodingKitLayerName | DecisionLayerName): CodingKitLayerName {
   if (layer === "tanstack-start") return "tanstackStart";
   if (layer === "web-app") return "webApp";
   return layer;
 }
 
-function addPavedRulesForLayers(
-  layers: ReadonlySet<PavedLayerName>,
+function addKitRulesForLayers(
+  layers: ReadonlySet<CodingKitLayerName>,
   rules: Record<string, unknown>,
   prodOnlyRules: Set<string>,
   testOnlyRules: Set<string>,
 ): boolean {
-  let usesPaved = false;
+  let usesKit = false;
 
   if (layers.has("base")) {
-    usesPaved = true;
-    for (const name of PAVED_BASE_ALWAYS_RULES) {
+    usesKit = true;
+    for (const name of KIT_BASE_ALWAYS_RULES) {
       rules[name] = "error";
     }
-    for (const name of PAVED_BASE_PROD_ONLY_RULES) {
+    for (const name of KIT_BASE_PROD_ONLY_RULES) {
       rules[name] = "error";
       prodOnlyRules.add(name);
     }
-    for (const name of PAVED_BASE_TEST_ONLY_RULES) {
+    for (const name of KIT_BASE_TEST_ONLY_RULES) {
       testOnlyRules.add(name);
     }
   }
 
   if (layers.has("service") || layers.has("node") || layers.has("workers")) {
-    usesPaved = true;
-    for (const name of PAVED_BACKEND_RULES) {
+    usesKit = true;
+    for (const name of KIT_BACKEND_RULES) {
       rules[name] = "error";
     }
   }
 
   if (layers.has("effect")) {
-    usesPaved = true;
-    for (const name of PAVED_EFFECT_RULES) {
+    usesKit = true;
+    for (const name of KIT_EFFECT_RULES) {
       rules[name] = "error";
     }
   }
 
   if (layers.has("react")) {
-    usesPaved = true;
-    for (const name of PAVED_REACT_RULES) {
+    usesKit = true;
+    for (const name of KIT_REACT_RULES) {
       rules[name] = "error";
     }
   }
 
-  return usesPaved;
+  return usesKit;
 }
 
 function buildConfigForLayers(
-  pavedLayers: readonly PavedLayerName[],
+  kitLayers: readonly CodingKitLayerName[],
   options: {
     readonly isBaseIncluded: boolean;
     readonly pluginSpecifier?: string;
@@ -324,9 +327,9 @@ function buildConfigForLayers(
     readonly extraRules?: DummyRuleMap;
   },
 ): OxlintConfig {
-  const pavedSet = new Set<PavedLayerName>(pavedLayers);
+  const layerSet = new Set<CodingKitLayerName>(kitLayers);
   const decisionLayers: DecisionLayerName[] = [];
-  for (const layer of pavedSet) {
+  for (const layer of layerSet) {
     const decisionLayer = normalizeDecisionLayer(layer);
     if (decisionLayer !== undefined) {
       decisionLayers.push(decisionLayer);
@@ -357,7 +360,7 @@ function buildConfigForLayers(
     }
   }
 
-  const style: "effect" | "plain" | "" = pavedSet.has("effect") ? "effect" : pavedSet.has("plain") ? "plain" : "";
+  const style: "effect" | "plain" | "" = layerSet.has("effect") ? "effect" : layerSet.has("plain") ? "plain" : "";
 
   const bans = collectBans(decisionLayers, style, options.isBaseIncluded);
   const hasImportBans = bans.some((b) => b.import !== undefined);
@@ -386,12 +389,12 @@ function buildConfigForLayers(
     jsPlugins.push(entry);
   };
 
-  const usesPaved = addPavedRulesForLayers(pavedSet, rules, prodOnlyRules, testOnlyRules);
-  if (usesPaved) {
-    addJsPlugin(pavedPlugin(options.pluginSpecifier));
+  const usesKit = addKitRulesForLayers(layerSet, rules, prodOnlyRules, testOnlyRules);
+  if (usesKit) {
+    addJsPlugin(codingKitPlugin(options.pluginSpecifier));
   }
 
-  if (pavedSet.has("regexp")) {
+  if (layerSet.has("regexp")) {
     addJsPlugin(REGEXP_PLUGIN_SPECIFIER);
     for (const ruleName of REGEXP_RULES) {
       rules[ruleName] = "error";
@@ -474,7 +477,7 @@ function buildConfigForLayers(
   return config;
 }
 
-export function pavedPlugin(specifier: string = DEFAULT_PLUGIN_SPECIFIER): ExternalPluginEntry {
+export function codingKitPlugin(specifier: string = DEFAULT_PLUGIN_SPECIFIER): ExternalPluginEntry {
   return specifier;
 }
 
@@ -482,11 +485,11 @@ export function override(input: OverrideInput): OxlintOverride {
   const trimmedReason = typeof input.reason === "string" ? input.reason.trim() : "";
   if (trimmedReason.length < 10) {
     throw new Error(
-      `paved override() requires a reason of at least 10 non-whitespace characters (got ${String(trimmedReason.length)}). Explain why these files need an exception.`,
+      `coding-kit override() requires a reason of at least 10 non-whitespace characters (got ${String(trimmedReason.length)}). Explain why these files need an exception.`,
     );
   }
   if (input.files.length === 0) {
-    throw new Error("paved override() requires at least one file glob pattern in `files`.");
+    throw new Error("coding-kit override() requires at least one file glob pattern in `files`.");
   }
 
   const result: OxlintOverride = {
@@ -515,7 +518,7 @@ export const library: OxlintConfig = buildConfigForLayers(["library"], { isBaseI
 export const cli: OxlintConfig = buildConfigForLayers(["cli"], { isBaseIncluded: false });
 export const regexp: OxlintConfig = buildConfigForLayers(["regexp"], { isBaseIncluded: false });
 
-const PRESET_TO_LAYER = new WeakMap<OxlintConfig, PavedLayerName>([
+const PRESET_TO_LAYER = new WeakMap<OxlintConfig, CodingKitLayerName>([
   [base, "base"],
   [node, "node"],
   [workers, "workers"],
@@ -531,17 +534,17 @@ const PRESET_TO_LAYER = new WeakMap<OxlintConfig, PavedLayerName>([
   [regexp, "regexp"],
 ]);
 
-export function definePavedConfig(options: PavedConfigOptions = {}): OxlintConfig {
-  const pavedLayers: PavedLayerName[] = ["base"];
+export function defineCodingKitConfig(options: CodingKitConfigOptions = {}): OxlintConfig {
+  const kitLayers: CodingKitLayerName[] = ["base"];
   const customConfigs: OxlintConfig[] = [];
 
   for (const item of options.layers ?? []) {
     if (typeof item === "string") {
-      pavedLayers.push(normalizePavedLayer(item));
+      kitLayers.push(normalizeKitLayer(item));
     } else {
       const knownLayer = PRESET_TO_LAYER.get(item);
       if (knownLayer !== undefined) {
-        pavedLayers.push(knownLayer);
+        kitLayers.push(knownLayer);
       } else {
         customConfigs.push(item);
       }
@@ -598,11 +601,11 @@ export function definePavedConfig(options: PavedConfigOptions = {}): OxlintConfi
     extraRules: mergedExtraRules as DummyRuleMap,
   };
   if (options.pluginSpecifier !== undefined) {
-    return buildConfigForLayers(pavedLayers, {
+    return buildConfigForLayers(kitLayers, {
       ...buildOpts,
       pluginSpecifier: options.pluginSpecifier,
     });
   }
 
-  return buildConfigForLayers(pavedLayers, buildOpts);
+  return buildConfigForLayers(kitLayers, buildOpts);
 }

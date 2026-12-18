@@ -1,7 +1,7 @@
 import { RuleTester } from "oxlint/plugins-dev";
 import { describe, expect, it } from "vitest";
 
-import pavedPlugin, { pavedRules } from "../../src/plugin/index.ts";
+import codingKitPlugin, { codingKitRules } from "../../src/plugin/index.ts";
 
 RuleTester.describe = describe;
 RuleTester.it = it;
@@ -22,13 +22,13 @@ const tsxTester = new RuleTester({
   },
 });
 
-describe("pavedPlugin metadata", () => {
-  it("exports plugin name 'paved' and all 18 rules with docs and messages", () => {
-    expect(pavedPlugin.meta.name).toBe("paved");
-    expect(Object.keys(pavedPlugin.rules)).toHaveLength(18);
-    expect(pavedPlugin.rules).toBe(pavedRules);
+describe("codingKitPlugin metadata", () => {
+  it("exports plugin name 'coding-kit' and all 18 rules with docs and messages", () => {
+    expect(codingKitPlugin.meta.name).toBe("coding-kit");
+    expect(Object.keys(codingKitPlugin.rules)).toHaveLength(18);
+    expect(codingKitPlugin.rules).toBe(codingKitRules);
 
-    for (const [name, rule] of Object.entries(pavedPlugin.rules)) {
+    for (const [name, rule] of Object.entries(codingKitPlugin.rules)) {
       expect(rule.meta.docs.description.length, `${name} docs.description`).toBeGreaterThan(10);
       expect(Object.keys(rule.meta.messages).length, `${name} messages`).toBeGreaterThan(0);
     }
@@ -36,9 +36,9 @@ describe("pavedPlugin metadata", () => {
 });
 
 function getRule(name: string) {
-  const rule = pavedPlugin.rules[name];
+  const rule = codingKitPlugin.rules[name];
   if (rule === undefined) {
-    throw new Error(`Missing rule '${name}' in pavedPlugin`);
+    throw new Error(`Missing rule '${name}' in codingKitPlugin`);
   }
   return rule as unknown as Parameters<RuleTester["run"]>[1];
 }

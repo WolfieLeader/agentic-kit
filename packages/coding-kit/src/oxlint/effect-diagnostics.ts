@@ -2,7 +2,7 @@ import type {
   DecisionLayerName,
   EffectDiagnosticDecision,
   EffectLanguageServicePluginConfig,
-  PavedLayerName,
+  CodingKitLayerName,
 } from "./types.ts";
 
 export const effectDiagnostics: Readonly<Record<string, EffectDiagnosticDecision>> = {
@@ -529,7 +529,7 @@ export const effectDiagnostics: Readonly<Record<string, EffectDiagnosticDecision
   },
 };
 
-function normalizeLayer(layer: PavedLayerName | DecisionLayerName): DecisionLayerName | undefined {
+function normalizeLayer(layer: CodingKitLayerName | DecisionLayerName): DecisionLayerName | undefined {
   if (layer === "tanstackStart") return "tanstack-start";
   if (layer === "webApp") return "web-app";
   if (layer === "regexp") return undefined;
@@ -537,7 +537,7 @@ function normalizeLayer(layer: PavedLayerName | DecisionLayerName): DecisionLaye
 }
 
 export function effectPluginConfig(
-  layers: readonly (PavedLayerName | DecisionLayerName)[] = ["effect"],
+  layers: readonly (CodingKitLayerName | DecisionLayerName)[] = ["effect"],
 ): EffectLanguageServicePluginConfig {
   const active = new Set<DecisionLayerName>();
   for (const layer of layers) {

@@ -1,4 +1,4 @@
-module github.com/WolfieLeader/agentic-kit/kits/go/analyzers
+module github.com/WolfieLeader/coding-kit/kits/go/analyzers
 
 go 1.27.5
 

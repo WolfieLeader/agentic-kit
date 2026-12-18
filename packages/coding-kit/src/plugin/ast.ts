@@ -106,9 +106,9 @@ export interface RuleModule {
   create(context: RuleContext): RuleVisitor;
 }
 
-export interface PavedPlugin {
+export interface CodingKitPlugin {
   readonly meta: {
-    readonly name: "paved";
+    readonly name: "coding-kit";
   };
   readonly rules: Readonly<Record<string, RuleModule>>;
 }

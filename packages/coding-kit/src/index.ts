@@ -2,7 +2,7 @@ export {
   base,
   browser,
   cli,
-  definePavedConfig,
+  defineCodingKitConfig,
   effect,
   effectDiagnostics,
   effectPluginConfig,
@@ -10,7 +10,7 @@ export {
   node,
   override,
   oxlintDecisions,
-  pavedPlugin as pavedPluginEntry,
+  codingKitPlugin as codingKitPluginEntry,
   pendingOxlintPlugins,
   picks,
   plain,
@@ -32,8 +32,8 @@ export type {
   LayerSpec,
   OverrideInput,
   OxlintPluginKey,
-  PavedConfigOptions,
-  PavedLayerName,
+  CodingKitConfigOptions,
+  CodingKitLayerName,
   PickSpec,
   RuleDecision,
 } from "./oxlint/index.ts";
@@ -53,5 +53,5 @@ export type {
   HtmlValidateRuleDecision,
 } from "./html-validate/index.ts";
 export { defaultKnipConfig, knipConfig } from "./knip/index.ts";
-export { pavedPlugin, pavedRules } from "./plugin/index.ts";
-export type { PavedPlugin, RuleModule } from "./plugin/index.ts";
+export { codingKitPlugin, codingKitRules } from "./plugin/index.ts";
+export type { CodingKitPlugin, RuleModule } from "./plugin/index.ts";

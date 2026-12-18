@@ -41,7 +41,7 @@ export function htmlValidateConfig(options: HtmlValidateConfigOptions = {}): Htm
     const trimmedReason = exception.reason.trim();
     if (trimmedReason.length < 10) {
       throw new Error(
-        `paved htmlValidateConfig() exception for "${exception.rule}" requires a reason of at least 10 non-whitespace characters (got ${String(trimmedReason.length)}).`,
+        `coding-kit htmlValidateConfig() exception for "${exception.rule}" requires a reason of at least 10 non-whitespace characters (got ${String(trimmedReason.length)}).`,
       );
     }
     rules[exception.rule] = "off";

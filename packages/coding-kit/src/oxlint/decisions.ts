@@ -1340,7 +1340,7 @@ export const oxlintDecisions: AllOxlintDecisions = {
       why: '`dirname + "/file"` breaks on Windows and on a trailing slash; `path.join(import.meta.dirname, "file")` does not.',
     },
     "no-process-env": {
-      off: "Superseded by paved/env-only-in-config, which covers process.env, Bun.env, Deno.env, and import.meta.env with one owner per finding.",
+      off: "Superseded by coding-kit/env-only-in-config, which covers process.env, Bun.env, Deno.env, and import.meta.env with one owner per finding.",
     },
     "no-sync": {
       off: "A command-line tool and a service's start-up read files synchronously on purpose; the rule cannot tell them from a request path.",

@@ -22,7 +22,7 @@ import (
 	"slices"
 	"strings"
 
-	kubernetes "github.com/WolfieLeader/agentic-kit/kits/kubernetes"
+	kubernetes "github.com/WolfieLeader/coding-kit/kits/kubernetes"
 )
 
 func main() {

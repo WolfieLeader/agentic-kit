@@ -8,7 +8,7 @@ Every skill in this directory is validated by `node scripts/check-skills.ts` for
 
 | Skill | Purpose | When to trigger |
 | --- | --- | --- |
-| [`adopt-paved`](adopt-paved/SKILL.md) | Onboard a TypeScript/HTML/CSS or Go repo onto `paved`, `kit-vet`, `verify.ts`, and `.githooks/` | Setting up a new repo or migrating an existing one onto `paved` |
+| [`adopt-coding-kit`](adopt-coding-kit/SKILL.md) | Onboard a TypeScript/HTML/CSS or Go repo onto `coding-kit`, `kit-vet`, `verify.ts`, and `.githooks/` | Setting up a new repo or migrating an existing one onto `coding-kit` |
 | [`add-check`](add-check/SKILL.md) | Turn a bug fix or recurring review finding into the strongest mechanical check on the inverted pyramid | After fixing a repeatable bug or seeing the same review comment twice |
 | [`codebase-design`](codebase-design/SKILL.md) | Deep modules, design-it-twice comparisons, forward-only layers, eliminating junk drawers | Designing new modules, APIs, or structural refactors |
 | [`grilling`](grilling/SKILL.md) | Pre-implementation design interview settling scope, invariants, failure modes, and proof of done | Before large, multi-file, security-sensitive, or ambiguous changes |
@@ -23,7 +23,7 @@ Pin skills to a full 40-character commit SHA and disable installer telemetry:
 ### Using `npx skills` (`vercel-labs/skills`)
 
 ```sh
-DISABLE_TELEMETRY=1 npx skills add WolfieLeader/paved
+DISABLE_TELEMETRY=1 npx skills add WolfieLeader/coding-kit
 ```
 
 Commit the generated `skills-lock.json` so every skill is locked to a commit and content hash.
@@ -31,7 +31,7 @@ Commit the generated `skills-lock.json` so every skill is locked to a commit and
 ### Using `gh skill install`
 
 ```sh
-gh skill install WolfieLeader/paved --pin <40-char-commit-sha>
+gh skill install WolfieLeader/coding-kit --pin <40-char-commit-sha>
 ```
 
 ### Validating locally

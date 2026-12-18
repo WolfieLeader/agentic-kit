@@ -6,7 +6,7 @@ import { fileURLToPath } from "node:url";
 
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 
-import { pavedRules } from "../../src/plugin/index.ts";
+import { codingKitRules } from "../../src/plugin/index.ts";
 
 interface OxlintDiagnostic {
   readonly code: string;
@@ -43,17 +43,17 @@ function runOxlint(configPath: string, targetFile: string): OxlintJsonOutput {
   }
 }
 
-describe("oxlint CLI integration with paved JS plugin", () => {
+describe("oxlint CLI integration with coding-kit JS plugin", () => {
   let tempDir: string;
   let configPath: string;
 
   beforeAll(() => {
-    tempDir = mkdtempSync(join(tmpdir(), "paved-plugin-e2e-"));
+    tempDir = mkdtempSync(join(tmpdir(), "coding-kit-plugin-e2e-"));
     configPath = join(tempDir, ".oxlintrc.json");
 
     const rules: Record<string, "error"> = {};
-    for (const ruleName of Object.keys(pavedRules)) {
-      rules[`paved/${ruleName}`] = "error";
+    for (const ruleName of Object.keys(codingKitRules)) {
+      rules[`coding-kit/${ruleName}`] = "error";
     }
 
     writeFileSync(
@@ -77,7 +77,7 @@ describe("oxlint CLI integration with paved JS plugin", () => {
     }
   });
 
-  it("loads paved plugin in real oxlint and flags all 18 rules with exact IDs", () => {
+  it("loads coding-kit plugin in real oxlint and flags all 18 rules with exact IDs", () => {
     const badFile = join(tempDir, "violations.tsx");
     writeFileSync(
       badFile,
@@ -113,9 +113,9 @@ describe("oxlint CLI integration with paved JS plugin", () => {
     const result = runOxlint(configPath, badFile);
     const reportedCodes = new Set(result.diagnostics.map((d) => d.code));
 
-    for (const ruleName of Object.keys(pavedRules)) {
+    for (const ruleName of Object.keys(codingKitRules)) {
       expect(
-        reportedCodes.has(`paved(${ruleName})`) || reportedCodes.has(`paved/${ruleName}`),
+        reportedCodes.has(`coding-kit(${ruleName})`) || reportedCodes.has(`coding-kit/${ruleName}`),
         `Expected rule ${ruleName} in ${[...reportedCodes].join(", ")}`,
       ).toBe(true);
     }

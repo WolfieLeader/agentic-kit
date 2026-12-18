@@ -5,7 +5,7 @@ import (
 
 	"golang.org/x/tools/go/analysis/analysistest"
 
-	"github.com/WolfieLeader/agentic-kit/kits/go/analyzers/protojson"
+	"github.com/WolfieLeader/coding-kit/kits/go/analyzers/protojson"
 )
 
 func TestAnalyzer(t *testing.T) {

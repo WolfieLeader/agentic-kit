@@ -14,7 +14,7 @@ import (
 	"os"
 	"path"
 
-	kit "github.com/WolfieLeader/agentic-kit/kits/go"
+	kit "github.com/WolfieLeader/coding-kit/kits/go"
 )
 
 func main() {

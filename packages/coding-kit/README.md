@@ -1,0 +1,256 @@
+<div align="center">
+<img src="https://raw.githubusercontent.com/WolfieLeader/coding-kit/main/assets/coding-kit-banner.svg" align="center" alt="coding-kit banner" />
+
+<h1 align="center">coding-kit</h1>
+
+<p align="center">
+  Opinionated, composable lint, format, typecheck, and custom Oxlint plugin configs<br/>
+  for TypeScript, HTML, and CSS — built for humans and coding agents.
+</p>
+
+<a href="https://opensource.org/licenses/MIT" rel="nofollow"><img src="https://img.shields.io/github/license/WolfieLeader/coding-kit?color=DC343B" alt="License"></a>
+<a href="https://www.npmjs.com/package/coding-kit" rel="nofollow"><img src="https://img.shields.io/npm/v/coding-kit?color=0078D4" alt="npm version"></a>
+<a href="https://www.npmjs.com/package/coding-kit" rel="nofollow"><img src="https://img.shields.io/npm/dt/coding-kit.svg?color=03C03C" alt="npm downloads"></a>
+<a href="https://github.com/WolfieLeader/coding-kit" rel="nofollow"><img src="https://img.shields.io/github/stars/WolfieLeader/coding-kit" alt="stars"></a>
+
+</div>
+
+## Highlights ✨
+
+- **Zero runtime dependencies** — pure ESM presets and dependency-free AST rules (~77 kB packed)
+- **One root import** — import every config helper directly from `"coding-kit"`; only `"coding-kit/plugin"` and `"coding-kit/tsconfig/*"` exist as tool-resolved subpaths
+- **100% explicit rule coverage** — completeness-tested against 889 Oxlint rules, 158 `@effect/tsgo` diagnostics, 154 Stylelint rules, 101 `html-validate` rules, and 16 `eslint-plugin-regexp` rules
+- **18 custom Oxlint AST rules** — catches timezone-less dates, missing `fetch` timeouts, plain secret comparisons, dynamic regexes, unguarded Drizzle writes, raw SQL sinks, module state leaks, and more
+- **Reason-enforced exceptions** — `override({ files, rules, reason })` throws at config load if `reason` is missing or shorter than 10 characters
+- **Composable monorepo layers** — mix runtimes (`node`, `workers`, `browser`), UI (`react`, `tanstackStart`), styles (`effect`, `plain`), and roles (`service`, `webApp`, `library`, `cli`) per package
+- **Peer version ranges** — never locks you to exact upstream patch releases; install only the optional tools you actually use
+- **Vendor-friendly** — every custom rule in `src/plugin/rules/` is self-contained if you prefer copying individual rules directly into your repo
+
+## Installation 📦
+
+Requires Node.js 26 or later (ESM-only). Install the core peers alongside `coding-kit`:
+
+```bash
+pnpm add -D coding-kit oxlint oxfmt tsrs
+# or
+npm install -D coding-kit oxlint oxfmt tsrs
+```
+
+Add optional peers only for the layers you use:
+
+| Layer | Optional peer packages |
+| --- | --- |
+| **HTML & CSS** | `stylelint`, `stylelint-plugin-use-baseline`, `html-validate` |
+| **ReDoS-safe regexes** | `eslint-plugin-regexp` |
+| **Dead code** | `knip` |
+| **Effect** | `effect`, `@effect/tsgo` |
+
+## Quick Start 🚀
+
+### `oxlint.config.ts`
+
+```typescript
+import { defineConfig } from "oxlint";
+import { base, effect, override, service, workers } from "coding-kit";
+
+export default defineConfig({
+  extends: [base, workers, effect, service],
+  overrides: [
+    override({
+      files: ["src/config.ts"],
+      rules: { "coding-kit/env-only-in-config": "off" },
+      reason: "The single configuration module reads environment variables at startup.",
+    }),
+  ],
+});
+```
+
+Or use `defineCodingKitConfig()` to compose layers, rules, ignore patterns, and overrides in one call:
+
+```typescript
+import { defineCodingKitConfig, override } from "coding-kit";
+
+export default defineCodingKitConfig({
+  layers: ["node", "plain", "service", "regexp"],
+  ignorePatterns: ["dist/**"],
+  overrides: [
+    override({
+      files: ["src/config.ts"],
+      rules: { "coding-kit/env-only-in-config": "off" },
+      reason: "Central startup module validates environment variables.",
+    }),
+  ],
+});
+```
+
+### `tsconfig.json`
+
+```json
+{
+  "extends": ["coding-kit/tsconfig/base.json", "coding-kit/tsconfig/node.json"]
+}
+```
+
+### `oxfmt.config.ts`
+
+```typescript
+import { oxfmtConfig } from "coding-kit";
+
+export default oxfmtConfig({
+  tailwindStylesheet: "src/app.css",
+});
+```
+
+## Imports 📥
+
+Only **3 entry points** exist — no tool-by-tool subpath guessing:
+
+```typescript
+// 1. Everything for JS/TS config files (Oxlint, Oxfmt, Stylelint, html-validate, Knip, plugin)
+import {
+  base,
+  defineCodingKitConfig,
+  effectPluginConfig,
+  htmlValidateConfig,
+  knipConfig,
+  override,
+  oxfmtConfig,
+  stylelintConfig,
+} from "coding-kit";
+
+// 2. Oxlint JS plugin entrypoint (wired automatically by `base`, or register manually)
+// jsPlugins: ["coding-kit/plugin"]
+
+// 3. TypeScript JSON bases (for tsconfig.json `extends`)
+// "extends": ["coding-kit/tsconfig/base.json", "coding-kit/tsconfig/workers.json"]
+```
+
+## Composable Layers 🧩
+
+Combine one layer per dimension — in monorepos, give each workspace package its own `oxlint.config.ts` instead of flattening rules globally:
+
+| Dimension | Layers | Purpose |
+| --- | --- | --- |
+| **Core** | `base` | Type-aware Oxlint, `denyWarnings: true`, unused-disable errors, core `coding-kit/*` rules, test-file overrides |
+| **Runtime** | `node`, `workers`, `browser` | Runtime globals, `node:` protocol, Worker/DOM rules, generated-file ignores (`worker-configuration.d.ts`) |
+| **UI & Framework** | `react`, `tanstackStart` | React 19 + React Compiler, JSX a11y, TanStack Start/Router/Query picks & route-tree ignores |
+| **Style** | `effect`, `plain` | Effect 4 rules & bans vs. plain TypeScript bans |
+| **Role** | `service`, `webApp`, `library`, `cli` | Console/logging discipline, backend SQL/env guards, library stability rules |
+| **Regex safety** | `regexp` | Wires `eslint-plugin-regexp` super-linear backtracking guards |
+
+Example monorepo layout:
+
+- `apps/api/oxlint.config.ts` → `extends: [base, workers, effect, service]`
+- `apps/web/oxlint.config.ts` → `extends: [base, browser, react, tanstackStart, webApp]`
+- `packages/lib/oxlint.config.ts` → `extends: [base, node, plain, library]`
+
+## Custom Oxlint Rules 🛡️
+
+18 dependency-free AST rules registered under the `coding-kit` plugin (`coding-kit/plugin`), targeting real bug, security, and coding-agent failure modes:
+
+| Rule | Scope | What it enforces |
+| --- | --- | --- |
+| `coding-kit/no-local-date-string` | Always | Refuse timezone-less date-time literals and ambiguous `Date` parsing |
+| `coding-kit/no-plain-secret-compare` | Always | Require `crypto.timingSafeEqual` for secret, token, and signature comparisons |
+| `coding-kit/no-dynamic-regexp` | Always | Refuse runtime-constructed `new RegExp(dynamic)` (ReDoS / injection) |
+| `coding-kit/safe-redirect` | Always | Refuse unvalidated dynamic redirect targets |
+| `coding-kit/require-catch-binding` | Always | Refuse empty or silently swallowed `catch` blocks |
+| `coding-kit/no-junk-drawer-folders` | Always | Refuse imports from vague `/utils`, `/helpers`, `/common`, `/misc` folders |
+| `coding-kit/require-fetch-deadline` | Prod only | Require an explicit `signal` (e.g. `AbortSignal.timeout`) on `fetch()` |
+| `coding-kit/no-module-state` | Prod only | Refuse mutable module-scope state (`let`, `Map`, `Set`, mutable arrays/objects) |
+| `coding-kit/structured-logs` | Prod only | Require structured fields + static message strings instead of `console.*` or interpolated log strings |
+| `coding-kit/no-unfailable-test` | Tests only | Refuse assertions on constants or restated imported constants |
+| `coding-kit/no-real-time-wait-in-tests` | Tests only | Refuse `setTimeout` / `waitForTimeout` in tests; use fake timers or `TestClock` |
+| `coding-kit/env-only-in-config` | Backend | Restrict `process.env` / `import.meta.env` / `Bun.env` / `Deno.env` reads to the config module |
+| `coding-kit/drizzle-write-needs-where` | Backend | Require `.where(...)` on Drizzle `update` and `delete` chains |
+| `coding-kit/no-raw-sql-sinks` | Backend | Refuse dynamic `sql.raw(...)` sinks |
+| `coding-kit/effect-pipe` | Effect | Enforce `.pipe(...)` / `Effect.gen` over nested Effect combinators |
+| `coding-kit/effect-error-channel` | Effect | Require explicit error mappers on `Effect.try*` and disallow silent `catchAll` swallowing |
+| `coding-kit/react-effect-discipline` | React | Require dependency arrays on `useEffect` and refuse synchronous derived-state syncing |
+| `coding-kit/no-zoom-lock` | React | Refuse viewport meta tags that disable pinch-to-zoom |
+
+## Companion Configs 📖
+
+### TypeScript Bases (`coding-kit/tsconfig/*`)
+
+Compose strict TypeScript 7 (`tsrs`) configs via array `extends`:
+
+| Preset | Includes |
+| --- | --- |
+| `base.json` | `strict`, `noUncheckedIndexedAccess`, `exactOptionalPropertyTypes`, `verbatimModuleSyntax`, `erasableSyntaxOnly`, `local-time.d.ts` |
+| `node.json` | Node 26 `nodenext` resolution & types |
+| `workers.json` | Cloudflare Workers runtime & `worker-configuration.d.ts` |
+| `browser.json` | DOM + `esnext` browser bundle settings |
+| `react.json` | React 19 `react-jsx` |
+| `tanstack-start.json` | TanStack Start bundler settings |
+| `library.json` | `isolatedDeclarations`, declaration emit, strict public API checks |
+
+### Stylelint, html-validate, Knip & Effect
+
+```typescript
+// stylelint.config.mjs
+import { stylelintConfig } from "coding-kit";
+
+export default stylelintConfig({
+  baseline: "widely",
+  tailwind: true,
+  logical: true,
+  motion: true,
+});
+```
+
+```typescript
+// .htmlvalidate.mjs
+import { htmlValidateConfig } from "coding-kit";
+
+export default htmlValidateConfig();
+```
+
+```typescript
+// knip.config.ts
+import { knipConfig } from "coding-kit";
+
+export default knipConfig();
+```
+
+```typescript
+// Generate @effect/language-service plugin config from decided diagnostics
+import { effectPluginConfig } from "coding-kit";
+
+const plugin = effectPluginConfig(["effect", "service"]);
+```
+
+## Type Exports 🏷️
+
+```typescript
+import type {
+  AllOxlintDecisions,
+  BuiltinOxlintPlugin,
+  CodingKitConfigOptions,
+  CodingKitLayerName,
+  CodingKitPlugin,
+  EffectDiagnosticDecision,
+  EffectLanguageServicePluginConfig,
+  HtmlValidateConfigOptions,
+  OverrideInput,
+  OxfmtConfigOptions,
+  RuleDecision,
+  RuleModule,
+  StylelintConfigOptions,
+} from "coding-kit";
+```
+
+## Contributions 🤝
+
+- Open an [issue](https://github.com/WolfieLeader/coding-kit/issues) or feature request
+- Submit a PR to improve a preset, rule, or decision
+- Star the repo if you find it useful
+
+<div align="center">
+<br/>
+
+Crafted carefully by [WolfieLeader](https://github.com/WolfieLeader)
+
+This project is licensed under the [MIT License](https://opensource.org/licenses/MIT).
+
+</div>

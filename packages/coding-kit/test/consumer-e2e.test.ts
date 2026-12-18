@@ -39,13 +39,13 @@ describe("end-to-end consumer monorepo proof", () => {
   let root = "";
 
   beforeAll(() => {
-    root = mkdtempSync(join(tmpdir(), "paved-consumer-e2e-"));
+    root = mkdtempSync(join(tmpdir(), "coding-kit-consumer-e2e-"));
 
-    // Simulate an installed consumer node_modules/paved from built dist + package.json.
-    const installedPaved = join(root, "node_modules", "paved");
-    mkdirSync(installedPaved, { recursive: true });
-    cpSync(join(pkgRoot, "package.json"), join(installedPaved, "package.json"));
-    cpSync(join(pkgRoot, "dist"), join(installedPaved, "dist"), { recursive: true });
+    // Simulate an installed consumer node_modules/coding-kit from built dist + package.json.
+    const installedKit = join(root, "node_modules", "coding-kit");
+    mkdirSync(installedKit, { recursive: true });
+    cpSync(join(pkgRoot, "package.json"), join(installedKit, "package.json"));
+    cpSync(join(pkgRoot, "dist"), join(installedKit, "dist"), { recursive: true });
 
     writeFileSync(
       join(root, "package.json"),
@@ -58,14 +58,14 @@ describe("end-to-end consumer monorepo proof", () => {
     writeFileSync(
       join(root, "apps", "api", "oxlint.config.ts"),
       [
-        'import { definePavedConfig, override } from "paved/oxlint";',
-        "export default definePavedConfig({",
+        'import { defineCodingKitConfig, override } from "coding-kit";',
+        "export default defineCodingKitConfig({",
         '  layers: ["workers", "effect", "service"],',
-        '  pluginSpecifier: "../../node_modules/paved/dist/plugin/index.mjs",',
+        '  pluginSpecifier: "../../node_modules/coding-kit/dist/plugin/index.mjs",',
         "  overrides: [",
         "    override({",
         '      files: ["src/config.ts"],',
-        '      rules: { "paved/env-only-in-config": "off" },',
+        '      rules: { "coding-kit/env-only-in-config": "off" },',
         '      reason: "Dedicated config module reads environment variables once at startup.",',
         "    }),",
         "  ],",
@@ -115,10 +115,10 @@ describe("end-to-end consumer monorepo proof", () => {
     writeFileSync(
       join(root, "apps", "web", "oxlint.config.ts"),
       [
-        'import { definePavedConfig } from "paved/oxlint";',
-        "export default definePavedConfig({",
+        'import { defineCodingKitConfig } from "coding-kit";',
+        "export default defineCodingKitConfig({",
         '  layers: ["browser", "react", "tanstackStart", "webApp"],',
-        '  pluginSpecifier: "../../node_modules/paved/dist/plugin/index.mjs",',
+        '  pluginSpecifier: "../../node_modules/coding-kit/dist/plugin/index.mjs",',
         "});",
         "",
       ].join("\n"),
@@ -128,7 +128,7 @@ describe("end-to-end consumer monorepo proof", () => {
       'export function Head(): unknown {\n  return <meta name="viewport" content="width=device-width, maximum-scale=1" />;\n}\n',
     );
 
-    // 3. Library package extending paved/tsconfig/*
+    // 3. Library package extending coding-kit/tsconfig/*
     const libDir = join(root, "packages", "lib", "src");
     mkdirSync(libDir, { recursive: true });
     writeFileSync(
@@ -136,9 +136,9 @@ describe("end-to-end consumer monorepo proof", () => {
       JSON.stringify(
         {
           extends: [
-            "../../node_modules/paved/dist/tsconfig/base.json",
-            "../../node_modules/paved/dist/tsconfig/node.json",
-            "../../node_modules/paved/dist/tsconfig/library.json",
+            "../../node_modules/coding-kit/dist/tsconfig/base.json",
+            "../../node_modules/coding-kit/dist/tsconfig/node.json",
+            "../../node_modules/coding-kit/dist/tsconfig/library.json",
           ],
           compilerOptions: {
             outDir: "dist",
@@ -171,22 +171,22 @@ describe("end-to-end consumer monorepo proof", () => {
     expect(res.status, res.output).toBe(0);
   });
 
-  it("catches all expected custom paved/* violations in flagged API file", () => {
+  it("catches all expected custom coding-kit/* violations in flagged API file", () => {
     const res = runBin("oxlint", ["-c", "oxlint.config.ts", "src/flagged.ts"], join(root, "apps", "api"));
     expect(res.status).not.toBe(0);
-    expect(res.output).toContain("paved(no-local-date-string)");
-    expect(res.output).toContain("paved(require-fetch-deadline)");
-    expect(res.output).toContain("paved(env-only-in-config)");
-    expect(res.output).toContain("paved(drizzle-write-needs-where)");
+    expect(res.output).toContain("coding-kit(no-local-date-string)");
+    expect(res.output).toContain("coding-kit(require-fetch-deadline)");
+    expect(res.output).toContain("coding-kit(env-only-in-config)");
+    expect(res.output).toContain("coding-kit(drizzle-write-needs-where)");
   });
 
   it("catches zoom lock violation in React web-app layer", () => {
     const res = runBin("oxlint", ["-c", "oxlint.config.ts", "src/bad-viewport.tsx"], join(root, "apps", "web"));
     expect(res.status).not.toBe(0);
-    expect(res.output).toContain("paved(no-zoom-lock)");
+    expect(res.output).toContain("coding-kit(no-zoom-lock)");
   });
 
-  it("typechecks a library package extending paved/tsconfig/{base,node,library}.json with tsrs", () => {
+  it("typechecks a library package extending coding-kit/tsconfig/{base,node,library}.json with tsrs", () => {
     const res = runBin("tsrs", ["--noEmit", "-p", "tsconfig.json"], join(root, "packages", "lib"));
     expect(res.status, res.output).toBe(0);
   });

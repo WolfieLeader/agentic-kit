@@ -1,4 +1,4 @@
-import type { PavedPlugin, RuleModule } from "./ast.ts";
+import type { CodingKitPlugin, RuleModule } from "./ast.ts";
 import { drizzleWriteNeedsWhere } from "./rules/drizzle-write-needs-where.ts";
 import { effectErrorChannel } from "./rules/effect-error-channel.ts";
 import { effectPipe } from "./rules/effect-pipe.ts";
@@ -23,7 +23,7 @@ export type {
   AstPosition,
   AstSourceLocation,
   AstTemplateElement,
-  PavedPlugin,
+  CodingKitPlugin,
   RuleContext,
   RuleDocs,
   RuleMeta,
@@ -33,7 +33,7 @@ export type {
   RuleVisitor,
 } from "./ast.ts";
 
-export const pavedRules: Readonly<Record<string, RuleModule>> = {
+export const codingKitRules: Readonly<Record<string, RuleModule>> = {
   "no-local-date-string": noLocalDateString,
   "no-unfailable-test": noUnfailableTest,
   "require-fetch-deadline": requireFetchDeadline,
@@ -54,11 +54,11 @@ export const pavedRules: Readonly<Record<string, RuleModule>> = {
   "no-zoom-lock": noZoomLock,
 };
 
-export const pavedPlugin: PavedPlugin = {
+export const codingKitPlugin: CodingKitPlugin = {
   meta: {
-    name: "paved",
+    name: "coding-kit",
   },
-  rules: pavedRules,
+  rules: codingKitRules,
 };
 
-export default pavedPlugin;
+export default codingKitPlugin;

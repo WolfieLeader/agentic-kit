@@ -28,7 +28,7 @@ import (
 	"slices"
 	"strings"
 
-	"github.com/WolfieLeader/agentic-kit/guard"
+	"github.com/WolfieLeader/coding-kit/guard"
 )
 
 const (

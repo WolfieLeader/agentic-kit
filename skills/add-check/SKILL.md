@@ -16,7 +16,7 @@ Evaluate layers strictly from top to bottom and stop at the first one that enfor
 | --- | --- | --- | --- |
 | 1 | **Type / API shape** | Invalid states can be made unrepresentable at compile time | Branded IDs, discriminated unions, required deadline parameter, unexported constructors |
 | 2 | **Built-in linter / analyzer** | An existing tool (`oxlint`, `golangci-lint`, `stylelint`, `squawk`, `zizmor`) already has a check | Enabling a rule, tightening `depguard` or `no-restricted-imports`, adding a `squawk` rule |
-| 3 | **Custom AST rule / analyzer** | A syntax or type pattern recurs across files and built-in rules miss it | Custom Oxlint rule in `packages/paved/src/plugin/rules/` or `go/analysis` pass in `kits/go/analyzers/` |
+| 3 | **Custom AST rule / analyzer** | A syntax or type pattern recurs across files and built-in rules miss it | Custom Oxlint rule in `packages/coding-kit/src/plugin/rules/` or `go/analysis` pass in `kits/go/analyzers/` |
 | 4 | **Automated test** | The invariant needs runtime behavior, cross-file graphs, schemas, or property generation | Architecture import test, HTTP route snapshot, DB constraint test, property/regression test |
 | 5 | **Prose (`AGENTS.md` / skill)** | Only when genuine judgment is required and no deterministic check can decide it | Design heuristics, trade-off interviews, naming guidance |
 

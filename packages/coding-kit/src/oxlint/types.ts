@@ -30,7 +30,7 @@ export type OxlintPluginKey =
   | "unicorn"
   | "vitest";
 
-export type PavedLayerName =
+export type CodingKitLayerName =
   | "base"
   | "node"
   | "workers"
@@ -157,8 +157,8 @@ export interface OverrideInput {
   readonly excludeFiles?: readonly string[];
 }
 
-export interface PavedConfigOptions {
-  readonly layers?: readonly (PavedLayerName | DecisionLayerName | OxlintConfig)[];
+export interface CodingKitConfigOptions {
+  readonly layers?: readonly (CodingKitLayerName | DecisionLayerName | OxlintConfig)[];
   readonly overrides?: readonly OxlintOverride[];
   readonly ignorePatterns?: readonly string[];
   readonly plugins?: readonly BuiltinOxlintPlugin[];

@@ -1,0 +1,44 @@
+# Craft organizations and engineering ecosystems atlas
+
+Facts about how selected high-velocity open-source organizations and practitioners structure repositories, language rewrites, verification harnesses, deterministic testing, release security, and coding-agent workflows: **Anomaly** (`anomalyco`, including **Blood**), **Kit Langton** (`kitlangton`), **e2e** (`e2e-inc`), and **Everything Open Source** (`EverythingOpenSource`).
+
+An atlas holds facts only. It makes no recommendation and records no decision.
+
+## Snapshot
+
+- Date: 2026-12-18, for GitHub API repository metadata (stars, licenses, default branches, primary languages, push dates), `README.md`, `AGENTS.md`, `package.json`, `PRINCIPLES.md`, `DETERMINISM.md`, and primary websites (`anoma.ly`, `blood-lang.org`).
+- All quotes in this atlas are verbatim from the primary pages and repositories cited beside them.
+
+## Numbers
+
+| Count | What was counted |
+| ---: | --- |
+| 4 | GitHub organizations and accounts surveyed (`anomalyco`: 110 public repos; `kitlangton`: 375 public repos; `e2e-inc`: 35 public repos; `EverythingOpenSource`: 13 public repos). |
+| 14 | Primary `anomalyco` repositories inspected in detail ([anomaly.md](anomaly.md) and [blood.md](blood.md)): `opencode`, `rune`, `hex`, `opentui`, `darkline`, `nightmail`, `tear`, `textjs`, `psychoscript`, `strobe`, `blood`, `thorn`, `casket`, and `bpack`. |
+| 8 | Blood-language artifacts documented ([blood.md](blood.md)): 5 CLI drop-ins (`bgrep`, `bfd`, `bdu`, `bjq`, `bawk`) plus 3 systems tools (`thorn`, `casket`, `bpack`). |
+| 9 | `kitlangton` repositories inspected in detail ([kitlangton.md](kitlangton.md)): `scrawl`, `2password`, `skills`, `effect-solutions`, `effect-institute`, `stack`, `motel`, `ghui`, and `psychopomp`. |
+| 5 | `e2e-inc` repositories inspected in detail ([e2e-and-oss.md](e2e-and-oss.md)): `e2e`, `e2e-software-factory`, `e2e-bench`, `scout`, and `unbox-ai`. |
+| 11 | Cross-cutting engineering mechanisms mapped across the surveyed repos ([cross-cutting-patterns.md](cross-cutting-patterns.md)). |
+
+## Files
+
+| File | Contents |
+| --- | --- |
+| [anomaly.md](anomaly.md) | Anomaly (`anoma.ly`, `anomalyco`): repository catalog, Rust/TypeScript/Zig architecture, `tear` deterministic simulation framework (`PRINCIPLES.md`, `DETERMINISM.md`), `psychoscript`, `strobe`, and per-repo `AGENTS.md` / CI / lint / release security practices. |
+| [blood.md](blood.md) | Blood (`blood-lang.org`, `anomalyco/blood`): language properties, published benchmarks for `bgrep`/`bfd`/`bdu`/`bjq`/`bawk`, and systems infrastructure written in Blood (`thorn`, `casket`, `bpack`) with published benchmarks. |
+| [kitlangton.md](kitlangton.md) | Kit Langton (`kitlangton`): Effect v4 skills and learning apps, agent-first CLIs (`scrawl`, `2password`, `stack`, `motel`, `ghui`, `psychopomp`), and documented safety/verification conventions. |
+| [e2e-and-oss.md](e2e-and-oss.md) | `e2e-inc` (`e2e`, `e2e-software-factory`, `e2e-bench`, `scout`, `unbox-ai`, `.dev/skills/writing-tests/SKILL.md`) and `EverythingOpenSource` (`our-community`, `open-source-events`, `open-source-sprints`). |
+| [cross-cutting-patterns.md](cross-cutting-patterns.md) | Matrix of recurring verification, linting, testing, release-security, and agent-ergonomics mechanisms observed across the surveyed organizations. |
+
+## Method
+
+- Organization profiles and repository lists were queried via the GitHub REST API (`gh api` / `gh repo list`) on 2026-12-18.
+- Primary `README.md`, `AGENTS.md`, `PRINCIPLES.md`, `DETERMINISM.md`, `package.json`, `SKILL.md`, and helper scripts (`scripts/code-shape.py`) were fetched directly from each repository's default branch on 2026-12-18.
+- `https://anoma.ly/` and `https://blood-lang.org/` were fetched directly on 2026-12-18.
+- Published benchmarks (`blood-lang.org`, `anomalyco/blood`, `anomalyco/bpack`, `anomalyco/strobe`) are reported as published by their authors and attributed accordingly; this atlas did not independently re-run them.
+
+## Coverage limits
+
+- Private repositories referenced in public docs (for example `anomalyco/secrets` or `anomalyco/blood-private`) were not inspected.
+- Blood compiler and standard library source code had not yet been published on 2026-12-18 (`anomalyco/blood` README states "The full Blood compiler and standard library source drops next week"); Blood facts come from `blood-lang.org`, `anomalyco/blood`, and the public Blood-authored repositories `thorn`, `casket`, and `bpack`.
+- Star counts, package versions, and push dates reflect the 2026-12-18 snapshot and change continuously.

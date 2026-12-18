@@ -1,0 +1,49 @@
+name: Security & Dead Code
+
+# Copy-and-adapt security and hygiene workflow.
+# Runs gitleaks, osv-scanner, zizmor (offline), and knip on PRs and weekly.
+# Keep action SHAs in sync with .github/workflows/verify.yml.
+
+on:
+  pull_request:
+  schedule:
+    - cron: "23 4 * * 1"
+  workflow_dispatch:
+
+permissions: {}
+
+concurrency:
+  group: security-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  security:
+    name: Security & Dead Code
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+
+      - name: Install pinned CLI tools
+        run: |
+          PREFIX="$RUNNER_TEMP/tools" sh tools/ubuntu.sh
+          echo "$RUNNER_TEMP/tools/bin" >> "$GITHUB_PATH"
+
+      - name: Scan git history for secrets (gitleaks)
+        run: gitleaks git --no-banner --no-color --redact --ignore-gitleaks-allow
+
+      - name: Scan lockfiles for known vulnerabilities (osv-scanner)
+        run: osv-scanner scan source --lockfile=pnpm-lock.yaml
+
+      - name: Audit GitHub Actions workflows (zizmor)
+        run: zizmor --offline --persona=auditor --no-ignores --strict-collection .github
+
+      - name: Check unused files, exports, and dependencies (knip)
+        run: |
+          pnpm install --frozen-lockfile --ignore-scripts
+          pnpm exec knip

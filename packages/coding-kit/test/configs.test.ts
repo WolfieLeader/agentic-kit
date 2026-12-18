@@ -145,6 +145,11 @@ describe("oxlint layers and defineCodingKitConfig()", () => {
     expect(importsJson).toContain('"name":"neverthrow"');
     expect(importsJson).toContain('"name":"axios"');
     expect(importsJson).toContain('"name":"express"');
+    expect(importsJson).toContain('"name":"ioredis"');
+    expect(importsJson).toContain('"name":"kafkajs"');
+    expect(importsJson).toContain('"name":"jsonwebtoken"');
+    expect(importsJson).toContain('"name":"bcrypt"');
+    expect(importsJson).toContain('"name":"winston"');
     expect(importsJson).toContain('"regex":"^fp-ts/"');
     expect(importsJson).toContain("Effect Schema");
     expect(importsJson).not.toContain('"name":"effect"');
@@ -162,6 +167,8 @@ describe("oxlint layers and defineCodingKitConfig()", () => {
     const importsJson = JSON.stringify(rules["eslint/no-restricted-imports"]);
     expect(importsJson).toContain('"name":"effect"');
     expect(importsJson).toContain('"regex":"^effect/"');
+    expect(importsJson).toContain('"name":"@cloudflare/vitest-pool-workers"');
+    expect(importsJson).toContain('"name":"moment"');
     expect(importsJson).not.toContain('"name":"neverthrow"');
   });
 

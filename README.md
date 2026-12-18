@@ -59,7 +59,7 @@ One modular ESM package with **3 clean exports** (`"coding-kit"`, `"coding-kit/p
 pnpm add -D coding-kit oxlint oxfmt tsrs
 ```
 
-[View package docs](./packages/coding-kit/README.md)
+[View package docs](./packages/coding-kit/README.md) · [View recommended TS stack](./packages/coding-kit/STACK.md)
 
 ---
 

@@ -175,12 +175,12 @@ if (existsSync("templates/ts/tsconfig.json") && matches(/^templates\//)) {
     {
       name: "templates tests",
       program: "./packages/coding-kit/node_modules/.bin/vitest",
-      args: ["run", "templates/ts/tests", "templates/formal/property.test.ts"],
+      args: ["run", "templates/ts/tests", "templates/formal/property.test.ts", "templates/testing"],
     },
     {
       name: "templates workflows (actionlint)",
       program: "actionlint",
-      args: ["templates/workflows/verify.yml", "templates/workflows/publish-npm.yml"],
+      args: ["templates/workflows/verify.yml", "templates/workflows/publish-npm.yml", "templates/workflows/security.yml"],
     },
     {
       name: "templates workflows (zizmor)",
@@ -192,6 +192,7 @@ if (existsSync("templates/ts/tsconfig.json") && matches(/^templates\//)) {
         "--strict-collection",
         "templates/workflows/verify.yml",
         "templates/workflows/publish-npm.yml",
+        "templates/workflows/security.yml",
       ],
     },
   );

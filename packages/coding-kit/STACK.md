@@ -1,0 +1,82 @@
+# The TypeScript Stack
+
+Opinionated paved paths for TypeScript projects across **Node 26**, **Cloudflare Workers**, and **React 19** browsers. Every pick cites the dated facts in [atlases/picks/](../../atlases/picks/README.md) and [atlases/typescript/](../../atlases/typescript/README.md).
+
+**One rule:** pick one tool per job per workspace package so humans and coding agents never maintain two error models, two query builders, or two caches side by side. High-signal bans are enforced mechanically by [`coding-kit`](README.md) ([`src/oxlint/picks.ts`](src/oxlint/picks.ts) and [`src/oxlint/layers.ts`](src/oxlint/layers.ts)).
+
+## Core Toolchain & Runtime
+
+| Job | Recommended Pick | Refused / Banned | Why |
+| --- | --- | --- | --- |
+| **Runtime** | Node 26 LTS (`>=26.15.0`) or Cloudflare Workers (`workerd` `>=2026-12-01`) | Legacy Node `<26` | Native `Temporal`, `crypto.argon2`, `crypto.randomUUIDv7()`, `--env-file`, native TypeScript stripping, and Workers `nodejs_compat` on by default |
+| **Type checker** | `tsrs` (TypeScript 7 in Rust); `@effect/tsgo` in Effect packages | Legacy TypeScript 6 and older | Sub-second strict checking (`exactOptionalPropertyTypes`, `noUncheckedIndexedAccess`, `erasableSyntaxOnly`) |
+| **Linter & Formatter** | `oxlint` (type-aware) + `coding-kit/plugin` + `eslint-plugin-regexp` · `oxfmt` | ESLint, typescript-eslint, Biome, Prettier | One fast Rust linter/formatter with 100% explicit rule decisions |
+| **Dead code** | `knip` (`knipConfig()`) | Ad-hoc unused-export scripts | Whole-graph unused file, export, and dependency detection |
+| **Packages & Monorepo** | `pnpm` (supply-chain hardened: 24h `minimumReleaseAge`, `trustPolicy: no-downgrade`, `strictDepBuilds`) + Turborepo | npm/Yarn lockfiles, Nx, Lerna | Deterministic lockfile policies and cached task graphs |
+| **Library bundling** | `tsdown` + `publint --strict` + `@arethetypeswrong/cli` | Unchecked dual builds | ESM-only output verified for exports and declaration resolution |
+
+## Application Style, HTTP & Frontend
+
+| Job | Recommended Pick | Optional / Alternative | Banned | Notes |
+| --- | --- | --- | --- | --- |
+| **Program style** | **Effect 4** (recommended, opt-in via `effect` layer) | Plain TypeScript (`plain` layer) for simple scripts, libraries, or CRUD | Mixing Effect and plain in the same package; Effect v3 (`@effect/schema`, `@effect/platform`), `fp-ts`, `neverthrow`, `ts-results` | Pick `effect` or `plain` per workspace package |
+| **HTTP server** | **Hono 5** (recommended default) | `effect/http` / `effect/http-api` in Effect services | `express`, `fastify`, `koa`, `@hapi/hapi`, `restify`, `@nestjs/*` | Hono 5 is ESM-only and runs on both Node 26 and Workers |
+| **HTTP client** | Built-in **`fetch`** + `AbortSignal.timeout` | Effect `HttpClient` in Effect services | `axios`, `node-fetch`, `got`, `ky`, `undici`, `superagent` | Enforced by `coding-kit/require-fetch-deadline`; avoids `axios` supply-chain risk |
+| **Validation** | **Zod 4** (`zod/mini` in browser bundles) | Effect `Schema` (`import { Schema } from "effect"`) | `yup`, `joi`, `valibot`, `arktype`, `ajv`, `class-validator` | One schema language per package |
+| **UI & Rendering** | **React 19** + React Compiler 1.0 | — | `forwardRef`, `createElement`, `prop-types` | React Compiler eliminates manual `useMemo`/`useCallback` churn |
+| **Full-stack Framework** | **TanStack Start** (recommended) + TanStack Router | Plain Vite + React for pure SPAs | `react-router`, `wouter`, `react-helmet` | Type-safe routes, server functions, SSR on Node or Workers |
+| **Server state** | **TanStack Query** (`@tanstack/react-query`) | React state for local UI | `swr`, `zustand`, `jotai`, `redux`, `@reduxjs/toolkit` | SSR cache hydration via TanStack Start |
+| **Forms** | React 19 form actions (`<form action>`, `useActionState`) + `zod/mini` | — | `react-hook-form`, `formik`, `@conform-to/react` | Built into React 19; avoids `react-hook-form` malware incident (`MAL-2026-2853`) |
+| **Styling & HTML** | **Tailwind CSS 4** + Stylelint 18 (Baseline + logical RTL + motion) + `html-validate` | — | Viewport zoom locks (`coding-kit/no-zoom-lock`) | Configured via `stylelintConfig()` and `htmlValidateConfig()` |
+| **HTML sanitizing** | `dompurify` (browser) | — | `sanitize-html`, `isomorphic-dompurify` | Call from one dedicated sanitizer module |
+| **Bundler** | **Vite 8** | — | `webpack`, `parcel`, `@rsbuild/core`, `@rspack/core` | Required by TanStack Start and React Compiler |
+
+## Data, Cache, Queues & Messaging
+
+| Job | Recommended Pick | Fallback / Runtime Variant | Banned / Avoid | Key Operational Notes |
+| --- | --- | --- | --- | --- |
+| **Database** | **PostgreSQL 18** (moving to **19** as managed providers GA) | — | — | Always store `timestamptz`, enforce UTC & least-privilege roles ([`kits/sql/`](../../kits/sql/README.md)) |
+| **SQL ORM / Driver** | **Drizzle ORM 1.0** (`drizzle-orm/postgres`) | `pg` (`node-postgres`) when behind Cloudflare Hyperdrive | `prisma`, `typeorm`, `sequelize`, `knex`, `kysely`, `drizzle-orm/node-postgres` (default) | Always set explicit TLS + `idleTimeoutMillis`; guarded by `coding-kit/drizzle-write-needs-where` and `coding-kit/no-raw-sql-sinks` |
+| **Migrations** | `drizzle-kit` + **`squawk`** | **`goose`** when `CREATE INDEX CONCURRENTLY` or non-transactional SQL is required | Editing applied migrations | Drizzle 1.0 runs pending migrations in one transaction; use [`kits/sql/scripts/check-migrations.sh`](../../kits/sql/scripts/check-migrations.sh) |
+| **Cache (Valkey 9.2)** | **`@valkey/valkey-glide`** on Node 26 (official Valkey, Apache-2.0, RESP3) | **`redis`** v6 when Sentinel is required · **`@upstash/redis/cloudflare`** or Cloudflare KV/DO on Workers | **`ioredis`** (best-effort maintenance) | Valkey stays BSD-3-Clause (unlike Redis 8 RSALv2/SSPLv1/AGPLv3) |
+| **Job queues** | **`pg-boss`** on Node (PG-backed, ESM-only, zero extra broker) · **Cloudflare Queues** on Workers | **BullMQ 6** on Node when Valkey-backed queues, priorities, or rich rate limits are needed (also supports PG) | — | Both `pg-boss` and BullMQ 6 are allowed and at-least-once — always make job handlers idempotent |
+| **Messaging / Streaming** | **`@platformatic/kafka`** (Kafka 4.x KRaft, pure ESM, Node 26) or **`@nats-io/*`** (NATS JetStream) | — | **`kafkajs`** (dead since 2023), **`nats`** (deprecated unscoped package) | Avoid Redpanda Community Edition (binary-only 50-core cap since 26.3.1) |
+| **Durable workflows** | **Cloudflare Workflows** (Workers) · **Temporal** (Node / Go, MIT) | — | — | Keep step inputs/outputs small and every step idempotent |
+| **Object storage** | S3-compatible (**Cloudflare R2** or **AWS S3**) | — | MinIO server (archived/unmaintained) | Use presigned URLs from Node/Go when needed (R2 binding cannot sign presigned URLs directly) |
+
+## Security, Identity, Logging & Primitives
+
+| Job | Recommended Pick | Notes / Banned |
+| --- | --- | --- |
+| **JWT / JOSE** | **`jose`** v6 (0 deps, ESM, Node + Workers + browser) | Bans `jsonwebtoken` |
+| **Password hashing** | Node 26 native **`crypto.argon2`** (or `@node-rs/argon2` for PHC strings) | Bans `bcrypt` & `bcryptjs` (72-byte truncation); on Workers, delegate auth or use WebCrypto PBKDF2 within Worker limits |
+| **IDs** | Node 26 **`crypto.randomUUIDv7()`** (sortable) / `crypto.randomUUID()` (v4) | Bans `Math.random` globally |
+| **Dates & time** | Native **`Temporal`** (Node 26 & Workers `>=2026-12-01`) or Effect `DateTime` | Bans `moment` globally; `coding-kit/no-local-date-string` refuses timezone-less ISO strings |
+| **Structured logging** | **`Effect.log`** (`Logger.consoleJson`), **`pino`** (Node), or JSON `console` + Workers Logs OTLP (Workers) | Bans `winston`; `coding-kit/structured-logs` enforces structured fields + static messages |
+| **Config & env** | Single startup config module parsed with Zod / Effect `Config` | `coding-kit/env-only-in-config` blocks `process.env` / `import.meta.env` elsewhere |
+| **Money** | Integer minor units (`bigint`) or **`dinero.js`** v2 | Never IEEE-754 `number` floats for currency |
+| **CLI parsing** | Node `util.parseArgs` (simple) or **`commander`** v15 (ESM) | — |
+
+## Testing, E2E & Verification Pyramid
+
+| Layer | Tooling | Starter Template |
+| --- | --- | --- |
+| **Unit & Integration** | **Vitest 5** + **`@cloudflare/vitest-plugin`** (bans deprecated `@cloudflare/vitest-pool-workers`) + **`testcontainers`** 12 (real PG 18 & Valkey) + **`msw`** 3 (ESM) | [`templates/testing/vitest.config.ts`](../../templates/testing/vitest.config.ts) |
+| **Architecture boundaries** | Plain Vitest import-graph test (domain/infra/slice enforcement) | [`templates/testing/architecture.test.ts`](../../templates/testing/architecture.test.ts) |
+| **Security & Authz invariants** | Matrix tests for unauthenticated / wrong-role / cross-tenant / `Cache-Control: no-store` | [`templates/testing/security.test.ts`](../../templates/testing/security.test.ts) |
+| **Component & E2E** | **`@vitest/browser-playwright`** (component) + **Playwright 1.66** (`@playwright/test`, headless, traces on failure, zero `waitForTimeout`) | [`templates/testing/playwright.config.ts`](../../templates/testing/playwright.config.ts) |
+| **Property-based & Formal** | **`fast-check`** 4 + `@fast-check/vitest` + **TLA+** (`tlc`) for state machines and concurrency | [`templates/formal/`](../../templates/formal/property.test.ts) |
+| **Runtime self-verification** | Feature-map CLI probes (HTTP, CLI, headless browser) | [`templates/verification/`](../../templates/verification/verify-cli.ts) |
+
+## Copyable Setups
+
+Start from verified, copy-and-adapt templates instead of hand-rolling boilerplate:
+
+- **Local infra (PG 18 + Valkey 9.2):** [`templates/setups/docker-compose.dev.yml`](../../templates/setups/docker-compose.dev.yml)
+- **Drizzle + PG 18 TLS bounded pool:** [`templates/setups/drizzle.config.ts`](../../templates/setups/drizzle.config.ts), [`templates/setups/db.ts`](../../templates/setups/db.ts)
+- **Hono 5 (+ optional Effect) service:** [`templates/setups/hono-service.ts`](../../templates/setups/hono-service.ts)
+- **TanStack Start + Query + React 19:** [`templates/setups/tanstack-start.ts`](../../templates/setups/tanstack-start.ts)
+- **Valkey client wrapper:** [`templates/setups/valkey.ts`](../../templates/setups/valkey.ts)
+- **Go 1.27 service starter:** [`kits/go/templates/service/main.go.tmpl`](../../kits/go/templates/service/main.go.tmpl)
+
+For the Go equivalent of this document, see [`kits/go/STACK.md`](../../kits/go/STACK.md).

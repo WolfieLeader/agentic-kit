@@ -12,7 +12,7 @@ Opinionated paved paths for TypeScript projects across **Node 26**, **Cloudflare
 | **Type checker** | `tsrs` (TypeScript 7 in Rust); `@effect/tsgo` in Effect packages | Legacy TypeScript 6 and older | Sub-second strict checking (`exactOptionalPropertyTypes`, `noUncheckedIndexedAccess`, `erasableSyntaxOnly`) |
 | **Linter & Formatter** | `oxlint` (type-aware) + `coding-kit/plugin` + `eslint-plugin-regexp` · `oxfmt` | ESLint, typescript-eslint, Biome, Prettier | One fast Rust linter/formatter with 100% explicit rule decisions |
 | **Dead code** | `knip` (`knipConfig()`) | Ad-hoc unused-export scripts | Whole-graph unused file, export, and dependency detection |
-| **Packages & Monorepo** | `pnpm` (supply-chain hardened: 24h `minimumReleaseAge`, `trustPolicy: no-downgrade`, `strictDepBuilds`) + Turborepo | npm/Yarn lockfiles, Nx, Lerna | Deterministic lockfile policies and cached task graphs |
+| **Packages & Monorepo** | `pnpm` (supply-chain hardened: 7-day `minimumReleaseAge: 10080`, `blockExoticSubdeps: true`, `trustPolicy: no-downgrade`, `strictDepBuilds: true`, hash-pinned `packageManager`) + Turborepo | npm/Yarn lockfiles, Nx, Lerna | Deterministic lockfile policies and cached task graphs ([`templates/pnpm-workspace.yaml`](../../templates/pnpm-workspace.yaml)) |
 | **Library bundling** | `tsdown` + `publint --strict` + `@arethetypeswrong/cli` | Unchecked dual builds | ESM-only output verified for exports and declaration resolution |
 
 ## Application Style, HTTP & Frontend
@@ -36,7 +36,7 @@ Opinionated paved paths for TypeScript projects across **Node 26**, **Cloudflare
 | Job | Recommended Pick | Fallback / Runtime Variant | Banned / Avoid | Key Operational Notes |
 | --- | --- | --- | --- | --- |
 | **Database** | **PostgreSQL 18** (moving to **19** as managed providers GA) | — | — | Always store `timestamptz`, enforce UTC & least-privilege roles ([`kits/sql/`](../../kits/sql/README.md)) |
-| **SQL ORM / Driver** | **Drizzle ORM 1.0** (`drizzle-orm/postgres`) | `pg` (`node-postgres`) when behind Cloudflare Hyperdrive | `prisma`, `typeorm`, `sequelize`, `knex`, `kysely`, `drizzle-orm/node-postgres` (default) | Always set explicit TLS + `idleTimeoutMillis`; guarded by `coding-kit/drizzle-write-needs-where` and `coding-kit/no-raw-sql-sinks` |
+| **SQL ORM / Driver** | **Drizzle ORM 1.0** (`drizzle-orm/postgres`) | `pg` (`node-postgres`) when behind Cloudflare Hyperdrive | `prisma`, `typeorm`, `sequelize`, `knex`, `kysely`, `drizzle-orm/node-postgres` (default) | Always set explicit TLS + `idleTimeoutMillis`; guarded by `coding-kit/drizzle-write-needs-where`, `coding-kit/drizzle-no-outer-db-in-tx`, and `coding-kit/no-raw-sql-sinks` |
 | **Migrations** | `drizzle-kit` + **`squawk`** | **`goose`** when `CREATE INDEX CONCURRENTLY` or non-transactional SQL is required | Editing applied migrations | Drizzle 1.0 runs pending migrations in one transaction; use [`kits/sql/scripts/check-migrations.sh`](../../kits/sql/scripts/check-migrations.sh) |
 | **Cache (Valkey 9.2)** | **`@valkey/valkey-glide`** on Node 26 (official Valkey, Apache-2.0, RESP3) | **`redis`** v6 when Sentinel is required · **`@upstash/redis/cloudflare`** or Cloudflare KV/DO on Workers | **`ioredis`** (best-effort maintenance) | Valkey stays BSD-3-Clause (unlike Redis 8 RSALv2/SSPLv1/AGPLv3) |
 | **Job queues** | **`pg-boss`** on Node (PG-backed, ESM-only, zero extra broker) · **Cloudflare Queues** on Workers | **BullMQ 6** on Node when Valkey-backed queues, priorities, or rich rate limits are needed (also supports PG) | — | Both `pg-boss` and BullMQ 6 are allowed and at-least-once — always make job handlers idempotent |
@@ -62,11 +62,23 @@ Opinionated paved paths for TypeScript projects across **Node 26**, **Cloudflare
 | Layer | Tooling | Starter Template |
 | --- | --- | --- |
 | **Unit & Integration** | **Vitest 5** + **`@cloudflare/vitest-plugin`** (bans deprecated `@cloudflare/vitest-pool-workers`) + **`testcontainers`** 12 (real PG 18 & Valkey) + **`msw`** 3 (ESM) | [`templates/testing/vitest.config.ts`](../../templates/testing/vitest.config.ts) |
-| **Architecture boundaries** | Plain Vitest import-graph test (domain/infra/slice enforcement) | [`templates/testing/architecture.test.ts`](../../templates/testing/architecture.test.ts) |
+| **Architecture boundaries** | Plain Vitest import-graph test (domain/infra/slice enforcement) + ratcheting file-size & dist-leak guards | [`templates/testing/architecture.test.ts`](../../templates/testing/architecture.test.ts), [`templates/verify/code-shape.ts`](../../templates/verify/code-shape.ts), [`templates/verify/check-dist.ts`](../../templates/verify/check-dist.ts) |
 | **Security & Authz invariants** | Matrix tests for unauthenticated / wrong-role / cross-tenant / `Cache-Control: no-store` | [`templates/testing/security.test.ts`](../../templates/testing/security.test.ts) |
-| **Component & E2E** | **`@vitest/browser-playwright`** (component) + **Playwright 1.66** (`@playwright/test`, headless, traces on failure, zero `waitForTimeout`) | [`templates/testing/playwright.config.ts`](../../templates/testing/playwright.config.ts) |
-| **Property-based & Formal** | **`fast-check`** 4 + `@fast-check/vitest` + **TLA+** (`tlc`) for state machines and concurrency | [`templates/formal/`](../../templates/formal/property.test.ts) |
-| **Runtime self-verification** | Feature-map CLI probes (HTTP, CLI, headless browser) | [`templates/verification/`](../../templates/verification/verify-cli.ts) |
+| **Component & Browser E2E** | **`@vitest/browser-playwright`** (component) + **Playwright 1.66** (`@playwright/test`, Chromium + **WebKit/Mobile Safari** + Mobile Chrome, headless, traces on failure, zero `waitForTimeout`) | [`templates/testing/playwright.config.ts`](../../templates/testing/playwright.config.ts) |
+| **Hybrid / Agentic & Mobile E2E** | **`e2e`** (`@e2e-dev/web` + `@e2e-dev/mobile`, combining exact locators with `agent.act` and `--strict-cache` zero-LLM CI replay; fast unified alternative or companion to **Maestro** for iOS/Android) | [`templates/testing/e2e.config.ts`](../../templates/testing/e2e.config.ts) |
+| **Deterministic Simulation & MBT** | **`@anomaly/tear`** (`@anomaly/tear/mbt` real-app action sequences with `--plant-bug` / `--fixed` + portable replay tokens; `@anomaly/tear/pbt` or **`fast-check`** 4 for pure properties) + **TLA+** (`tlc`) | [`templates/testing/tear-model.ts`](../../templates/testing/tear-model.ts), [`templates/formal/`](../../templates/formal/property.test.ts) |
+| **Perf, Telemetry & Trace QA** | **`@hona/strobe`** (statistical PR CPU/memory verdicts with `--require-verdict` / `--noworse`), **`motel`** (local OTLP + SQLite runtime spans), **`unbox-ai`** (bounded read-only AI trace explorer) | [`atlases/craft-orgs/cross-cutting-patterns.md`](../../atlases/craft-orgs/cross-cutting-patterns.md) |
+| **Runtime self-verification** | Feature-map CLI probes (HTTP, CLI, headless browser) + 4-question test value gate | [`templates/verification/`](../../templates/verification/verify-cli.ts), [`skills/writing-tests/SKILL.md`](../../skills/writing-tests/SKILL.md) |
+
+## Systems-Grade TypeScript Patterns
+
+Practices adapted from Rust, Blood, and high-craft TypeScript codebases ([`atlases/craft-orgs/`](../../atlases/craft-orgs/README.md)):
+
+- **Zero unchecked boundary casts:** parse untrusted JSON into `unknown` and validate with Zod / Effect `Schema` (enforced by `coding-kit/no-json-parse-cast`).
+- **Explicit capabilities over ambient globals:** pass `Clock`, `Rng`, `Fs`, and `HttpClient` explicitly (or via Effect `Context.Service` layers) so domain tests run deterministically with zero temp dirs or wall-clock sleeps.
+- **Impossible states unrepresentable:** model lifecycle phases as discriminated unions rather than loose booleans and nullable fields; rely on exhaustive `switch` checks.
+- **Scoped resource cleanup:** prefer `using` / `await using` (`Symbol.dispose` / `Symbol.asyncDispose`) for locks, file handles, and child processes, backed by [`templates/ts/lifecycle.ts`](../../templates/ts/lifecycle.ts).
+- **Retry & HTTP client hygiene:** send a stable `x-client-request-id` UUID across retries; retry only reads and explicit `429` (`Retry-After` + jittered backoff); never auto-retry non-idempotent writes or streams after output begins; redact auth headers and omit secret bodies in debug logs.
 
 ## Copyable Setups
 

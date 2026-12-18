@@ -175,7 +175,14 @@ if (existsSync("templates/ts/tsconfig.json") && matches(/^templates\//)) {
     {
       name: "templates tests",
       program: "./packages/coding-kit/node_modules/.bin/vitest",
-      args: ["run", "templates/ts/tests", "templates/formal/property.test.ts", "templates/testing"],
+      args: [
+        "run",
+        "templates/ts/tests",
+        "templates/formal/property.test.ts",
+        "templates/testing",
+        "templates/verify/code-shape.test.ts",
+        "templates/verify/check-dist.test.ts",
+      ],
     },
     {
       name: "templates workflows (actionlint)",

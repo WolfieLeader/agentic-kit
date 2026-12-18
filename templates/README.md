@@ -11,6 +11,9 @@ Every template is self-contained, dependency-free at runtime, and verified direc
 | [`AGENTS.md`](AGENTS.md) | Lean (~90-line) repository map implementing the inverted pyramid of constraints | `AGENTS.md` |
 | [`verify/verify.ts`](verify/verify.ts) | Zero-dependency Node 26 diff-aware verifier (`--full`, `--quiet`, Turborepo `--affected`) | `scripts/verify.ts` |
 | [`verify/suite-lock.ts`](verify/suite-lock.ts) | Atomic `O_CREAT \| O_EXCL` lockfile with PID staleness recovery for heavy test suites | `scripts/suite-lock.ts` |
+| [`verify/code-shape.ts`](verify/code-shape.ts) | Ratcheting non-test file-size ceiling guard (`warn > 800`, `fail > 1,500`; ceilings only drop) + Vitest suite | `scripts/code-shape.ts` |
+| [`verify/check-dist.ts`](verify/check-dist.ts) | Production bundle leak guard failing builds if dev-only or secret markers reach `dist/` + Vitest suite | `scripts/check-dist.ts` |
+| [`pnpm-workspace.yaml`](pnpm-workspace.yaml) | Hardened pnpm workspace defaults (7-day release age, `blockExoticSubdeps`, `strictDepBuilds`, `no-downgrade`) | `pnpm-workspace.yaml` |
 | [`githooks/commit-msg`](githooks/commit-msg) | POSIX `sh` hook enforcing feature branches, Conventional Commits, and no AI trailers | `.githooks/commit-msg` |
 | [`githooks/pre-push`](githooks/pre-push) | POSIX `sh` hook blocking direct `main` pushes, private-term leaks, and failing checks | `.githooks/pre-push` |
 | [`verification/feature-map.ts`](verification/feature-map.ts) | Typed feature-to-probe catalog for HTTP, CLI, and headless browser self-verification | `scripts/feature-map.ts` |
@@ -20,10 +23,10 @@ Every template is self-contained, dependency-free at runtime, and verified direc
 | [`formal/verify-tla.ts`](formal/verify-tla.ts) | Node 26 TLC runner executing all `*.tla` specs in a directory | `scripts/verify-tla.ts` |
 | [`formal/property.test.ts`](formal/property.test.ts) | Seeded PRNG Vitest property-test starter (round-trip, idempotency, state-machine safety) | `tests/property.test.ts` |
 | [`ts/`](ts/tsconfig.json) | 7 strict, dependency-free TS runtime helpers + Vitest unit tests (`tests/`) | `src/runtime/` |
-| [`testing/`](testing/vitest.config.ts) | Vitest 5 & Playwright 1.66 configs, architecture boundary test, and authz/security invariant test | `vitest.config.ts`, `playwright.config.ts`, `tests/` |
+| [`testing/`](testing/vitest.config.ts) | Vitest 5, Playwright (Chromium + WebKit + Mobile), `e2e` (`--strict-cache`), `@anomaly/tear` MBT, architecture, and authz tests | `vitest.config.ts`, `playwright.config.ts`, `e2e.config.ts`, `tests/` |
 | [`setups/`](setups/README.md) | Recommended stack starters: PG 18 + Valkey 9 compose, Drizzle TLS pool, Hono + Effect bridge, TanStack Start + Query, Valkey cache | repo root / `src/` |
 | [`workflows/verify.yml`](workflows/verify.yml) | Hardened PR/push CI workflow (SHA-pinned checkout, `permissions: {}`, `pnpm verify --full`) | `.github/workflows/verify.yml` |
-| [`workflows/publish-npm.yml`](workflows/publish-npm.yml) | Hardened npm release workflow using OIDC Trusted Publishing (`id-token: write`, `--provenance`) | `.github/workflows/publish-npm.yml` |
+| [`workflows/publish-npm.yml`](workflows/publish-npm.yml) | Two-stage secretless npm release workflow (secretless `build` packs `.tgz`; zero-checkout `publish` uses OIDC `--provenance`) | `.github/workflows/publish-npm.yml` |
 | [`workflows/security.yml`](workflows/security.yml) | Weekly + PR `gitleaks`, `osv-scanner`, `zizmor`, and `knip` dead-code workflow | `.github/workflows/security.yml` |
 
 ## Runtime Helpers (`ts/`)

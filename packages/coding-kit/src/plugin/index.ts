@@ -1,9 +1,11 @@
 import type { CodingKitPlugin, RuleModule } from "./ast.ts";
+import { drizzleNoOuterDbInTx } from "./rules/drizzle-no-outer-db-in-tx.ts";
 import { drizzleWriteNeedsWhere } from "./rules/drizzle-write-needs-where.ts";
 import { effectErrorChannel } from "./rules/effect-error-channel.ts";
 import { effectPipe } from "./rules/effect-pipe.ts";
 import { envOnlyInConfig } from "./rules/env-only-in-config.ts";
 import { noDynamicRegexp } from "./rules/no-dynamic-regexp.ts";
+import { noJsonParseCast } from "./rules/no-json-parse-cast.ts";
 import { noJunkDrawerFolders } from "./rules/no-junk-drawer-folders.ts";
 import { noLocalDateString } from "./rules/no-local-date-string.ts";
 import { noModuleState } from "./rules/no-module-state.ts";
@@ -43,6 +45,7 @@ export const codingKitRules: Readonly<Record<string, RuleModule>> = {
   "no-real-time-wait-in-tests": noRealTimeWaitInTests,
   "no-module-state": noModuleState,
   "env-only-in-config": envOnlyInConfig,
+  "drizzle-no-outer-db-in-tx": drizzleNoOuterDbInTx,
   "drizzle-write-needs-where": drizzleWriteNeedsWhere,
   "no-raw-sql-sinks": noRawSqlSinks,
   "effect-pipe": effectPipe,
@@ -50,6 +53,7 @@ export const codingKitRules: Readonly<Record<string, RuleModule>> = {
   "structured-logs": structuredLogs,
   "require-catch-binding": requireCatchBinding,
   "no-junk-drawer-folders": noJunkDrawerFolders,
+  "no-json-parse-cast": noJsonParseCast,
   "react-effect-discipline": reactEffectDiscipline,
   "no-zoom-lock": noZoomLock,
 };

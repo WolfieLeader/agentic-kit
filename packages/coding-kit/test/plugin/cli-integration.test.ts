@@ -77,7 +77,7 @@ describe("oxlint CLI integration with coding-kit JS plugin", () => {
     }
   });
 
-  it("loads coding-kit plugin in real oxlint and flags all 18 rules with exact IDs", () => {
+  it("loads coding-kit plugin in real oxlint and flags all 20 rules with exact IDs", () => {
     const badFile = join(tempDir, "violations.tsx");
     writeFileSync(
       badFile,
@@ -89,6 +89,7 @@ describe("oxlint CLI integration with coding-kit JS plugin", () => {
         "export let leakedCounter = 0;",
         "export const envVal = process.env.SECRET_KEY;",
         "export const badRe = new RegExp(envVal);",
+        'export const badJson = JSON.parse("{}") as { ok: boolean };',
         "",
         "export async function runBad(db: any, users: any, c: any, sql: any, Effect: any, logger: any, expect: any, useEffect: any, setFullName: any, secret: string, expected: string, url: string) {",
         "  expect(config.port).toBe(8080);",
@@ -96,6 +97,7 @@ describe("oxlint CLI integration with coding-kit JS plugin", () => {
         "  if (secret === expected) { c.redirect(url); }",
         "  setTimeout(() => {}, 50);",
         "  await db.update(users).set({ active: false });",
+        "  await db.transaction(async (tx: any) => { await db.insert(users).values({ id: 1 }); return tx; });",
         "  sql.raw(url);",
         "  Effect.map(Effect.flatMap(url, helper), helper);",
         "  Effect.try(() => JSON.parse(url));",
@@ -120,10 +122,10 @@ describe("oxlint CLI integration with coding-kit JS plugin", () => {
       ).toBe(true);
     }
 
-    expect(result.diagnostics.length).toBeGreaterThanOrEqual(18);
+    expect(result.diagnostics.length).toBeGreaterThanOrEqual(20);
   });
 
-  it("reports zero false positives on clean code using safe patterns for all 18 rules", () => {
+  it("reports zero false positives on clean code using safe patterns for all 20 rules", () => {
     const cleanFile = join(tempDir, "clean.tsx");
     writeFileSync(
       cleanFile,
@@ -142,10 +144,12 @@ describe("oxlint CLI integration with coding-kit JS plugin", () => {
         "  if (maxTokens === 4096) { c.redirect(safeRedirectUrl(nextUrl)); }",
         "  await db.update(users).set({ active: true }).where(eq(users.id, id));",
         "  await db.delete(users).where(eq(users.id, id));",
+        "  await db.transaction(async (tx: any) => { await tx.insert(users).values({ id }); });",
+        '  const safeJson: unknown = JSON.parse("{}");',
         "  const q = sql`SELECT * FROM users WHERE id = ${id}`;",
         "  const prog = Effect.succeed(q).pipe(Effect.map(formatInvoice));",
         "  const parsed = Effect.try({ try: () => JSON.parse('{}'), catch: (cause) => new Error('parse', { cause }) });",
-        '  logger.info({ id, prog, parsed }, "request completed");',
+        '  logger.info({ id, prog, parsed, safeJson }, "request completed");',
         "  try { formatInvoice(1); } catch (err) { throw new Error('failed', { cause: err }); }",
         "  useEffect(() => { const onResize = () => logger.info('resized'); window.addEventListener('resize', onResize); return () => window.removeEventListener('resize', onResize); }, []);",
         '  return <meta name="viewport" content="width=device-width, initial-scale=1" />;',

@@ -14,6 +14,7 @@ Every skill in this directory is validated by `node scripts/check-skills.ts` for
 | [`grilling`](grilling/SKILL.md) | Pre-implementation design interview settling scope, invariants, failure modes, and proof of done | Before large, multi-file, security-sensitive, or ambiguous changes |
 | [`first-principles`](first-principles/SKILL.md) | Strip inherited assumptions to hard constraints, measured bottlenecks, and KISS/YAGNI core | When a proposal feels over-engineered or adds new infrastructure |
 | [`formal-verify`](formal-verify/SKILL.md) | Selective property-based testing and TLA+ modeling (skipping plain CRUD/UI) | State machines, concurrency, idempotency, retries, or parsers |
+| [`writing-tests`](writing-tests/SKILL.md) | Pre-write 4-question test value gate, planted-bug verification, and test-bloat pruning | Before writing, reviewing, or auditing unit, property, or E2E tests |
 | [`upgrade-deps`](upgrade-deps/SKILL.md) | Safe dependency, toolchain, and CI pin upgrades honoring cooldowns and cross-file parity | Bumping npm/Go deps, linters, CLI tools, or GitHub Actions |
 
 ## Installing in a repository

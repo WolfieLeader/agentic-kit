@@ -14,6 +14,14 @@ import {
 const TRY_METHODS = new Set(["try", "tryPromise"]);
 const CATCH_METHODS = new Set(["catch", "catchAll", "catchAllCause", "catchCause", "catchTag", "catchSome"]);
 
+function isStringOrTemplateNode(node: AstNode | null | undefined): boolean {
+  const target = unwrapExpression(node);
+  if (target === undefined) return false;
+  if (target.type === "Literal" && typeof target.value === "string") return true;
+  if (target.type === "TemplateLiteral") return true;
+  return false;
+}
+
 function isEffectVoidOrUndefined(node: AstNode | null | undefined): boolean {
   const target = unwrapExpression(node);
   if (target === undefined) return false;
@@ -70,13 +78,15 @@ export const effectErrorChannel: RuleModule = {
     type: "problem",
     docs: {
       description:
-        "Require typed catch mappers in Effect.try/tryPromise and disallow silently swallowing errors with Effect.void.",
+        "Require typed catch mappers in Effect.try/tryPromise, disallow silently swallowing errors with Effect.void, and disallow raw strings in Effect.die().",
     },
     messages: {
       missingCatchMapper:
         "Effect.{{method}}() without a 'catch' mapper yields an untyped UnknownException; pass { try: () => ..., catch: (cause) => new TaggedError({ cause }) }.",
       swallowedError:
         "Effect.{{method}}() silently discards errors with Effect.void; log the error, map it to a typed error, or return an explicit recovery value.",
+      dieString:
+        "Effect.die() with a raw string loses the stack trace; pass `new Error(...)` or a typed error instance instead.",
     },
     schema: [],
   },
@@ -105,6 +115,11 @@ export const effectErrorChannel: RuleModule = {
               context.report({ node, messageId: "missingCatchMapper", data: { method } });
             }
           }
+          return;
+        }
+
+        if (method === "die" && args.length > 0 && isStringOrTemplateNode(args[0])) {
+          context.report({ node, messageId: "dieString" });
           return;
         }
 

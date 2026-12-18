@@ -288,8 +288,6 @@ Inside those linters every check is decided by name in `checks.yaml`, and a prof
 - rowserrcheck reports rows from pgx only in a package that imports `github.com/jackc/pgx/v5` itself. A package that reaches pgx through `pgxpool` alone is not checked.
 - `a != b` on two `time.Time` values is not reported by `golangci-lint` alone (`staticcheck QF1009` knows `==` only, and `revive`'s `time-equal` is off for flaky type loading). [`kit-vet`](analyzers/README.md)'s `timeequal` reports it, and `kit check` fails without `kit-vet`.
 - musttag v0.14.0 stops the whole run with an error on `json.Unmarshal(f())`, where `f` returns both arguments. The error names musttag; pass the two values as two arguments.
-- A repository task a grant allows, such as `Bash(npm test)`, runs the `package.json`, `Makefile` or `justfile` of the folder the shell is in, which a `cd` before it moves, into a dependency's folder too.
-- `Bash(git add *)` and `Bash(git commit *)` rely on the Bash tool opening no editor: Claude Code sets `GIT_EDITOR=true` for it, which its docs do not state. Were that to change, `git commit -e` or `git add -e` could open an editor that reads a here-document as its commands.
 
 ## Moving to a new golangci-lint or Go
 

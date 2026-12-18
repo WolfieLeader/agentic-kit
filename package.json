@@ -1,0 +1,14 @@
+{
+  "name": "paved-workspace",
+  "private": true,
+  "type": "module",
+  "packageManager": "pnpm@12.29.0",
+  "engines": {
+    "node": ">=26.15.0"
+  },
+  "scripts": {
+    "prepare": "git config core.hooksPath .githooks || true",
+    "verify": "node scripts/verify.ts",
+    "verify:full": "node scripts/verify.ts --full"
+  }
+}

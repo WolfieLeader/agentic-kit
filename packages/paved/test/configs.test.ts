@@ -1,0 +1,407 @@
+import { execFileSync } from "node:child_process";
+import fs from "node:fs";
+import os from "node:os";
+import path from "node:path";
+
+import { HtmlValidate } from "html-validate";
+import stylelint from "stylelint";
+import { describe, expect, it } from "vitest";
+
+import { htmlValidateConfig } from "../src/html-validate/index.ts";
+import { knipConfig } from "../src/knip/index.ts";
+import { defaultOxfmtConfig, oxfmtConfig } from "../src/oxfmt/index.ts";
+import {
+  base,
+  browser,
+  cli,
+  definePavedConfig,
+  effect,
+  effectPluginConfig,
+  library,
+  node,
+  override,
+  pavedPlugin,
+  plain,
+  react,
+  regexp,
+  service,
+  tanstackStart,
+  TEST_FILES,
+  webApp,
+  workers,
+} from "../src/oxlint/index.ts";
+import { stylelintConfig } from "../src/stylelint/index.ts";
+
+describe("oxlint override()", () => {
+  it("throws when reason is missing, whitespace, or shorter than 10 characters", () => {
+    expect(() => override({ files: ["src/config.ts"], rules: { "node/no-process-env": "off" }, reason: "" })).toThrow(
+      /at least 10/,
+    );
+
+    expect(() =>
+      override({
+        files: ["src/config.ts"],
+        rules: { "node/no-process-env": "off" },
+        reason: "   short   ",
+      }),
+    ).toThrow(/at least 10/);
+
+    expect(() =>
+      override({
+        files: ["src/config.ts"],
+        rules: { "node/no-process-env": "off" },
+        reason: "123456789",
+      }),
+    ).toThrow(/at least 10/);
+  });
+
+  it("throws when files is empty", () => {
+    expect(() =>
+      override({
+        files: [],
+        rules: { "node/no-process-env": "off" },
+        reason: "Reads environment configuration once at startup.",
+      }),
+    ).toThrow(/at least one file glob/);
+  });
+
+  it("strips reason and returns a valid OxlintOverride", () => {
+    const result = override({
+      files: ["src/config.ts"],
+      excludeFiles: ["src/config.test.ts"],
+      rules: { "node/no-process-env": "off" },
+      reason: "Central configuration loader reads environment variables once at boot.",
+    });
+
+    expect(result).toEqual({
+      files: ["src/config.ts"],
+      excludeFiles: ["src/config.test.ts"],
+      rules: { "node/no-process-env": "off" },
+    });
+    expect("reason" in result).toBe(false);
+  });
+});
+
+describe("oxlint layers and definePavedConfig()", () => {
+  it("configures base with all categories off, strict options, paved plugin, and test overrides", () => {
+    expect(base.categories).toEqual({
+      correctness: "off",
+      suspicious: "off",
+      pedantic: "off",
+      perf: "off",
+      style: "off",
+      restriction: "off",
+      nursery: "off",
+    });
+
+    expect(base.options).toEqual({
+      typeAware: true,
+      typeCheck: false,
+      denyWarnings: true,
+      reportUnusedDisableDirectives: "error",
+    });
+
+    expect(base.jsPlugins).toEqual([pavedPlugin()]);
+
+    const rules = base.rules as Record<string, unknown>;
+    expect(rules["eslint/no-debugger"]).toBe("error");
+    expect(rules["eslint/curly"]).toBeUndefined();
+    expect(rules["paved/no-local-date-string"]).toBe("error");
+    expect(rules["paved/require-fetch-deadline"]).toBe("error");
+    expect(rules["paved/no-module-state"]).toBe("error");
+    expect(rules["paved/structured-logs"]).toBe("error");
+    expect(rules["paved/no-second-way"]).toBeUndefined();
+    expect(rules["paved/no-unfailable-test"]).toBeUndefined();
+    expect(rules["paved/no-real-time-wait-in-tests"]).toBeUndefined();
+
+    const testOverride = base.overrides?.find((o) => JSON.stringify(o.files) === JSON.stringify(TEST_FILES));
+    expect(testOverride).toBeDefined();
+    const testRules = testOverride?.rules as Record<string, unknown>;
+    expect(testRules["eslint/complexity"]).toBe("off");
+    expect(testRules["eslint/no-script-url"]).toBe("off");
+    expect(testRules["paved/no-module-state"]).toBe("off");
+    expect(testRules["paved/structured-logs"]).toBe("off");
+    expect(testRules["paved/require-fetch-deadline"]).toBe("off");
+    expect(testRules["paved/no-unfailable-test"]).toBe("error");
+    expect(testRules["paved/no-real-time-wait-in-tests"]).toBe("error");
+  });
+
+  it("composes node + effect + service layers by name or by preset reference identically", () => {
+    const byName = definePavedConfig({ layers: ["node", "effect", "service"] });
+    const byPreset = definePavedConfig({ layers: [node, effect, service] });
+    expect(byName).toEqual(byPreset);
+
+    const rules = byName.rules as Record<string, unknown>;
+    expect(rules["node/no-path-concat"]).toBe("error");
+    expect(rules["node/no-process-env"]).toBe("error");
+    expect(rules["eslint/no-console"]).toBe("error");
+    expect(rules["paved/env-only-in-config"]).toBe("error");
+    expect(rules["paved/drizzle-write-needs-where"]).toBe("error");
+    expect(rules["paved/no-raw-sql-sinks"]).toBe("error");
+    expect(rules["paved/effect-pipe"]).toBe("error");
+    expect(rules["paved/effect-error-channel"]).toBe("error");
+
+    const importsJson = JSON.stringify(rules["eslint/no-restricted-imports"]);
+    expect(importsJson).toContain('"name":"neverthrow"');
+    expect(importsJson).toContain('"name":"axios"');
+    expect(importsJson).toContain('"name":"express"');
+    expect(importsJson).toContain('"regex":"^fp-ts/"');
+    expect(importsJson).toContain("Effect Schema");
+    expect(importsJson).not.toContain('"name":"effect"');
+  });
+
+  it("composes workers + plain + library with generated ignores and plain bans", () => {
+    const config = definePavedConfig({ layers: [workers, plain, library] });
+    const rules = config.rules as Record<string, unknown>;
+
+    expect(config.ignorePatterns).toContain("worker-configuration.d.ts");
+    expect(rules["eslint/no-console"]).toBe("error");
+    expect(rules["node/no-process-env"]).toBeUndefined();
+    expect(rules["paved/env-only-in-config"]).toBe("error");
+
+    const importsJson = JSON.stringify(rules["eslint/no-restricted-imports"]);
+    expect(importsJson).toContain('"name":"effect"');
+    expect(importsJson).toContain('"regex":"^effect/"');
+    expect(importsJson).not.toContain('"name":"neverthrow"');
+  });
+
+  it("composes browser + react + tanstackStart + webApp + regexp layers cleanly", () => {
+    const config = definePavedConfig({
+      layers: [browser, react, tanstackStart, webApp, regexp],
+      ignorePatterns: ["dist/**"],
+      overrides: [
+        override({
+          files: ["scripts/**/*.ts"],
+          rules: { "eslint/no-console": "off" },
+          reason: "CLI build scripts print progress to stdout.",
+        }),
+      ],
+    });
+
+    expect(config.plugins).toContain("react");
+    expect(config.plugins).toContain("jsx-a11y");
+    expect(config.jsPlugins).toContain("paved/plugin");
+    expect(config.jsPlugins).toContain("eslint-plugin-regexp");
+    expect(config.ignorePatterns).toContain("src/routeTree.gen.ts");
+    expect(config.ignorePatterns).toContain("dist/**");
+
+    const rules = config.rules as Record<string, unknown>;
+    expect(rules["paved/react-effect-discipline"]).toBe("error");
+    expect(rules["paved/no-zoom-lock"]).toBe("error");
+    expect(rules["regexp/no-super-linear-backtracking"]).toBe("error");
+    expect(rules["regexp/no-super-linear-move"]).toBe("error");
+
+    const importsJson = JSON.stringify(rules["eslint/no-restricted-imports"]);
+    expect(importsJson).toContain('"name":"zod"');
+    expect(importsJson).toContain('"name":"react-router"');
+    expect(importsJson).toContain('"name":"react-helmet"');
+    expect(importsJson).toContain('"name":"react-hook-form"');
+    expect(importsJson).toContain('"name":"swr"');
+    expect(importsJson).toContain('"name":"sanitize-html"');
+  });
+
+  it("exports cli preset without breaking composition", () => {
+    const config = definePavedConfig({ layers: [node, plain, cli] });
+    const rules = config.rules as Record<string, unknown>;
+    expect(rules["eslint/no-console"]).toBeUndefined();
+    expect(rules["node/no-path-concat"]).toBe("error");
+  });
+
+  it("generates @effect/language-service plugin config from effect diagnostics", () => {
+    const defaultEffect = effectPluginConfig();
+    expect(defaultEffect.name).toBe("@effect/language-service");
+    expect(defaultEffect.ignoreEffectErrorsInTscExitCode).toBe(false);
+    expect(defaultEffect.diagnosticSeverity["floatingEffect"]).toBe("error");
+    expect(defaultEffect.diagnosticSeverity["missingEffectContext"]).toBe("error");
+    expect(defaultEffect.diagnosticSeverity["unnecessaryArrowBlock"]).toBe("off");
+    expect(defaultEffect.diagnosticSeverity["preferSchemaOverJson"]).toBeUndefined();
+
+    const libEffect = effectPluginConfig(["effect", "library"]);
+    expect(libEffect.diagnosticSeverity["apiStabilityLeak"]).toBe("error");
+    expect(defaultEffect.diagnosticSeverity["apiStabilityLeak"]).toBe("off");
+  });
+});
+
+describe("oxfmtConfig()", () => {
+  it("provides strict default formatting settings", () => {
+    expect(defaultOxfmtConfig).toEqual({
+      printWidth: 120,
+      sortImports: true,
+      ignorePatterns: ["**/*.md", "pnpm-lock.yaml"],
+    });
+  });
+
+  it("adds normalized sortTailwindcss and deduplicates ignorePatterns", () => {
+    const config = oxfmtConfig({
+      tailwindStylesheet: "src/styles/app.css",
+      ignorePatterns: ["**/*.md", "dist/**", "src/routeTree.gen.ts"],
+    });
+
+    expect(config).toEqual({
+      printWidth: 120,
+      sortImports: true,
+      ignorePatterns: ["**/*.md", "pnpm-lock.yaml", "dist/**", "src/routeTree.gen.ts"],
+      sortTailwindcss: {
+        stylesheet: "./src/styles/app.css",
+      },
+    });
+  });
+});
+
+describe("stylelintConfig()", () => {
+  it("enables baseline, logical, tailwind, and motion layers cleanly", async () => {
+    const config = stylelintConfig({
+      baseline: "newly",
+      logical: true,
+      tailwind: true,
+      motion: true,
+      ignoreFiles: ["dist/**"],
+      exceptions: [
+        {
+          rule: "no-descending-specificity",
+          files: ["src/legacy.css"],
+          reason: "Third-party widget stylesheet requires legacy selector ordering.",
+        },
+      ],
+    });
+
+    expect(config.plugins).toEqual(["stylelint-plugin-use-baseline"]);
+    expect(config.ignoreFiles).toEqual(["dist/**"]);
+    expect(config.rules?.["plugin/use-baseline"]).toEqual([true, { available: "newly" }]);
+    expect(config.rules?.["property-layout-mappings"]).toBe("flow-relative");
+    expect(config.rules?.["unit-layout-mappings"]).toBe("flow-relative");
+    expect(config.rules?.["value-keyword-layout-mappings"]).toBe("flow-relative");
+    expect(config.rules?.["at-rule-no-unknown"]).toEqual([
+      true,
+      {
+        ignoreAtRules: ["theme", "source", "utility", "variant", "custom-variant", "reference", "plugin"],
+      },
+    ]);
+    expect(config.rules?.["at-rule-prelude-no-invalid"]).toEqual([true, { ignoreAtRules: ["media", "apply"] }]);
+
+    const badMotion = await stylelint.lint({
+      code: ".card { transition: all 200ms ease-out; }",
+      config: stylelintConfig({ motion: true }),
+    });
+    expect(badMotion.errored).toBe(true);
+    expect(badMotion.results[0]?.warnings.some((w) => w.rule === "declaration-property-value-disallowed-list")).toBe(
+      true,
+    );
+
+    const goodMotion = await stylelint.lint({
+      code: ".card { transition: transform 200ms ease-out, opacity 200ms ease-out; }",
+      config: stylelintConfig({ motion: true }),
+    });
+    expect(goodMotion.errored).toBe(false);
+  });
+
+  it("rejects exceptions with short reasons", () => {
+    expect(() =>
+      stylelintConfig({
+        exceptions: [{ rule: "block-no-empty", files: ["a.css"], reason: "short" }],
+      }),
+    ).toThrow(/at least 10/);
+  });
+});
+
+describe("htmlValidateConfig()", () => {
+  it("flags invalid HTML and accepts valid HTML", async () => {
+    const validator = new HtmlValidate(htmlValidateConfig());
+
+    const bad = await validator.validateString('<img src="hero.png">');
+    expect(bad.valid).toBe(false);
+
+    const good = await validator.validateString(
+      '<!doctype html><html lang="en"><head><title>Home</title></head><body><img src="hero.png" alt="Hero"></body></html>',
+    );
+    expect(good.valid).toBe(true);
+  });
+
+  it("supports justified exceptions and rejects short reasons", async () => {
+    expect(() => htmlValidateConfig({ exceptions: [{ rule: "wcag/h37", reason: "nope" }] })).toThrow(/at least 10/);
+
+    const config = htmlValidateConfig({
+      exceptions: [{ rule: "wcag/h37", reason: "Email template uses decorative pixel tracking image." }],
+    });
+    expect(config.rules?.["wcag/h37"]).toBe("off");
+  });
+});
+
+describe("knipConfig()", () => {
+  it("returns strict defaults and merges overrides", () => {
+    const config = knipConfig({
+      entry: ["src/index.ts"],
+      ignoreFiles: ["custom/generated.ts"],
+      rules: { duplicates: "off" },
+    });
+
+    expect(config.treatConfigHintsAsErrors).toBe(true);
+    expect(config.treatTagHintsAsErrors).toBe(true);
+    expect(config.entry).toEqual(["src/index.ts"]);
+    expect(config.ignoreFiles).toEqual([
+      "**/*.gen.ts",
+      "**/routeTree.gen.ts",
+      "worker-configuration.d.ts",
+      "custom/generated.ts",
+    ]);
+    expect(config.rules?.files).toBe("error");
+    expect(config.rules?.exports).toBe("error");
+    expect(config.rules?.duplicates).toBe("off");
+  });
+});
+
+describe("src/tsconfig presets", () => {
+  const tsconfigDir = path.resolve(import.meta.dirname, "../src/tsconfig");
+  const expectedFiles = [
+    "base.json",
+    "node.json",
+    "workers.json",
+    "browser.json",
+    "react.json",
+    "tanstack-start.json",
+    "library.json",
+  ];
+
+  it("ships valid JSON for every composable tsconfig preset and local-time.d.ts", () => {
+    expect(fs.existsSync(path.join(tsconfigDir, "local-time.d.ts"))).toBe(true);
+
+    for (const file of expectedFiles) {
+      const parsed = JSON.parse(fs.readFileSync(path.join(tsconfigDir, file), "utf8")) as {
+        compilerOptions?: Record<string, unknown>;
+        files?: string[];
+      };
+      expect(parsed.compilerOptions, `${file} compilerOptions`).toBeDefined();
+      if (file === "base.json") {
+        expect(parsed.files).toEqual(["./local-time.d.ts"]);
+      }
+    }
+  });
+
+  it("resolves local-time.d.ts and composes layers cleanly under tsrs", () => {
+    const tsrsBin = path.resolve(import.meta.dirname, "../node_modules/.bin/tsrs");
+    const tmp = fs.mkdtempSync(path.join(os.tmpdir(), "paved-tsconfig-test-"));
+    try {
+      fs.mkdirSync(path.join(tmp, "src"));
+      fs.writeFileSync(path.join(tmp, "worker-configuration.d.ts"), "declare const BINDING: string;\n");
+      fs.writeFileSync(
+        path.join(tmp, "tsconfig.json"),
+        JSON.stringify({
+          extends: [path.join(tsconfigDir, "base.json"), path.join(tsconfigDir, "workers.json")],
+          include: ["src/**/*.ts"],
+        }),
+      );
+      fs.writeFileSync(path.join(tmp, "src/index.ts"), "export const value: string = BINDING;\n");
+
+      const shown = execFileSync(tsrsBin, ["--showConfig", "-p", path.join(tmp, "tsconfig.json")], {
+        encoding: "utf8",
+      });
+      expect(shown).toContain("local-time.d.ts");
+
+      execFileSync(tsrsBin, ["--noEmit", "-p", path.join(tmp, "tsconfig.json")], {
+        encoding: "utf8",
+      });
+    } finally {
+      fs.rmSync(tmp, { recursive: true, force: true });
+    }
+  });
+});

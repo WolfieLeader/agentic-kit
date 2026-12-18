@@ -1,0 +1,740 @@
+import { RuleTester } from "oxlint/plugins-dev";
+import { describe, expect, it } from "vitest";
+
+import pavedPlugin, { pavedRules } from "../../src/plugin/index.ts";
+
+RuleTester.describe = describe;
+RuleTester.it = it;
+
+const tsTester = new RuleTester({
+  languageOptions: {
+    parserOptions: {
+      lang: "ts",
+    },
+  },
+});
+
+const tsxTester = new RuleTester({
+  languageOptions: {
+    parserOptions: {
+      lang: "tsx",
+    },
+  },
+});
+
+describe("pavedPlugin metadata", () => {
+  it("exports plugin name 'paved' and all 18 rules with docs and messages", () => {
+    expect(pavedPlugin.meta.name).toBe("paved");
+    expect(Object.keys(pavedPlugin.rules)).toHaveLength(18);
+    expect(pavedPlugin.rules).toBe(pavedRules);
+
+    for (const [name, rule] of Object.entries(pavedPlugin.rules)) {
+      expect(rule.meta.docs.description.length, `${name} docs.description`).toBeGreaterThan(10);
+      expect(Object.keys(rule.meta.messages).length, `${name} messages`).toBeGreaterThan(0);
+    }
+  });
+});
+
+function getRule(name: string) {
+  const rule = pavedPlugin.rules[name];
+  if (rule === undefined) {
+    throw new Error(`Missing rule '${name}' in pavedPlugin`);
+  }
+  return rule as unknown as Parameters<RuleTester["run"]>[1];
+}
+
+// 1. no-local-date-string
+tsTester.run("no-local-date-string", getRule("no-local-date-string"), {
+  valid: [
+    'const d = "2026-01-01";',
+    'const d = "2026-01-01T10:00:00Z";',
+    'const d = "2026-01-01T10:00:00.123Z";',
+    'const d = "2026-01-01T10:00+02:00";',
+    'const d = "2026-01-01T10:00:00-05:30";',
+    'const d = new Date("2026-01-01");',
+    'const d = new Date("2026-01-01T10:00:00Z");',
+    'const ts = Date.parse("2026-01-01T10:00:00+00:00");',
+    "const d = new Date(1700000000000);",
+    "const d = new Date(2026, 0, 1);",
+    "const d = new Date();",
+    "const d = new Date(input);",
+    'const msg = "hello world";',
+  ],
+  invalid: [
+    {
+      code: 'const d = "2026-01-01T10:00";',
+      errors: [{ messageId: "local", data: { text: "2026-01-01T10:00" } }],
+    },
+    {
+      code: 'const d = "2026-01-01 10:00:00";',
+      errors: [{ messageId: "local", data: { text: "2026-01-01 10:00:00" } }],
+    },
+    {
+      code: "const d = `2026-01-01T10:00:00.500`;",
+      errors: [{ messageId: "local", data: { text: "2026-01-01T10:00:00.500" } }],
+    },
+    {
+      code: 'const d = new Date("Jan 1, 2026");',
+      errors: [{ messageId: "parsed", data: { text: "Jan 1, 2026" } }],
+    },
+    {
+      code: 'const ts = Date.parse("2026/01/01");',
+      errors: [{ messageId: "parsed", data: { text: "2026/01/01" } }],
+    },
+  ],
+});
+
+// 2. no-unfailable-test
+tsTester.run("no-unfailable-test", getRule("no-unfailable-test"), {
+  valid: [
+    'import { computePort } from "./server"; expect(computePort()).toBe(8080);',
+    'import { config } from "./config"; expect(getActivePort()).toBe(config.port);',
+    'import { defaults } from "./config"; expect(defaults.port).toBe(otherValue);',
+    'const actual = formatPrice(100); expect(actual).toBe("$1.00");',
+    "expect(items).toHaveLength(3);",
+  ],
+  invalid: [
+    {
+      code: "expect(true).toBe(true);",
+      errors: [{ messageId: "constant" }],
+    },
+    {
+      code: 'expect("ok").toEqual("ok");',
+      errors: [{ messageId: "constant" }],
+    },
+    {
+      code: "expect(`static`).not.toBe('other');",
+      errors: [{ messageId: "constant" }],
+    },
+    {
+      code: 'import { config } from "./config"; expect(config.port).toBe(8080);',
+      errors: [{ messageId: "restated", data: { name: "config.port" } }],
+    },
+    {
+      code: 'import { DEFAULT_HEADERS } from "./http"; expect(DEFAULT_HEADERS).toEqual({ accept: "json" });',
+      errors: [{ messageId: "restated", data: { name: "DEFAULT_HEADERS" } }],
+    },
+  ],
+});
+
+// 3. require-fetch-deadline
+tsTester.run("require-fetch-deadline", getRule("require-fetch-deadline"), {
+  valid: [
+    'fetch("https://api.example.com", { signal: AbortSignal.timeout(5000) });',
+    'fetch(url, { method: "POST", body, signal });',
+    'fetch(url, { ...init, method: "POST" });',
+    "fetch(url, requestInit);",
+    "globalThis.fetch(url, { signal: controller.signal });",
+    "fetch(new Request(url, { signal: AbortSignal.timeout(3000) }));",
+    'cache.fetch("key");',
+    "db.fetch(query);",
+  ],
+  invalid: [
+    {
+      code: 'fetch("https://api.example.com");',
+      errors: [{ messageId: "missingSignal" }],
+    },
+    {
+      code: 'fetch(url, { method: "POST", body: JSON.stringify(payload) });',
+      errors: [{ messageId: "missingSignal" }],
+    },
+    {
+      code: 'fetch(url, { method: "GET" } as RequestInit);',
+      errors: [{ messageId: "missingSignal" }],
+    },
+    {
+      code: "globalThis.fetch(url);",
+      errors: [{ messageId: "missingSignal" }],
+    },
+    {
+      code: "fetch(url, undefined);",
+      errors: [{ messageId: "missingSignal" }],
+    },
+  ],
+});
+
+// 4. no-plain-secret-compare
+tsTester.run("no-plain-secret-compare", getRule("no-plain-secret-compare"), {
+  valid: [
+    "if (token === null) {}",
+    "if (secret === undefined) {}",
+    'if (apiKey === "") {}',
+    'if (password !== "") {}',
+    'if (typeof token === "string") {}',
+    "if (maxTokens === 4096) {}",
+    "if (nextPageToken === prevPageToken) {}",
+    'if (tokenType === "bearer") {}',
+    'if (secretName === "db_password") {}',
+    'if (apiKeyPrefix === "pk_live_") {}',
+    "if (password.length === 32) {}",
+    "if (designToken === otherToken) {}",
+    'if (username === "alice") {}',
+  ],
+  invalid: [
+    {
+      code: "if (secret === expectedSecret) {}",
+      errors: [{ messageId: "plainCompare", data: { name: "secret", operator: "===" } }],
+    },
+    {
+      code: "if (req.headers.authHeader !== expected) {}",
+      errors: [{ messageId: "plainCompare", data: { name: "authHeader", operator: "!==" } }],
+    },
+    {
+      code: "if (computedHmac == headerSignature) {}",
+      errors: [{ messageId: "plainCompare", data: { name: "computedHmac", operator: "==" } }],
+    },
+    {
+      code: 'if (user.password === "hunter2") {}',
+      errors: [{ messageId: "plainCompare", data: { name: "password", operator: "===" } }],
+    },
+    {
+      code: "if (provided === storedApiKey) {}",
+      errors: [{ messageId: "plainCompare", data: { name: "storedApiKey", operator: "===" } }],
+    },
+    {
+      code: "if (actualDigest != expectedDigest) {}",
+      errors: [{ messageId: "plainCompare", data: { name: "actualDigest", operator: "!=" } }],
+    },
+    {
+      code: "if (csrfToken === incoming) {}",
+      errors: [{ messageId: "plainCompare", data: { name: "csrfToken", operator: "===" } }],
+    },
+  ],
+});
+
+// 5. no-dynamic-regexp
+tsTester.run("no-dynamic-regexp", getRule("no-dynamic-regexp"), {
+  valid: [
+    "const re = /^[a-z]+$/i;",
+    'const re = new RegExp("^[a-z]+$", "i");',
+    "const re = new RegExp(`^foo$`);",
+    'const re = RegExp("foo" + "bar", "g");',
+    "const re = new RegExp(/abc/, 'g');",
+    "const re = new RegExp();",
+  ],
+  invalid: [
+    {
+      code: "const re = new RegExp(userInput);",
+      errors: [{ messageId: "dynamic" }],
+    },
+    {
+      code: 'const re = RegExp(pattern, "i");',
+      errors: [{ messageId: "dynamic" }],
+    },
+    {
+      code: "const re = new RegExp(`^${prefix}.*$`);",
+      errors: [{ messageId: "dynamic" }],
+    },
+    {
+      code: 'const re = new RegExp("^" + input);',
+      errors: [{ messageId: "dynamic" }],
+    },
+    {
+      code: "const re = globalThis.RegExp(raw);",
+      errors: [{ messageId: "dynamic" }],
+    },
+  ],
+});
+
+// 6. safe-redirect
+tsTester.run("safe-redirect", getRule("safe-redirect"), {
+  valid: [
+    'Response.redirect("/login");',
+    'Response.redirect(new URL("/dashboard", request.url));',
+    'c.redirect("/settings", 302);',
+    'res.redirect(302, "/home");',
+    "res.redirect(safeRedirectUrl(nextUrl));",
+    "c.redirect(validateRedirectTarget(req.query.next));",
+    'window.location.href = "/checkout";',
+    "window.location.href = safeRedirectUrl(target);",
+    'window.location.assign("/profile");',
+    'const title = "not a redirect";',
+  ],
+  invalid: [
+    {
+      code: "Response.redirect(nextUrl);",
+      errors: [{ messageId: "unsafeRedirect" }],
+    },
+    {
+      code: 'c.redirect("//evil.example/phish");',
+      errors: [{ messageId: "unsafeRedirect" }],
+    },
+    {
+      code: "res.redirect(302, req.query.next);",
+      errors: [{ messageId: "unsafeRedirect" }],
+    },
+    {
+      code: "window.location.href = returnTo;",
+      errors: [{ messageId: "unsafeRedirect" }],
+    },
+    {
+      code: "Response.redirect(new URL(userPath, request.url));",
+      errors: [{ messageId: "unsafeRedirect" }],
+    },
+    {
+      code: "c.redirect(`/${nextPath}`);",
+      errors: [{ messageId: "unsafeRedirect" }],
+    },
+    {
+      code: 'window.location.replace("https://untrusted.example");',
+      errors: [{ messageId: "unsafeRedirect" }],
+    },
+  ],
+});
+
+// 7. no-real-time-wait-in-tests
+tsTester.run("no-real-time-wait-in-tests", getRule("no-real-time-wait-in-tests"), {
+  valid: [
+    "vi.useFakeTimers();",
+    "vi.advanceTimersByTime(500);",
+    'await TestClock.adjust("5 seconds");',
+    'await page.waitForSelector("[data-ready]");',
+    "await expect.poll(() => status).toBe('ready');",
+  ],
+  invalid: [
+    {
+      code: "setTimeout(done, 100);",
+      errors: [{ messageId: "realTimeWait", data: { name: "setTimeout" } }],
+    },
+    {
+      code: "setInterval(check, 50);",
+      errors: [{ messageId: "realTimeWait", data: { name: "setInterval" } }],
+    },
+    {
+      code: "await page.waitForTimeout(1000);",
+      errors: [{ messageId: "realTimeWait", data: { name: "waitForTimeout" } }],
+    },
+    {
+      code: "await new Promise((r) => setTimeout(r, 250));",
+      errors: [{ messageId: "realTimeWait", data: { name: "setTimeout" } }],
+    },
+    {
+      code: "globalThis.setTimeout(cb, 10);",
+      errors: [{ messageId: "realTimeWait", data: { name: "setTimeout" } }],
+    },
+  ],
+});
+
+// 8. no-module-state
+tsTester.run("no-module-state", getRule("no-module-state"), {
+  valid: [
+    'const API_VERSION = "v1";',
+    "const MAX_RETRIES = 3;",
+    "const EMAIL_RE = /^[^@]+@[^@]+$/;",
+    "const TOKEN_SYM = Symbol('token');",
+    "const DEFAULT_CONFIG = { timeoutMs: 5000, retries: 3 };",
+    'const ALLOWED_ROLES = ["admin", "member"];',
+    "const EMPTY_LIST = [] as const;",
+    "const EMPTY_MAP = Object.freeze({});",
+    "const handler = (x: number) => x + 1;",
+    "class Service { cache = new Map(); }",
+    "function handleRequest() { let count = 0; const seen = new Set(); const list = []; const obj = {}; return { count, seen, list, obj }; }",
+  ],
+  invalid: [
+    {
+      code: "let requestCount = 0;",
+      errors: [{ messageId: "topLevelLet", data: { kind: "let", name: "requestCount" } }],
+    },
+    {
+      code: "export let activeUser: string | null = null;",
+      errors: [{ messageId: "topLevelLet", data: { kind: "let", name: "activeUser" } }],
+    },
+    {
+      code: "const sessionCache = new Map<string, string>();",
+      errors: [{ messageId: "mutableCollection", data: { collection: "Map", name: "sessionCache" } }],
+    },
+    {
+      code: "export const seenIds = new Set<string>();",
+      errors: [{ messageId: "mutableCollection", data: { collection: "Set", name: "seenIds" } }],
+    },
+    {
+      code: "const refs = new WeakMap();",
+      errors: [{ messageId: "mutableCollection", data: { collection: "WeakMap", name: "refs" } }],
+    },
+    {
+      code: "const tracked = new WeakSet();",
+      errors: [{ messageId: "mutableCollection", data: { collection: "WeakSet", name: "tracked" } }],
+    },
+    {
+      code: "const queue: string[] = [];",
+      errors: [{ messageId: "mutableLiteral", data: { name: "queue" } }],
+    },
+    {
+      code: "const store = {} as Record<string, unknown>;",
+      errors: [{ messageId: "mutableLiteral", data: { name: "store" } }],
+    },
+  ],
+});
+
+// 9. env-only-in-config
+tsTester.run("env-only-in-config", getRule("env-only-in-config"), {
+  valid: [
+    "const url = import.meta.url;",
+    "const dir = process.cwd();",
+    "const ver = Bun.version;",
+    "const args = Deno.args;",
+    "const mode = appConfig.env;",
+    "function load(env: Record<string, string>) { return env.PORT; }",
+  ],
+  invalid: [
+    {
+      code: "const port = process.env.PORT;",
+      errors: [{ messageId: "envAccess", data: { source: "process.env" } }],
+    },
+    {
+      code: 'const key = Bun.env["API_KEY"];',
+      errors: [{ messageId: "envAccess", data: { source: "Bun.env" } }],
+    },
+    {
+      code: 'const dbUrl = Deno.env.get("DATABASE_URL");',
+      errors: [{ messageId: "envAccess", data: { source: "Deno.env" } }],
+    },
+    {
+      code: "const mode = import.meta.env.MODE;",
+      errors: [{ messageId: "envAccess", data: { source: "import.meta.env" } }],
+    },
+    {
+      code: "const { NODE_ENV } = globalThis.process.env;",
+      errors: [{ messageId: "envAccess", data: { source: "process.env" } }],
+    },
+  ],
+});
+
+// 10. drizzle-write-needs-where
+tsTester.run("drizzle-write-needs-where", getRule("drizzle-write-needs-where"), {
+  valid: [
+    "await db.update(users).set({ active: false }).where(eq(users.id, userId));",
+    "await tx.update(users).set({ name }).where(eq(users.id, id)).returning();",
+    "await db.delete(sessions).where(eq(sessions.userId, userId));",
+    "await ctx.db.delete(tokens).where(lt(tokens.expiresAt, now)).returning();",
+    'crypto.createHash("sha256").update(payload).digest("hex");',
+    "seenIds.delete(id);",
+    "cacheMap.delete(key);",
+    'headers.delete("authorization");',
+    'app.delete("/items/:id", deleteItemHandler);',
+  ],
+  invalid: [
+    {
+      code: "await db.update(users).set({ active: false });",
+      errors: [{ messageId: "updateMissingWhere" }],
+    },
+    {
+      code: "await tx.update(users).set({ role: 'member' }).returning();",
+      errors: [{ messageId: "updateMissingWhere" }],
+    },
+    {
+      code: "await db.delete(users);",
+      errors: [{ messageId: "deleteMissingWhere" }],
+    },
+    {
+      code: "await tx.delete(sessions).returning();",
+      errors: [{ messageId: "deleteMissingWhere" }],
+    },
+    {
+      code: "await ctx.writeDb.delete(orders);",
+      errors: [{ messageId: "deleteMissingWhere" }],
+    },
+  ],
+});
+
+// 11. no-raw-sql-sinks
+tsTester.run("no-raw-sql-sinks", getRule("no-raw-sql-sinks"), {
+  valid: [
+    'const order = sql.raw("ASC");',
+    "const ts = sql.raw(`CURRENT_TIMESTAMP`);",
+    "const q = sql`SELECT * FROM users WHERE id = ${userId}`;",
+    "const msg = `Select ${count} items from the list`;",
+    "const msg = `Update ${userName}'s profile settings`;",
+    'const q = "SELECT * FROM users WHERE active = true";',
+  ],
+  invalid: [
+    {
+      code: "const fragment = sql.raw(userInput);",
+      errors: [{ messageId: "dynamicRawSql" }],
+    },
+    {
+      code: "const fragment = sql.raw(`ORDER BY ${column}`);",
+      errors: [{ messageId: "dynamicRawSql" }],
+    },
+    {
+      code: 'const fragment = sql.raw("SELECT " + col);',
+      errors: [{ messageId: "dynamicRawSql" }],
+    },
+    {
+      code: "const q = `SELECT * FROM users WHERE id = ${userId}`;",
+      errors: [{ messageId: "interpolatedSql" }],
+    },
+    {
+      code: "const q = `DELETE FROM sessions WHERE user_id = ${uid}`;",
+      errors: [{ messageId: "interpolatedSql" }],
+    },
+    {
+      code: "const q = `INSERT INTO audit_log (msg) VALUES (${msg})`;",
+      errors: [{ messageId: "interpolatedSql" }],
+    },
+    {
+      code: "await pool.query(`UPDATE users SET name = ${name}`);",
+      errors: [{ messageId: "interpolatedSql" }],
+    },
+  ],
+});
+
+// 12. effect-pipe
+tsTester.run("effect-pipe", getRule("effect-pipe"), {
+  valid: [
+    "const program = fetchUser(id).pipe(Effect.flatMap(loadOrders), Effect.map(formatSummary));",
+    "const program = pipe(fetchUser(id), Effect.flatMap(loadOrders), Effect.map(formatSummary));",
+    "const program = Effect.gen(function* () { const u = yield* fetchUser(id); return u.name; });",
+    "const single = Effect.map(Effect.succeed(1), (n) => n + 1);",
+    "const both = Effect.all([Effect.succeed(1), Effect.succeed(2)]);",
+    "const forwarded = pipe(...steps);",
+  ],
+  invalid: [
+    {
+      code: "const program = Effect.map(Effect.flatMap(a, f), g);",
+      errors: [{ messageId: "nestedCombinator", data: { outer: "map", inner: "flatMap" } }],
+    },
+    {
+      code: "const program = Effect.tap(Effect.map(Effect.flatMap(a, f), g), h);",
+      errors: [{ messageId: "nestedCombinator", data: { outer: "tap", inner: "map" } }],
+    },
+    {
+      code: "const noop = pipe(value);",
+      errors: [{ messageId: "trivialPipe" }],
+    },
+    {
+      code: "const empty = pipe();",
+      errors: [{ messageId: "trivialPipe" }],
+    },
+    {
+      code: "const noop = eff.pipe();",
+      errors: [{ messageId: "trivialMethodPipe" }],
+    },
+  ],
+});
+
+// 13. effect-error-channel
+tsTester.run("effect-error-channel", getRule("effect-error-channel"), {
+  valid: [
+    "const parsed = Effect.try({ try: () => JSON.parse(raw), catch: (cause) => new ParseError({ cause }) });",
+    "const res = Effect.tryPromise({ try: () => fetch(url, { signal }), catch: (cause) => new HttpError({ cause }) });",
+    "const handled = eff.pipe(Effect.catchAll((err) => Effect.logError(err)));",
+    "const recovered = eff.pipe(Effect.catchAll(() => Effect.succeed([])));",
+    "const logged = eff.pipe(Effect.catchAll((err) => { logger.error({ err }, 'failed'); return Effect.void; }));",
+    "const spreadOpts = Effect.try({ ...baseTryOptions });",
+  ],
+  invalid: [
+    {
+      code: "const parsed = Effect.try(() => JSON.parse(raw));",
+      errors: [{ messageId: "missingCatchMapper", data: { method: "try" } }],
+    },
+    {
+      code: "const res = Effect.tryPromise(() => fetch(url, { signal }));",
+      errors: [{ messageId: "missingCatchMapper", data: { method: "tryPromise" } }],
+    },
+    {
+      code: "const res = Effect.tryPromise({ try: () => fetch(url, { signal }) });",
+      errors: [{ messageId: "missingCatchMapper", data: { method: "tryPromise" } }],
+    },
+    {
+      code: "const silent = eff.pipe(Effect.catchAll(() => Effect.void));",
+      errors: [{ messageId: "swallowedError", data: { method: "catchAll" } }],
+    },
+    {
+      code: "const silent = Effect.catchAll(eff, () => { return Effect.void; });",
+      errors: [{ messageId: "swallowedError", data: { method: "catchAll" } }],
+    },
+    {
+      code: "const silent = eff.pipe(Effect.catch(() => Effect.succeed(undefined)));",
+      errors: [{ messageId: "swallowedError", data: { method: "catch" } }],
+    },
+  ],
+});
+
+// 14. structured-logs
+tsTester.run("structured-logs", getRule("structured-logs"), {
+  valid: [
+    'logger.info("server started");',
+    'logger.info({ userId: id }, "user created");',
+    'logger.error({ err, orderId }, "payment failed");',
+    'this.logger.warn("retrying request", { attempt });',
+    'Effect.logInfo("worker ready");',
+    "const val = Math.log(x + y);",
+  ],
+  invalid: [
+    {
+      code: 'console.log("hello");',
+      errors: [{ messageId: "noConsole", data: { method: "log" } }],
+    },
+    {
+      code: 'console.error("failed", err);',
+      errors: [{ messageId: "noConsole", data: { method: "error" } }],
+    },
+    {
+      code: 'globalThis.console.warn("slow");',
+      errors: [{ messageId: "noConsole", data: { method: "warn" } }],
+    },
+    {
+      code: "logger.info(`user ${id} signed in`);",
+      errors: [{ messageId: "interpolatedLog" }],
+    },
+    {
+      code: 'logger.error("failed for " + userId);',
+      errors: [{ messageId: "interpolatedLog" }],
+    },
+    {
+      code: "ctx.log.warn({ attempt }, `retry ${attempt}`);",
+      errors: [{ messageId: "interpolatedLog" }],
+    },
+    {
+      code: "Effect.logInfo(`processed ${count} items`);",
+      errors: [{ messageId: "interpolatedLog" }],
+    },
+  ],
+});
+
+// 15. require-catch-binding
+tsTester.run("require-catch-binding", getRule("require-catch-binding"), {
+  valid: [
+    "try { work(); } catch (err) { throw err; }",
+    'try { work(); } catch (err) { throw new Error("work failed", { cause: err }); }',
+    "try { work(); } catch (err) { return { ok: false, error: err }; }",
+    'try { work(); } catch (err) { logger.error({ err }, "work failed"); return null; }',
+    "try { work(); } catch (err) { if (err instanceof NotFoundError) return null; throw err; }",
+  ],
+  invalid: [
+    {
+      code: "try { work(); } catch {}",
+      errors: [{ messageId: "emptyCatch" }],
+    },
+    {
+      code: "try { work(); } catch (err) {}",
+      errors: [{ messageId: "emptyCatch" }],
+    },
+    {
+      code: "try { work(); } catch { return null; }",
+      errors: [{ messageId: "missingBinding" }],
+    },
+    {
+      code: "try { work(); } catch (err) { return null; }",
+      errors: [{ messageId: "unusedBinding", data: { name: "err" } }],
+    },
+    {
+      code: "try { work(); } catch (_err) { void _err; }",
+      errors: [{ messageId: "unusedBinding", data: { name: "_err" } }],
+    },
+    {
+      code: "try { work(); } catch (err) { const obj = { err: 1 }; return obj.err; }",
+      errors: [{ messageId: "unusedBinding", data: { name: "err" } }],
+    },
+  ],
+});
+
+// 16. no-junk-drawer-folders
+tsTester.run("no-junk-drawer-folders", getRule("no-junk-drawer-folders"), {
+  valid: [
+    'import { formatInvoice } from "./billing/invoice.ts";',
+    'import { verifySession } from "@/auth/session";',
+    'import { promisify } from "node:util";',
+    'import { helper } from "@babel/helpers";',
+    'import { parseDate } from "./dates/parse.ts";',
+    'import { cn } from "./ui/classnames.ts";',
+  ],
+  invalid: [
+    {
+      code: 'import { slugify } from "./utils/slug.ts";',
+      errors: [{ messageId: "junkDrawer", data: { source: "./utils/slug.ts", segment: "utils" } }],
+    },
+    {
+      code: 'import { format } from "../helpers";',
+      errors: [{ messageId: "junkDrawer", data: { source: "../helpers", segment: "helpers" } }],
+    },
+    {
+      code: 'import { ID } from "./common/types.ts";',
+      errors: [{ messageId: "junkDrawer", data: { source: "./common/types.ts", segment: "common" } }],
+    },
+    {
+      code: 'import { stuff } from "./misc";',
+      errors: [{ messageId: "junkDrawer", data: { source: "./misc", segment: "misc" } }],
+    },
+    {
+      code: 'import { cn } from "@/lib/utils";',
+      errors: [{ messageId: "junkDrawer", data: { source: "@/lib/utils", segment: "utils" } }],
+    },
+    {
+      code: 'export { format } from "~/shared/utils";',
+      errors: [{ messageId: "junkDrawer", data: { source: "~/shared/utils", segment: "utils" } }],
+    },
+    {
+      code: 'const mod = await import("./helpers/date.ts");',
+      errors: [{ messageId: "junkDrawer", data: { source: "./helpers/date.ts", segment: "helpers" } }],
+    },
+  ],
+});
+
+// 17. react-effect-discipline
+tsxTester.run("react-effect-discipline", getRule("react-effect-discipline"), {
+  valid: [
+    "useEffect(() => { document.title = title; }, [title]);",
+    "useEffect(() => { const onResize = () => setWidth(window.innerWidth); window.addEventListener('resize', onResize); return () => window.removeEventListener('resize', onResize); }, []);",
+    "useEffect(() => { const ctrl = new AbortController(); fetch(url, { signal: ctrl.signal }).then((r) => r.json()).then(setData); return () => ctrl.abort(); }, [url]);",
+    "useEffect(() => { setLoading(true); const ctrl = new AbortController(); fetch(url, { signal: ctrl.signal }).then(() => setLoading(false)); return () => ctrl.abort(); }, [url]);",
+    "useEffect(() => { if (isOpen) { setFocused(true); } }, [isOpen]);",
+    "React.useEffect(() => { const sub = store.subscribe(setState); return () => sub.unsubscribe(); }, [store]);",
+  ],
+  invalid: [
+    {
+      code: "useEffect(() => { document.title = title; });",
+      errors: [{ messageId: "missingDeps" }],
+    },
+    {
+      code: "React.useEffect(() => { trackPageView(); });",
+      errors: [{ messageId: "missingDeps" }],
+    },
+    {
+      code: "useEffect(() => { setFullName(`${first} ${last}`); }, [first, last]);",
+      errors: [{ messageId: "syncSetState", data: { setter: "setFullName" } }],
+    },
+    {
+      code: "useEffect(() => setFiltered(items.filter(Boolean)), [items]);",
+      errors: [{ messageId: "syncSetState", data: { setter: "setFiltered" } }],
+    },
+  ],
+});
+
+// 18. no-zoom-lock
+tsxTester.run("no-zoom-lock", getRule("no-zoom-lock"), {
+  valid: [
+    'const el = <meta name="viewport" content="width=device-width, initial-scale=1" />;',
+    'const el = <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=5" />;',
+    'const el = <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=10" />;',
+    'const el = <meta name="description" content="maximum-scale=1 demo text" />;',
+    'const viewport = "width=device-width, initial-scale=1";',
+  ],
+  invalid: [
+    {
+      code: 'const el = <meta name="viewport" content="width=device-width, initial-scale=1, user-scalable=no" />;',
+      errors: [{ messageId: "zoomLock", data: { directive: "user-scalable=no" } }],
+    },
+    {
+      code: 'const el = <meta name="viewport" content="width=device-width, user-scalable=0" />;',
+      errors: [{ messageId: "zoomLock", data: { directive: "user-scalable=0" } }],
+    },
+    {
+      code: 'const el = <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1" />;',
+      errors: [{ messageId: "zoomLock", data: { directive: "maximum-scale=1" } }],
+    },
+    {
+      code: 'const el = <meta name="viewport" content={"width=device-width, maximum-scale=1.0"} />;',
+      errors: [{ messageId: "zoomLock", data: { directive: "maximum-scale=1.0" } }],
+    },
+    {
+      code: 'export const viewport = "width=device-width, initial-scale=1, maximum-scale=1";',
+      errors: [{ messageId: "zoomLock", data: { directive: "maximum-scale=1" } }],
+    },
+    {
+      code: 'const html = `<meta name="viewport" content="width=device-width, user-scalable=no">`;',
+      errors: [{ messageId: "zoomLock", data: { directive: "user-scalable=no" } }],
+    },
+  ],
+});

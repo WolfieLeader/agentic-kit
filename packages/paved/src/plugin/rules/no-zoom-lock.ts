@@ -1,0 +1,127 @@
+import { getStringValue, isAstNode, type AstNode, type RuleModule } from "../ast.ts";
+
+const USER_SCALABLE_LOCK = /(?:^|[\s,;"'])(user-scalable\s*=\s*(?:no|0))(?=$|[\s,;"'])/i;
+const MAX_SCALE_LOCK = /(?:^|[\s,;"'])(maximum-scale\s*=\s*(?:1(?:\.0+)?|0(?:\.\d+)?))(?=$|[\s,;"'])/i;
+const VIEWPORT_CONTEXT = /\b(?:width\s*=|initial-scale\s*=|viewport)\b/i;
+
+function findZoomLockDirective(text: string): string | undefined {
+  const userScalable = USER_SCALABLE_LOCK.exec(text);
+  if (userScalable?.[1] !== undefined) return userScalable[1];
+  const maxScale = MAX_SCALE_LOCK.exec(text);
+  if (maxScale?.[1] !== undefined) return maxScale[1];
+  return undefined;
+}
+
+function getJsxAttributeName(attr: AstNode): string | undefined {
+  if (attr.type !== "JSXAttribute" || !isAstNode(attr.name)) return undefined;
+  if (attr.name.type === "JSXIdentifier" && typeof attr.name.name === "string") {
+    return attr.name.name;
+  }
+  return undefined;
+}
+
+function getJsxAttributeText(attr: AstNode): string | undefined {
+  if (!isAstNode(attr.value)) return undefined;
+  if (attr.value.type === "Literal" && typeof attr.value.value === "string") {
+    return attr.value.value;
+  }
+  if (attr.value.type === "JSXExpressionContainer") {
+    const expr = attr.value.expression;
+    const direct = getStringValue(expr);
+    if (direct !== undefined) return direct;
+    if (expr?.type === "TemplateLiteral") {
+      return (expr.quasis ?? []).map((q) => q.value.cooked ?? q.value.raw).join(" ");
+    }
+  }
+  return undefined;
+}
+
+function isInsideMetaJsxAttribute(node: AstNode): boolean {
+  let current = node.parent;
+  while (current !== null && current !== undefined) {
+    if (current.type === "JSXOpeningElement") {
+      return (
+        isAstNode(current.name) &&
+        current.name.type === "JSXIdentifier" &&
+        typeof current.name.name === "string" &&
+        current.name.name.toLowerCase() === "meta"
+      );
+    }
+    if (current.type !== "JSXAttribute" && current.type !== "JSXExpressionContainer") {
+      return false;
+    }
+    current = current.parent;
+  }
+  return false;
+}
+
+export const noZoomLock: RuleModule = {
+  meta: {
+    type: "problem",
+    docs: {
+      description:
+        "Disallow viewport meta directives that lock pinch-to-zoom (user-scalable=no/0 or maximum-scale<=1).",
+    },
+    messages: {
+      zoomLock:
+        "Viewport directive '{{directive}}' disables pinch-to-zoom and violates WCAG 1.4.4 accessibility; remove user-scalable=no/0 and maximum-scale<=1.",
+    },
+    schema: [],
+  },
+  create(context) {
+    const checkViewportString = (node: AstNode, text: string): void => {
+      if (isInsideMetaJsxAttribute(node)) return;
+      const directive = findZoomLockDirective(text);
+      if (directive === undefined) return;
+      if (USER_SCALABLE_LOCK.test(text) || VIEWPORT_CONTEXT.test(text)) {
+        context.report({ node, messageId: "zoomLock", data: { directive } });
+      }
+    };
+
+    return {
+      JSXOpeningElement(node) {
+        if (
+          !isAstNode(node.name) ||
+          node.name.type !== "JSXIdentifier" ||
+          typeof node.name.name !== "string" ||
+          node.name.name.toLowerCase() !== "meta"
+        ) {
+          return;
+        }
+
+        let isViewport = false;
+        let contentAttr: AstNode | undefined;
+
+        for (const attr of node.attributes ?? []) {
+          const attrName = getJsxAttributeName(attr)?.toLowerCase();
+          if (attrName === "name") {
+            const val = getJsxAttributeText(attr);
+            if (val?.trim().toLowerCase() === "viewport") {
+              isViewport = true;
+            }
+          } else if (attrName === "content") {
+            contentAttr = attr;
+          }
+        }
+
+        if (!isViewport || contentAttr === undefined) return;
+        const contentText = getJsxAttributeText(contentAttr);
+        if (contentText === undefined) return;
+
+        const directive = findZoomLockDirective(contentText);
+        if (directive !== undefined) {
+          context.report({ node: contentAttr, messageId: "zoomLock", data: { directive } });
+        }
+      },
+      Literal(node) {
+        if (typeof node.value === "string") {
+          checkViewportString(node, node.value);
+        }
+      },
+      TemplateLiteral(node) {
+        const text = (node.quasis ?? []).map((q) => q.value.cooked ?? q.value.raw).join(" ");
+        checkViewportString(node, text);
+      },
+    };
+  },
+};

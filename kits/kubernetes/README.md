@@ -1,102 +1,81 @@
 # Kubernetes kit
 
-`kit check` checks every Kubernetes manifest and Helm chart of the repository, offline, against Kubernetes `v1.37.4`. The rule: what a check reports is fixed in the file, or excepted in `agentic-kit.yaml` with its reason. No comment or annotation in a manifest turns a check off.
+Decided offline checks for Kubernetes manifests and Helm charts targeting Kubernetes `v1.37.4`, plus a Go test template for Helm drain budgets and value safety.
+The one rule: fix what a check reports in the manifest or chart rather than adding inline suppression annotations.
 
-## What runs
+## Quick start
 
-| Step | Tool | What it catches |
+Render your Helm charts and run `helm lint`, `kubeconform`, and `kube-linter` directly in CI and locally:
+
+```sh
+# 1. Lint Helm chart metadata, dependencies, and templates strictly
+helm lint --strict deploy/chart
+
+# 2. Render each environment values overlay and validate against strict Kubernetes v1.37.4 schemas
+helm template shop deploy/chart -f deploy/values-prod.yaml \
+  | kubeconform -strict -kubernetes-version 1.37.4 -summary
+
+# 3. Run kube-linter with the 18 checks enabled in decisions.yaml
+helm template shop deploy/chart -f deploy/values-prod.yaml \
+  | kube-linter lint --config kube-linter.yaml -
+```
+
+To generate a `kube-linter.yaml` matching every rule decision in [decisions.yaml](decisions.yaml), inspect `(*Kit).Config()` in [kubernetes.go](kubernetes.go) (`doNotAutoAddDefaults: true` plus the exact 18 enabled checks).
+
+### Helm drain budget & safety test template
+
+Copy [templates/helm_drain_test.go.tmpl](templates/helm_drain_test.go.tmpl) into your chart folder (for example `deploy/chart/helm_drain_test.go`) and run `go test ./...`. It validates `values.yaml` and every `values-*.yaml` environment override merged on top to enforce:
+
+- **Graceful shutdown / drain budget:** `terminationGracePeriodSeconds >= lifecycle.preStopSleepSeconds + shutdown.drainTimeoutSeconds + 5s` so endpoint removal and in-flight request draining complete before `SIGKILL`.
+- **No dangerous values:** refuses `hostNetwork`, `hostPID`, `hostIPC`, `privileged`, `allowPrivilegeEscalation`, `insecureSkipVerify`, `runAsUser: 0`, `runAsNonRoot: false`, `readOnlyRootFilesystem: false`, `:latest` image tags, and forbidden custom keys (`dockerSocket`, `disableAuth`).
+
+## What is decided
+
+| Layer | Tool | What it catches |
 | --- | --- | --- |
-| Render | Helm `v4.3.3` | `helm template` renders each chart once per values file the project names. A chart that does not render fails the step with Helm's message. |
-| Chart lint | `helm lint --strict` | A Chart.yaml Helm cannot parse strictly, a version that is not SemVer, a dependency missing from `charts/`, an object name Kubernetes refuses. |
-| Schemas | kubeconform `v0.8.0` | Every object, of manifests and renders, against the strict schema of its kind in Kubernetes `v1.37.4`: a misspelt or unknown field, a wrong type, a removed API version. A custom resource is checked against the schema of its CRD, when the repository holds the CRD. |
-| Lint | kube-linter `v0.8.3` | The 18 checks [decisions.yaml](decisions.yaml) turns on, and none it adds by itself. |
-| Pod Security | `k8s.io/pod-security-admission` `v0.37.4` | The restricted level of the Pod Security Standards, by the code the API server admits pods with. |
-| Own checks | this package | Suppressions, a Service's container without a readiness probe, an unstated service account token, a chart without a strict values schema, a dependency version range, a duplicate object. A committed Secret is gitleaks' to report. |
+| Render | Helm `v4.3.3` | `helm template` renders each chart per environment values file and fails on template errors. |
+| Chart lint | `helm lint --strict` | Invalid `Chart.yaml`, non-SemVer versions, missing vendored dependencies in `charts/`, and invalid object names. |
+| Schemas | `kubeconform` `v0.8.0` | Every manifest and rendered object against strict Kubernetes `v1.37.4` schemas (and repo CRDs): misspelt or unknown fields, wrong types, removed API versions. |
+| Policy lint | `kube-linter` `v0.8.3` | The 18 checks turned on in [decisions.yaml](decisions.yaml) with `doNotAutoAddDefaults: true`. |
+| Pod Security | `k8s.io/pod-security-admission` `v0.37.4` | The `restricted` Pod Security Standard evaluated by the API server's own admission code. |
+| Kit checks | this package | Inline suppressions, Services targeting pods without readiness probes, unstated `automountServiceAccountToken`, missing strict `values.schema.json`, dependency version ranges, and duplicate objects. Committed Secrets are caught by `gitleaks`. |
 
-Every check is decided in [decisions.yaml](decisions.yaml): the 63 of kube-linter, the 19 of Pod Security, and the 7 of the kit, each on or off with a reason. The tests fail when kube-linter or the Pod Security code gains or drops a check.
+Every check is decided in [decisions.yaml](decisions.yaml): all 63 `kube-linter` checks, all 19 Pod Security checks, and 7 kit checks, each on or off with a reason. `go test ./kits/kubernetes/...` fails whenever `kube-linter` or `k8s.io/pod-security-admission` gains or drops a check.
 
 ## Picks
 
 | Job | Pick | Not used, and why |
 | --- | --- | --- |
-| Packaging | Helm charts and plain manifests | Kustomize: a `kustomization.yaml` fails the check. Commit the manifests it builds, or make a chart. |
-| Schema validation | kubeconform, with schemas in this package | kube-linter's `schema-validation` skips a kind it has no schema for and fetches schemas from the network. kubeval's README says it is no longer maintained. |
-| Policy lint | kube-linter | kube-score, Polaris, Kubescape, Trivy and Checkov overlap it and honor inline suppressions none of them can turn off for all (atlas [tools.md](../../atlases/kubernetes/tools.md)). |
-| Pod security | the API server's own Pod Security code | kube-linter's checks of the same fields, which it splits differently and which are off. |
-
-## Findings
-
-A finding names the file, the object and, for a chart, the values file of the render:
-
-```text
-deploy/web.yaml:1: latest-tag: The container "web" is using an invalid container image, "nginx:latest". ... (Deployment/web)
-chart/templates/deployment.yaml: no-read-only-root-fs: container "shop" does not have a read-only root file system: ... (Deployment/shop) [render: chart/values.yaml]
-```
-
-An object of a chart has no line: Helm does not keep the template's line.
-
-When a check's fix is wrong in a known case, the finding names it, such as "a node agent that needs the host takes an exception with its reason" (see [How the checks were tried](#how-the-checks-were-tried)).
-
-## The project file
-
-```yaml
-kubernetes:
-  charts:
-    - path: deploy/chart            # the chart's folder
-      values: [deploy/values-prod.yaml, deploy/values-staging.yaml]
-      release: shop                 # default: the chart's name
-      namespace: shop               # default: Helm's
-  skip:
-    - path: ^kind/cluster\.yaml$    # a file with apiVersion and kind that is no Kubernetes object
-      why: kind reads it to make the test cluster.
-  exceptions:
-    - check: pod-security/restrictedVolumes
-      object: DaemonSet/logging/log-shipper   # Kind/name or Kind/namespace/name
-      why: It reads the node's container logs from /var/log.
-    - check: kubeconform
-      path: ^deploy/monitoring/                # a pattern over the path
-      why: The Prometheus Operator chart installs the ServiceMonitor CRD.
-```
-
-- A chart not listed renders once, with its own `values.yaml`. Each listed values file is one render, on top of `values.yaml`.
-- An exception names a check, an object, a path or both, and a reason. It lifts that check's findings there and nowhere else.
-- An exception that lifts nothing fails the check: what it excepted is gone, and so must it be.
-- `suppression` cannot be excepted. An exception never lifts a whole check.
-- A file in a `testdata` folder is test data and is not checked.
-
-## What it finds manifests by
-
-- A chart is a folder with a `Chart.yaml`. A chart in another chart's `charts/` folder renders with its parent; its own files are still checked.
-- A manifest is a `.yaml` or `.yml` file outside every chart, with a document that has `apiVersion` and `kind`. A file that does not parse and has both at the top of a line is a manifest too, and kubeconform says why it does not parse.
-- Objects in one folder, or in one render, are one group: a Service finds its pods, and a duplicate is found, within the group.
+| Packaging | Helm charts and plain manifests | Kustomize: commit rendered manifests or use a chart instead. |
+| Schema validation | `kubeconform`, with vendored schemas in [schemas/](schemas) | `kube-linter`'s `schema-validation` skips unknown kinds and fetches schemas over the network. `kubeval` is unmaintained. |
+| Policy lint | `kube-linter` | `kube-score`, Polaris, Kubescape, Trivy, and Checkov overlap it and honor inline suppressions that cannot all be disabled (atlas [tools.md](../../atlases/kubernetes/tools.md)). |
+| Pod security | API server `k8s.io/pod-security-admission` | `kube-linter`'s overlapping security checks split the same fields differently and are kept off. |
 
 ## How the checks were tried
 
-Each check that is on was run over public code, and its fix applied as written: 67 charts and manifest folders from 9 repositories (podinfo, the Prometheus community charts, ingress-nginx, metrics-server, external-secrets, Traefik, Grafana's charts, the microservices demo and the Kubernetes examples). 12 did not render: a dependency missing from `charts/`, or a value the chart requires.
+Each active check was run across 67 charts and manifest folders from 9 public repositories (`podinfo`, Prometheus community charts, `ingress-nginx`, `metrics-server`, `external-secrets`, Traefik, Grafana charts, microservices demo, Kubernetes examples). 12 did not render due to missing vendored dependencies or required values.
 
-| Finding | What the fix broke | What changed |
+| Finding | What the naive fix broke | What changed |
 | --- | --- | --- |
-| hostNamespaces, hostPorts, privileged, restrictedVolumes, runAsUser, windowsHostProcess | Node exporters and log shippers read the host on purpose. | The finding names the node-agent case and the exception. |
-| no-read-only-root-fs | ingress-nginx writes its configuration at run time. | The finding asks for an `emptyDir` where the container writes. |
-| runAsNonRoot | An image whose user is root does not start. | The finding asks for `runAsUser` too. |
-| capabilities_restricted | A server that binds port 80 needs `NET_BIND_SERVICE`. | The finding says to add it back. |
-| latest-tag | The demo's images are names a deploy step tags. | The finding names that case's exception. |
-| duplicate-object | The examples keep one file per cloud in one folder. | The finding says to give alternatives folders of their own. |
-| kubeconform, no schema | A ServiceMonitor whose CRD another chart installs. | The finding names that case's exception. |
-
-The run also found two bugs of the kit, each fixed with a fixture that fails without the fix: a template with more than one document, and a pod with a field of the wrong type.
+| `hostNamespaces`, `hostPorts`, `privileged`, `restrictedVolumes`, `runAsUser`, `windowsHostProcess` | Node exporters and log shippers intentionally read the host. | Finding notes the node-agent exception case. |
+| `no-read-only-root-fs` | `ingress-nginx` writes runtime config. | Finding recommends mounting an `emptyDir` for writable paths. |
+| `runAsNonRoot` | Images with a root default user fail to start. | Finding asks to set `runAsUser` as well. |
+| `capabilities_restricted` | Servers binding port 80 need `NET_BIND_SERVICE`. | Finding notes adding `NET_BIND_SERVICE` back when required. |
+| `latest-tag` | Demo manifests tagged at deploy time. | Finding notes the deploy-time tagging exception. |
+| `duplicate-object` | Multi-cloud examples kept in one folder. | Finding recommends separating alternatives into distinct folders. |
+| `kubeconform`, no schema | `ServiceMonitor` whose CRD another chart installs. | Finding notes documenting the external CRD schema. |
 
 ## Limits
 
-- Pod templates of custom resources, such as an Argo Rollout, are checked by their CRD's schema alone, not by Pod Security or kube-linter.
-- An image is not required to be pinned by digest: a project's own images are tagged when they deploy, and 16 of 171 surveyed repositories pin any image by digest.
-- Liveness probes are not required: the Kubernetes docs say they "should be used with caution", since a wrong one restarts healthy containers, and an application that exits when it breaks needs none.
-- The schema repository has no schema for `CustomResourceDefinition` itself ([yannh/kubernetes-json-schema#39](https://github.com/yannh/kubernetes-json-schema/issues/39)): a CRD is read for the schemas of its kinds, and not validated.
-- `helm dependency update` needs the network: dependencies are vendored into `charts/`, or the chart does not render.
+- Pod templates inside custom resources (such as an Argo Rollout) are validated by their CRD schema alone, not by Pod Security or `kube-linter`.
+- Images are not required to be pinned by digest: application images are commonly tagged at deploy time (only 16 of 171 surveyed repositories pin images by digest).
+- Liveness probes are not required: Kubernetes docs warn they should be used with caution because a misconfigured probe restarts healthy containers.
+- `yannh/kubernetes-json-schema` has no schema for `CustomResourceDefinition` itself ([yannh/kubernetes-json-schema#39](https://github.com/yannh/kubernetes-json-schema/issues/39)): CRDs are read for their custom resource schemas and not schema-validated themselves.
+- `helm dependency update` needs network access: vendor dependencies into `charts/` for offline rendering.
 
 ## Upgrading a pin
 
-1. Change the version in [decisions.yaml](decisions.yaml), and for the schemas the commit and folder of [yannh/kubernetes-json-schema](https://github.com/yannh/kubernetes-json-schema).
-2. Install the pinned kube-linter, then run `go run ./cmd/refresh` in this folder. It rewrites [testdata/kube-linter-checks.json](testdata/kube-linter-checks.json) and the schema archive, byte for byte the same for the same commit.
-3. Run the tests: a check kube-linter added or dropped fails until it is decided. For Pod Security, bump `k8s.io/pod-security-admission` in the root `go.mod`.
+1. Update the version in [decisions.yaml](decisions.yaml) (and the commit/folder of [yannh/kubernetes-json-schema](https://github.com/yannh/kubernetes-json-schema) for schemas).
+2. Install the pinned `kube-linter`, then run `go run ./cmd/refresh` inside `kits/kubernetes/` to regenerate [testdata/kube-linter-checks.json](testdata/kube-linter-checks.json) and the schema archive reproducibly.
+3. Run `go test ./kits/kubernetes/...`: any added or removed check fails until decided. For Pod Security, bump `k8s.io/pod-security-admission` in root `go.mod`.
 4. Update the pins in [tools/tools.tsv](../../tools/tools.tsv).

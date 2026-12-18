@@ -26,7 +26,7 @@ This repository is public. Keep all code, comments, fixtures, docs, commit messa
 ## Rules
 
 - **Strongest layer first:** enforce in types and architecture, then linter/custom rule, then tests, then prose. Never add a disable/skip comment when you can fix the cause or update a documented rule.
-- **No hand-editing generated files:** edit YAML sources and run `go run ./cmd/render` in `kits/go` (and `go tool kit sync` while `agentic-kit.yaml` is still present during migration).
+- **No hand-editing generated files:** edit YAML sources and run `go run ./cmd/render` in `kits/go`.
 - **Exact tool parity:** keep `kits/go/decisions.yaml`, `kits/go/checks.yaml`, and `tools/tools.tsv` pinned to the same `golangci-lint` release.
 - **Commits:** Conventional Commits, never on `main`, no AI/tool attribution lines.
 - **Agent guard:** requires Claude Code v2.1.332+ (`onFailure: block` + `PreSkillShellCommand`). When `agent-guard` blocks a command, follow its guidance instead of rewording around it.

@@ -5,18 +5,19 @@ on:
     paths:
       - tools/**
       - kits/go/decisions.yaml
-      - kits/typescript/toolchain.yaml
+      - .node-version
+      - package.json
       - .github/workflows/tools.yml
   push:
     branches: [main]
     paths:
       - tools/**
       - kits/go/decisions.yaml
-      - kits/typescript/toolchain.yaml
+      - .node-version
+      - package.json
       - .github/workflows/tools.yml
 
-permissions:
-  contents: read
+permissions: {}
 
 concurrency:
   group: tools-${{ github.ref }}
@@ -27,6 +28,8 @@ jobs:
     name: Install on ${{ matrix.runner }}
     runs-on: ${{ matrix.runner }}
     timeout-minutes: 10
+    permissions:
+      contents: read
     strategy:
       fail-fast: false
       matrix:
@@ -35,15 +38,15 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      - name: Check the lists
+      - name: Check tool parity
         run: sh tools/check.sh
-      - name: Install
+      - name: Install pinned tools
         run: |
           PREFIX="$RUNNER_TEMP/tools" sh tools/ubuntu.sh
           echo "$RUNNER_TEMP/tools/bin" >> "$GITHUB_PATH"
       - name: Check that every tool runs
         run: sh tools/check.sh installed "$RUNNER_TEMP/tools/bin"
-      - name: Lint the scripts with the installed tools
+      - name: Lint scripts and workflows
         run: |
           shellcheck tools/*.sh
           shfmt -d tools/*.sh

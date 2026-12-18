@@ -4,7 +4,6 @@ import (
 	"cmp"
 	"errors"
 	"fmt"
-	"path"
 	"regexp"
 	"slices"
 	"strings"
@@ -36,24 +35,14 @@ func Sort(findings []Finding) {
 	})
 }
 
-// Project is the sql section of a project's agentic-kit.yaml.
+// Project is the sql section of a project's configuration.
 type Project struct {
 	// Postgres is the oldest PostgreSQL major the project runs on: 18, the
 	// default, or 19. squawk lints for it, so a rule that advises a 19-only
 	// command fires only for a project that declares 19.
 	Postgres int `yaml:"postgres"`
-	// Drizzle names the folders drizzle-kit writes migrations to, and for
-	// each the folder of the goose files the kit derives from them.
-	Drizzle []Drizzle `yaml:"drizzle"`
 	// Exceptions are the findings the project accepts, each with its reason.
 	Exceptions []Exception `yaml:"exceptions"`
-}
-
-// Drizzle pairs drizzle-kit's output folder with the goose folder derived
-// from it. Both are relative to the top of the repository.
-type Drizzle struct {
-	Out   string `yaml:"out"`
-	Goose string `yaml:"goose"`
 }
 
 // Exception lifts one rule in the files a pattern matches. It never lifts a
@@ -95,8 +84,6 @@ func (k *Kit) ParseProject(data []byte, file string) (*Project, error) {
 		problems = append(problems, fmt.Errorf("sql.postgres is %d: the kit lints for PostgreSQL %d to %d, the releases squawk %s knows from 18 on", p.Postgres, oldestPostgres, k.Postgres, k.Squawk))
 	}
 
-	problems = append(problems, p.checkDrizzle()...)
-
 	for i := range p.Exceptions {
 		if err := k.checkException(p.Exceptions, i); err != nil {
 			problems = append(problems, fmt.Errorf("sql exception %d: %w", i+1, err))
@@ -110,32 +97,6 @@ func (k *Kit) ParseProject(data []byte, file string) (*Project, error) {
 	p.Postgres = cmp.Or(p.Postgres, oldestPostgres)
 
 	return p, nil
-}
-
-func (p *Project) checkDrizzle() []error {
-	var problems []error
-
-	for i, d := range p.Drizzle {
-		for _, dir := range []string{d.Out, d.Goose} {
-			if dir == "" || path.IsAbs(dir) || path.Clean(dir) != dir || dir == "." || strings.HasPrefix(dir, "../") {
-				problems = append(problems, fmt.Errorf("sql.drizzle %d: out and goose are folders under the top of the repository, written clean and relative, such as db/drizzle and db/migrations; got %q", i+1, dir))
-			}
-		}
-
-		if !slices.Contains(strings.Split(d.Goose, "/"), "migrations") {
-			problems = append(problems, fmt.Errorf("sql.drizzle %d: kit check finds goose migrations under a folder named migrations, and %q is under none: name the goose folder migrations, or put it under one", i+1, d.Goose))
-		}
-
-		if d.Out == d.Goose {
-			problems = append(problems, fmt.Errorf("sql.drizzle %d: goose names drizzle-kit's own folder: the derived files go to a folder of their own", i+1))
-		}
-
-		if slices.ContainsFunc(p.Drizzle[:i], func(o Drizzle) bool { return o.Out == d.Out || o.Goose == d.Goose }) {
-			problems = append(problems, fmt.Errorf("sql.drizzle %d: an entry before it names the same folder", i+1))
-		}
-	}
-
-	return problems
 }
 
 func (k *Kit) checkException(all []Exception, i int) error {

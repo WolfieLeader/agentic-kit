@@ -246,9 +246,8 @@ func apiLabels(method, p, fields string) error {
 const approvesAs = "approves as the user, which counts as their review"
 
 // aiAttribution matches an AI attribution line: a Co-Authored-By trailer
-// that names an AI tool, or a "Generated with Claude" footer. It is the
-// pattern of the kit's commit-msg hook (kits/cmd/kit/hooks.go), which a test
-// keeps equal; the guard applies it to the text gh posts.
+// that names an AI tool, or a "Generated with Claude" footer. The guard
+// applies it to the text gh posts.
 var aiAttribution = regexp.MustCompile(`(?i)(co-authored-by\s*:[^\n]*(claude|anthropic|codex|openai|copilot|gemini|cursor)|generated\s+with\s+\[?claude)`)
 
 // ghPosts are the gh pr, issue, and discussion subcommands that post text

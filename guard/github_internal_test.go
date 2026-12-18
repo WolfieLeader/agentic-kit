@@ -1,28 +1,28 @@
 package guard
 
-import (
-	"os"
-	"regexp"
-	"testing"
-)
+import "testing"
 
-// TestAttributionMatchesHook keeps the guard's AI attribution pattern
-// equal to the commit-msg hook's, so commits and pull requests refuse the
-// same lines.
-func TestAttributionMatchesHook(t *testing.T) {
+func TestAIAttributionPattern(t *testing.T) {
 	t.Parallel()
 
-	src, err := os.ReadFile("../kits/cmd/kit/hooks.go")
-	if err != nil {
-		t.Fatal(err)
+	cases := []struct {
+		text string
+		want bool
+	}{
+		{"Co-Authored-By: Claude <noreply@anthropic.com>", true},
+		{"co-authored-by: OpenAI Codex <codex@openai.com>", true},
+		{"Co-Authored-By: GitHub Copilot <copilot@github.com>", true},
+		{"Co-Authored-By: Gemini <gemini@google.com>", true},
+		{"Co-Authored-By: Cursor <cursor@cursor.sh>", true},
+		{"Generated with [Claude Code](https://claude.com/claude-code)", true},
+		{"Generated with Claude", true},
+		{"Co-Authored-By: Alice <alice@example.com>", false},
+		{"Fixes a parser bug in the CLI.", false},
 	}
 
-	m := regexp.MustCompile("commitAITrailer\\s*= regexp.MustCompile\\(`([^`]*)`\\)").FindSubmatch(src)
-	if m == nil {
-		t.Fatal("kits/cmd/kit/hooks.go has no commitAITrailer pattern")
-	}
-
-	if got, want := aiAttribution.String(), string(m[1]); got != want {
-		t.Errorf("aiAttribution is %q, want the hook's %q", got, want)
+	for _, tc := range cases {
+		if got := aiAttribution.MatchString(tc.text); got != tc.want {
+			t.Errorf("aiAttribution.MatchString(%q) = %v, want %v", tc.text, got, tc.want)
+		}
 	}
 }

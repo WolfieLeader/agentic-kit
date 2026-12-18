@@ -1,0 +1,241 @@
+// Copy this file to your module root as architecture_test.go, adjust the
+// package name and layout below, and run `go test ./...`.
+//
+// It enforces three structural rules using `go list` with zero external tools:
+//  1. Every package sits in a declared folder.
+//  2. Every non-test package documents itself in doc.go.
+//  3. A slice imports another slice only through a declared edge (with a
+//     reason), and unused edges fail so exceptions never go stale.
+package architecture_test
+
+import (
+	"bytes"
+	"encoding/json/jsontext"
+	"encoding/json/v2"
+	"errors"
+	"io"
+	"os/exec"
+	"path/filepath"
+	"slices"
+	"strings"
+	"testing"
+)
+
+type archEdge struct {
+	from string
+	to   string
+	why  string
+}
+
+type archLayout struct {
+	// buildTags are extra tags passed to `go list` so tagged packages are checked too.
+	buildTags []string
+	// folders are the directories a package may live in, relative to go.mod:
+	// ".", an exact directory, or "dir/*" for any direct child of dir.
+	folders []string
+	// slicePatterns are folders whose packages are isolated vertical slices.
+	slicePatterns []string
+	// edges are the explicit cross-slice imports allowed, each with a reason.
+	edges []archEdge
+}
+
+// Customize this layout for your repository.
+var repoLayout = archLayout{
+	folders: []string{
+		".",
+		"cmd/*",
+		"internal/platform",
+		"internal/platform/*",
+		"internal/slices/*",
+	},
+	slicePatterns: []string{
+		"internal/slices/*",
+	},
+	edges: []archEdge{
+		// {from: "internal/slices/orders", to: "internal/slices/billing", why: "Orders reserve funds before confirming."},
+	},
+}
+
+type listedPackage struct {
+	Dir            string   `json:"Dir"`
+	ImportPath     string   `json:"ImportPath"`
+	GoFiles        []string `json:"GoFiles"`
+	CgoFiles       []string `json:"CgoFiles"`
+	IgnoredGoFiles []string `json:"IgnoredGoFiles"`
+	Imports        []string `json:"Imports"`
+	TestImports    []string `json:"TestImports"`
+	XTestImports   []string `json:"XTestImports"`
+	Module         *struct {
+		Dir string `json:"Dir"`
+	} `json:"Module"`
+}
+
+func TestArchitecture(t *testing.T) {
+	t.Parallel()
+
+	pkgs := listPackages(t, repoLayout.buildTags)
+	if len(pkgs) == 0 {
+		t.Fatal("go list returned no packages")
+	}
+
+	root := pkgs[0].Module.Dir
+	relByImport := make(map[string]string, len(pkgs))
+	relByPkg := make(map[string]string, len(pkgs))
+
+	for i := range pkgs {
+		rel, err := filepath.Rel(root, pkgs[i].Dir)
+		if err != nil {
+			t.Fatalf("resolve %s relative to %s: %v", pkgs[i].Dir, root, err)
+		}
+
+		rel = filepath.ToSlash(rel)
+		relByImport[pkgs[i].ImportPath] = rel
+		relByPkg[pkgs[i].ImportPath] = rel
+	}
+
+	used := make(map[[2]string]bool, len(repoLayout.edges))
+
+	for i := range pkgs {
+		p := &pkgs[i]
+		dir := relByPkg[p.ImportPath]
+
+		if !slices.ContainsFunc(repoLayout.folders, func(pat string) bool { _, ok := holds(pat, dir, false); return ok }) {
+			t.Errorf("%s: package is outside declared folders; move it or update repoLayout.folders", dir)
+		}
+
+		code := slices.DeleteFunc(
+			slices.Concat(p.GoFiles, p.CgoFiles, p.IgnoredGoFiles),
+			func(name string) bool { return strings.HasSuffix(name, "_test.go") },
+		)
+		if len(code) > 0 && !slices.Contains(code, "doc.go") {
+			t.Errorf("%s: package has code without doc.go; put its package comment in doc.go", dir)
+		}
+
+		from := owningSlice(repoLayout.slicePatterns, dir)
+		if from == "" {
+			continue
+		}
+
+		for _, imp := range slices.Concat(p.Imports, p.TestImports, p.XTestImports) {
+			impDir, local := relByImport[imp]
+			to := owningSlice(repoLayout.slicePatterns, impDir)
+
+			if !local || to == "" || to == from {
+				continue
+			}
+
+			allowed := slices.ContainsFunc(repoLayout.edges, func(e archEdge) bool {
+				return e.from == from && e.to == to
+			})
+			if !allowed {
+				t.Errorf("%s imports %s: slice %s may not import slice %s (add an edge with a reason, or extract shared code)", dir, impDir, from, to)
+
+				continue
+			}
+
+			used[[2]string{from, to}] = true
+		}
+	}
+
+	for _, e := range repoLayout.edges {
+		if e.why == "" {
+			t.Errorf("edge %s -> %s must state why it exists", e.from, e.to)
+		}
+
+		if !used[[2]string{e.from, e.to}] {
+			t.Errorf("unused edge %s -> %s: remove it from repoLayout.edges", e.from, e.to)
+		}
+	}
+}
+
+func listPackages(t *testing.T, tags []string) []listedPackage {
+	t.Helper()
+
+	args := []string{"list", "-json"}
+	if len(tags) > 0 {
+		args = append(args, "-tags="+strings.Join(tags, ","))
+	}
+
+	args = append(args, "./...")
+
+	cmd := exec.CommandContext(t.Context(), "go", args...)
+
+	var stderr bytes.Buffer
+	cmd.Stderr = &stderr
+
+	out, err := cmd.Output()
+	if err != nil {
+		t.Fatalf("go %s: %v\n%s", strings.Join(args, " "), err, stderr.String())
+	}
+
+	dec := jsontext.NewDecoder(bytes.NewReader(out))
+
+	var pkgs []listedPackage
+
+	for {
+		var p listedPackage
+		if err := json.UnmarshalDecode(dec, &p); err != nil {
+			if errors.Is(err, io.EOF) {
+				break
+			}
+
+			t.Fatalf("decode go list output: %v", err)
+		}
+
+		if p.Module == nil {
+			continue
+		}
+
+		pkgs = append(pkgs, p)
+	}
+
+	return pkgs
+}
+
+// owningSlice returns the deepest declared slice folder holding dir, or "".
+func owningSlice(patterns []string, dir string) string {
+	var held string
+
+	for _, pat := range patterns {
+		if root, ok := holds(pat, dir, true); ok && len(root) > len(held) {
+			held = root
+		}
+	}
+
+	return held
+}
+
+// holds reports whether pattern matches dir (relative to go.mod).
+// Pattern formats: ".", "a/b" (exact), or "a/*" (direct child of a).
+// When under is true, subdirectories below the matched folder also match.
+func holds(pattern, dir string, under bool) (string, bool) {
+	top, wild := strings.CutSuffix(pattern, "/*")
+	if pattern == "*" {
+		top, wild = ".", true
+	}
+
+	rest, inside := strings.CutPrefix(dir, top+"/")
+	if top == "." {
+		rest, inside = dir, dir != "."
+	}
+
+	switch {
+	case !wild && dir == pattern:
+		return dir, true
+	case !wild && under && inside:
+		return pattern, true
+	case !wild || !inside:
+		return "", false
+	}
+
+	child, deeper, hasDeeper := strings.Cut(rest, "/")
+	if hasDeeper && !under && deeper != "" {
+		return "", false
+	}
+
+	if top == "." {
+		return child, true
+	}
+
+	return top + "/" + child, true
+}

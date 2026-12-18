@@ -379,8 +379,53 @@ func TestGoModIsChecked(t *testing.T) {
 	}
 }
 
-// TestKitPassesItsOwnConfig lints the kit's own code with the configuration
-// rendered from its agentic-kit.yaml: the kit is a project of itself.
+// TestChoices lints the fixtures of every choice with a profile that takes
+// it: what the choice bans is reported, and what it keeps passes, including
+// the package its default bans.
+func TestChoices(t *testing.T) {
+	k := load(t)
+
+	for _, c := range k.Choices() {
+		t.Run(c.ID, func(t *testing.T) {
+			data, err := k.Profile("service", c.ID)
+			if err != nil {
+				t.Fatalf("render profile with %s: %v", c.ID, err)
+			}
+
+			config := filepath.Join(t.TempDir(), ConfigFile)
+			if err := os.WriteFile(config, data, 0o600); err != nil {
+				t.Fatalf("write config: %v", err)
+			}
+
+			folder := strings.TrimPrefix(ChoiceFixture(c.ID), Fixtures+"/")
+			got := lint(t, config, Fixtures, "./"+folder+"/...")
+			want := wants(t, Fixtures, folder)
+
+			for _, f := range want {
+				if !slices.ContainsFunc(got, func(r reported) bool { return r.finding == f }) {
+					t.Errorf("not reported: %s", f)
+				}
+			}
+
+			for _, r := range got {
+				if !slices.Contains(want, r.finding) {
+					t.Errorf("reported and not expected: %s: %s", r.finding, r.text)
+				}
+
+				if !strings.Contains(r.text, c.Message()) {
+					t.Errorf("%s: the message does not name the choice: %s", r.finding, r.text)
+				}
+			}
+
+			if len(want) == 0 {
+				t.Errorf("the fixtures of %s expect no finding", c.ID)
+			}
+		})
+	}
+}
+
+// TestKitPassesItsOwnConfig lints the kit's own code with the repository's
+// .golangci.yml configuration.
 func TestKitPassesItsOwnConfig(t *testing.T) {
 	for _, r := range lint(t, filepath.Join(repoRoot, ConfigFile), ".", "./...") {
 		t.Errorf("%s: %s", r.finding, r.text)

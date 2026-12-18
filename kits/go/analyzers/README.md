@@ -1,22 +1,22 @@
 # Go kit analyzers (`kit-vet`)
 
-Custom `go/analysis` passes and upstream `golang.org/x/tools` passes not yet wired into `golangci-lint`'s `govet`. They are part of the repository's one Go module.
+Custom `go/analysis` passes and upstream `golang.org/x/tools` passes not yet wired into `golangci-lint`'s `govet`. They ship as a standalone Go module (`github.com/WolfieLeader/agentic-kit/kits/go/analyzers`).
 
 ## Install
 
 ```sh
-# Pinned in the project's go.mod as a tool: `kit check` runs this one first
-go get -tool github.com/WolfieLeader/agentic-kit/kits/go/analyzers/cmd/kit-vet
+# Pinned in the project's go.mod as a tool (run via `go tool kit-vet ./...`)
+go get -tool github.com/WolfieLeader/agentic-kit/kits/go/analyzers/cmd/kit-vet@latest
 
-# Or a standalone binary on PATH, which `kit check` runs when go.mod has none
+# Or a standalone binary on PATH
 go install github.com/WolfieLeader/agentic-kit/kits/go/analyzers/cmd/kit-vet@latest
 ```
-
-`kit check` fails when it finds neither.
 
 Run directly on any module:
 
 ```sh
+go tool kit-vet ./...
+# or
 kit-vet ./...
 ```
 
@@ -26,7 +26,7 @@ Disable a single analyzer when investigating:
 kit-vet -slogsafe=false ./...
 ```
 
-`kit check` sets `AGENTIC_KIT_ROLE` to the project's role from `agentic-kit.yaml` (`service`, `library` or `cli`). An analyzer that skips what a role does on purpose reads it; `shutdown` skips a `cli`. Run by hand, set it yourself:
+Set `AGENTIC_KIT_ROLE` (`service`, `library`, or `cli`) when a role skips an analyzer on purpose; `shutdown` skips `cli`:
 
 ```sh
 AGENTIC_KIT_ROLE=cli kit-vet ./...

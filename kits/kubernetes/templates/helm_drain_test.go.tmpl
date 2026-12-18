@@ -1,0 +1,217 @@
+// Copy to your Helm chart directory (for example deploy/chart/helm_drain_test.go)
+// and run `go test ./...`. Adjust chartDir and the value paths below to match
+// your chart's values schema.
+package chart_test
+
+import (
+	"fmt"
+	"maps"
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+
+	"go.yaml.in/yaml/v4"
+)
+
+const (
+	chartDir           = "."
+	minHeadroomSeconds = 5
+)
+
+// forbiddenBoolValues maps YAML keys to the boolean value that must never be
+// enabled in base values.yaml or any environment override.
+var forbiddenBoolValues = map[string]bool{
+	"hostNetwork":              true,
+	"hostPID":                  true,
+	"hostIPC":                  true,
+	"privileged":               true,
+	"allowPrivilegeEscalation": true,
+	"insecureSkipVerify":       true,
+	"runAsNonRoot":             false,
+	"readOnlyRootFilesystem":   false,
+}
+
+// forbiddenKeys are keys that must never appear anywhere in chart values.
+var forbiddenKeys = map[string]string{
+	"dockerSocket": "never mount the container runtime socket into a workload",
+	"disableAuth":  "never allow disabling authentication via chart values",
+}
+
+func TestHelmDrainBudgetAndSafety(t *testing.T) {
+	t.Parallel()
+
+	basePath := filepath.Join(chartDir, "values.yaml")
+	base := readValues(t, basePath)
+
+	overrides, err := filepath.Glob(filepath.Join(chartDir, "values-*.yaml"))
+	if err != nil {
+		t.Fatalf("glob environment overrides: %v", err)
+	}
+
+	// Always validate the base values alone, then each environment override merged on top.
+	cases := []struct {
+		name   string
+		values map[string]any
+	}{
+		{name: basePath, values: base},
+	}
+
+	for _, path := range overrides {
+		override := readValues(t, path)
+		cases = append(cases, struct {
+			name   string
+			values map[string]any
+		}{
+			name:   path,
+			values: mergeMaps(base, override),
+		})
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+
+			checkDrainBudget(t, tc.name, tc.values)
+			checkForbiddenValues(t, tc.name, "", tc.values)
+		})
+	}
+}
+
+func checkDrainBudget(t *testing.T, file string, values map[string]any) {
+	t.Helper()
+
+	grace, ok := intAt(values, "terminationGracePeriodSeconds")
+	if !ok || grace <= 0 {
+		t.Errorf("%s: terminationGracePeriodSeconds must be set to a positive integer", file)
+		return
+	}
+
+	preStop, ok := intAt(values, "lifecycle", "preStopSleepSeconds")
+	if !ok || preStop <= 0 {
+		t.Errorf("%s: lifecycle.preStopSleepSeconds must be > 0 so endpoint removal propagates before SIGTERM", file)
+	}
+
+	drain, ok := intAt(values, "shutdown", "drainTimeoutSeconds")
+	if !ok || drain <= 0 {
+		t.Errorf("%s: shutdown.drainTimeoutSeconds must be > 0 so in-flight requests drain cleanly", file)
+	}
+
+	wantMin := preStop + drain + minHeadroomSeconds
+	if grace < wantMin {
+		t.Errorf(
+			"%s: terminationGracePeriodSeconds (%d) < preStopSleepSeconds (%d) + drainTimeoutSeconds (%d) + %ds headroom (%d); Kubernetes will SIGKILL before drain finishes",
+			file, grace, preStop, drain, minHeadroomSeconds, wantMin,
+		)
+	}
+}
+
+func checkForbiddenValues(t *testing.T, file, prefix string, node any) {
+	t.Helper()
+
+	switch v := node.(type) {
+	case map[string]any:
+		for key, val := range v {
+			path := key
+			if prefix != "" {
+				path = prefix + "." + key
+			}
+
+			if reason, banned := forbiddenKeys[key]; banned {
+				t.Errorf("%s: forbidden key %q: %s", file, path, reason)
+			}
+
+			if badBool, watched := forbiddenBoolValues[key]; watched {
+				if b, isBool := val.(bool); isBool && b == badBool {
+					t.Errorf("%s: unsafe setting %s=%v", file, path, b)
+				}
+			}
+
+			if key == "runAsUser" {
+				if uid, isInt := asInt(val); isInt && uid == 0 {
+					t.Errorf("%s: unsafe setting %s=0 (root UID is disallowed)", file, path)
+				}
+			}
+
+			if key == "tag" && strings.HasSuffix(prefix, "image") {
+				if s, isStr := val.(string); isStr && strings.EqualFold(strings.TrimSpace(s), "latest") {
+					t.Errorf("%s: %s must not be %q; pin an immutable release tag or digest", file, path, s)
+				}
+			}
+
+			checkForbiddenValues(t, file, path, val)
+		}
+	case []any:
+		for i, item := range v {
+			checkForbiddenValues(t, file, fmt.Sprintf("%s[%d]", prefix, i), item)
+		}
+	}
+}
+
+func readValues(t *testing.T, path string) map[string]any {
+	t.Helper()
+
+	data, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatalf("read %s: %v", path, err)
+	}
+
+	out := map[string]any{}
+	if err := yaml.Unmarshal(data, &out); err != nil {
+		t.Fatalf("parse %s: %v", path, err)
+	}
+
+	return out
+}
+
+func mergeMaps(base, override map[string]any) map[string]any {
+	merged := maps.Clone(base)
+	if merged == nil {
+		merged = map[string]any{}
+	}
+
+	for k, v := range override {
+		if oMap, ok := v.(map[string]any); ok {
+			if bMap, ok := merged[k].(map[string]any); ok {
+				merged[k] = mergeMaps(bMap, oMap)
+				continue
+			}
+		}
+		merged[k] = v
+	}
+
+	return merged
+}
+
+func intAt(m map[string]any, keys ...string) (int, bool) {
+	var cur any = m
+	for _, k := range keys {
+		obj, ok := cur.(map[string]any)
+		if !ok {
+			return 0, false
+		}
+		cur, ok = obj[k]
+		if !ok {
+			return 0, false
+		}
+	}
+
+	return asInt(cur)
+}
+
+func asInt(v any) (int, bool) {
+	switch n := v.(type) {
+	case int:
+		return n, true
+	case int64:
+		return int(n), true
+	case uint64:
+		return int(n), true
+	case float64:
+		if n == float64(int(n)) {
+			return int(n), true
+		}
+	}
+
+	return 0, false
+}

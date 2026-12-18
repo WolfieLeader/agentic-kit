@@ -1,4 +1,0 @@
-/* The tailwind layer lifts --alpha() and --spacing() only: an unknown value is still reported. */
-a {
-  top: red;
-}

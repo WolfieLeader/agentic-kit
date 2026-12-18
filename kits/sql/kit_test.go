@@ -79,14 +79,9 @@ func TestEveryOwnCheckIsDeclared(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	more, err := filepath.Glob(filepath.Join("..", "..", "cmd", "kit", "*.go"))
-	if err != nil {
-		t.Fatal(err)
-	}
-
 	used := map[string]bool{}
 
-	for _, file := range slices.Concat(files, more) {
+	for _, file := range files {
 		data, err := os.ReadFile(file)
 		if err != nil {
 			t.Fatal(err)
@@ -145,11 +140,6 @@ func TestParseProject(t *testing.T) {
 		{"PostgreSQL 17", "sql:\n  postgres: 17\n", "sql.postgres is 17", 0},
 		{"a release squawk does not know", "sql:\n  postgres: 20\n", "sql.postgres is 20", 0},
 		{"an unknown field", "sql:\n  pg_version: 18\n", "field pg_version not found", 0},
-		{"a drizzle folder", "sql:\n  drizzle:\n    - out: db/drizzle\n      goose: db/migrations\n", "", 18},
-		{"a goose folder outside migrations", "sql:\n  drizzle:\n    - out: db/drizzle\n      goose: db/goose\n", "under a folder named migrations", 0},
-		{"one folder for both", "sql:\n  drizzle:\n    - out: db/migrations\n      goose: db/migrations\n", "drizzle-kit's own folder", 0},
-		{"an absolute folder", "sql:\n  drizzle:\n    - out: /db/drizzle\n      goose: db/migrations\n", "clean and relative", 0},
-		{"a folder twice", "sql:\n  drizzle:\n    - out: a\n      goose: a/migrations\n    - out: b\n      goose: a/migrations\n", "names the same folder", 0},
 		{"an exception", "sql:\n  exceptions:\n    - rule: ban-drop-table\n      path: ^migrations/002_x\\.sql$\n      why: The table was never read.\n", "", 18},
 		{"an exception of an own check", "sql:\n  exceptions:\n    - rule: drizzle-bigint\n      path: ^db/schema\\.ts$\n      why: The column mirrors a 32-bit id from a partner.\n", "", 18},
 		{"a rule that is off", "sql:\n  exceptions:\n    - rule: prefer-robust-stmts\n      path: ^a\\.sql$\n      why: The file runs once.\n", "no rule the SQL kit has on", 0},

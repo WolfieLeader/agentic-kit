@@ -1,106 +1,95 @@
 # Docker kit
 
-What it is: the rules `kit check` holds every Dockerfile and Compose file to, decided one by one with a fact for each.
-Why: an image that builds today and pulls other code tomorrow, runs as root, or ships the `.env` file is the mistake agents make most often with Docker, and no single tool catches all of it.
-The one rule: a project never turns a check off in the file. It lifts one rule for the files a pattern names, in `agentic-kit.yaml`, with a reason.
+What it is: decided rules for Dockerfiles and Compose files, standalone linting commands, and production distroless Dockerfile templates for Go and Node.js.
+Why: an image that builds today and pulls different code tomorrow, runs as root, or ships `.env` is the most common container mistake, and no single tool catches all of it.
+The one rule: pin every image by tag and digest, run deployed stages as a numeric non-root user (`65532:65532`), always pair builds with a `.dockerignore`, and keep inline `# hadolint ignore=` and `# check=` suppressions off.
 
-## What runs
+## Quick start
 
-The `docker` step of `kit check` runs whenever the repository has a Dockerfile or a Compose file. It needs no Docker daemon and asks no network, so every run on every machine gives the same answer.
-
-| Part | What it reads | Decided in |
-| --- | --- | --- |
-| hadolint v2.16.1 | every Dockerfile, and the shell of each `RUN` through the ShellCheck 0.12.0 it is built with | [hadolint.yaml](hadolint.yaml) (74 rules), [shellcheck.yaml](shellcheck.yaml) (515 codes) |
-| BuildKit v0.35.2 checks | every Dockerfile, turned into a build inside `kit`, with each image read as an empty one | [buildkit.yaml](buildkit.yaml) (22 checks) |
-| The kit's own checks | Dockerfiles, their `.dockerignore`, and Compose files loaded with compose-go v2.18.0 | [checks.yaml](checks.yaml) (12 checks) |
-
-The kit's own checks:
-
-| Check | Fails on |
-| --- | --- |
-| `pinned-image` | a `FROM`, `COPY --from`, `RUN --mount=from=` or `# syntax=` image without a tag and a digest, or with `latest` |
-| `final-user` | a deployed stage that ends with no `USER`, or one that is not a number other than 0; a deployed stage the Dockerfile does not have |
-| `dockerignore` | a build with no `.dockerignore` or `<Dockerfile>.dockerignore` |
-| `dockerfile-build` | a Dockerfile BuildKit cannot read or build |
-| `compose-schema` | a Compose file Docker Compose would refuse |
-| `compose-privileged` | `privileged: true`, a privileged hook, `cap_add: [ALL]` |
-| `compose-unconfined` | `seccomp:unconfined`, `apparmor:unconfined`, `label:disable`, `systempaths=unconfined` |
-| `compose-docker-socket` | a bind mount of `docker.sock` or `podman.sock` |
-| `compose-host-namespace` | `network_mode`, `pid`, `ipc`, `uts`, `cgroup` or `userns_mode` set to `host` |
-| `compose-pinned-image` | a service image without a tag and a digest; one named by a variable is the deployer's to pin |
-| `compose-inline-dockerfile` | `dockerfile_inline`, which no Dockerfile check reads |
-
-A Compose file is loaded with no environment and no `.env` file. A variable the file requires (`${PORT:?}`) gets a stand-in value. A file a Compose file names under `include:` is checked as a Compose file, and a Dockerfile a service builds is checked as a Dockerfile, whatever their names. A local include the repository does not have is a `compose-schema` finding; a remote one is skipped.
-
-Every finding of hadolint fails, whatever its level (`failure-threshold: style`). The kit gives hadolint its settings on standard input, rendered from the decisions; a `.hadolint.yaml` or `.hadolint.yml` anywhere in the repository fails the step, since hadolint run by the kit never reads it. A `# hadolint` comment (`ignore=`, `global ignore=`, `shell=`) or a `# check=` directive fails the step too.
-
-## The calls a project may notice
-
-- **Package versions.** Unpinned `apt-get`, `apk`, `yum`, `dnf` and `zypper` installs pass (DL3008, DL3018, DL3033, DL3037, DL3041 off): those archives keep one version per release, so a pin breaks the build when it is replaced. Unpinned `pip`, `npm`, `gem`, `pecl` and `composer` installs fail (DL3013, DL3016, DL3028, DL3068, DL3069 on): those registries keep every version, so a pin never breaks, and an unpinned install takes whatever was published last.
-- **The user.** Only deployed stages count, and each needs a numeric user: Kubernetes refuses to start an image with `runAsNonRoot` when the user is a name. Build stages may run as root or as a named user (DL3002, DL3066 off). See [Deployed stages](#deployed-stages).
-- **Images.** A tag and a digest, both: the digest holds the build, the tag says which release it is.
-
-## Exceptions
-
-An exception lifts one rule that is on, in the files whose path (from the top of the repository) matches a pattern:
-
-```yaml
-docker:
-  exceptions:
-    - rule: final-user
-      path: ^deploy/debug/Dockerfile$
-      why: The debug image runs as root to attach to other processes.
-```
-
-`rule` is a DL rule, a ShellCheck code (`SC2086`), a BuildKit check (`SecretsUsedInArgOrEnv`), a check above, or a vulnerability id (`DEBIAN-CVE-2026-1234`, `GHSA-xxxx-xxxx-xxxx`) that `kit audit` reports. A rule that is off, a path that matches every file, a missing reason, and an exception that lifts nothing all fail the step. `kit check` judges the exceptions for rules, and `kit audit` those for vulnerabilities, so neither calls the other's unused.
-
-## Deployed stages
-
-A stage is deployed when a build ships it:
-
-- the last stage, which a build with no `--target` makes;
-- a stage a Compose service names as `build.target`;
-- a stage the project names in `agentic-kit.yaml`:
-
-```yaml
-docker:
-  targets:
-    - dockerfile: deploy/Dockerfile
-      stage: debug
-```
-
-`final-user` checks each deployed stage, and `kit audit` scans the image each is built on. A stage only a local build makes, such as a test stage, is left alone. A target whose Dockerfile the repository does not have fails the step.
-
-## Image vulnerabilities
-
-The `docker images` step of `kit audit` scans the images the repository deploys: the base of each deployed stage, followed through the stages it builds on, and each Compose service image with no build. An image named by a variable is the deployer's, and is skipped. Each image is scanned once with osv-scanner v2.7.1:
+Run `hadolint` and BuildKit checks directly against your Dockerfiles, and validate Compose files and base images:
 
 ```sh
-osv-scanner scan image --format=json --config=/dev/stdin --allow-no-lockfiles <image>
+# 1. Lint Dockerfiles with hadolint v2.16.1 (fails on style and disables inline ignores)
+hadolint --failure-threshold style --no-fail=false Dockerfile
+
+# 2. Run BuildKit static checks without executing build steps
+docker buildx build --check .
+
+# 3. Validate Compose schema offline
+docker compose config --no-interpolate --quiet
+
+# 4. Scan deployed base images for fixed distribution vulnerabilities (osv-scanner v2.7.1)
+osv-scanner scan image --format=table --config=/dev/stdin --allow-no-lockfiles <image> </dev/null
 ```
 
-- osv-scanner pulls an image it does not have with `docker pull` and reads it with `docker save` (`pkg/osvscanner/internal/imagehelpers/imagehelpers.go:77-90`), so the step needs a Docker daemon. The pulled image stays. It is pulled for the machine's platform.
-- `--config=/dev/stdin` gets empty settings, so an `osv-scanner.toml` in the repository lifts nothing (`pkg/osvscanner/osvscanner.go:180`). Images carry no inline suppressions.
-- `--allow-no-lockfiles` lets an image with no package osv-scanner knows pass (`cmd/osv-scanner/scan/image/command.go:98-101`).
-- The JSON output holds every vulnerability, unfiltered (`internal/output/machinejson.go:11-16`). The vulnerabilities come from OSV.dev over the audit's network.
-
-The step fails on a vulnerability the package's own distribution has fixed, such as one Debian 13 has fixed for a Debian 13 package: moving the image to a newer release brings the fix. A vulnerability with no fix has nothing to move to, and is left out. An exception lifts one by its id.
+To generate a `.hadolint.yaml` matching every rule decision in [hadolint.yaml](hadolint.yaml) and [shellcheck.yaml](shellcheck.yaml), inspect `(*Kit).HadolintConfig()` in [hadolint.go](hadolint.go): it sets `failure-threshold: style`, `disable-ignore-pragma: true`, and lists the exact rules turned off in this kit.
 
 ## Templates
 
-[templates/](templates) holds a Dockerfile for a Go service and one for a Node.js service with pnpm, each with its `.dockerignore`. Both pass the kit, build, and run as `65532:65532` on a distroless base. Copy one next to `go.mod` or `package.json` as `Dockerfile`.
+[templates/](templates) holds two ready-to-copy distroless Dockerfiles and their matching `.dockerignore` files. Both pass every rule in this kit, use BuildKit cache mounts, pin every base image by tag and digest, and run as numeric non-root `USER 65532:65532`:
+
+| Stack | Dockerfile | `.dockerignore` | Runtime base |
+| --- | --- | --- | --- |
+| Go service | [templates/go.Dockerfile](templates/go.Dockerfile) | [templates/go.Dockerfile.dockerignore](templates/go.Dockerfile.dockerignore) | `gcr.io/distroless/static-debian13:nonroot` (`CGO_ENABLED=0`) |
+| Node.js + pnpm service | [templates/node.Dockerfile](templates/node.Dockerfile) | [templates/node.Dockerfile.dockerignore](templates/node.Dockerfile.dockerignore) | `gcr.io/distroless/nodejs26-debian13:nonroot` |
+
+Copy the Dockerfile next to `go.mod` or `package.json` as `Dockerfile` and the ignore file as `.dockerignore`, then set the Go package path or Node entrypoint.
+
+## Decided rules
+
+Every rule across all four sources is decided with a factual reason and verified by `go test ./kits/docker/...`:
+
+| Part | What it covers | Decided in |
+| --- | --- | --- |
+| `hadolint` v2.16.1 | Dockerfile instructions and embedded `RUN` shell scripts via ShellCheck 0.12.0 | [hadolint.yaml](hadolint.yaml) (74 rules), [shellcheck.yaml](shellcheck.yaml) (515 codes) |
+| BuildKit v0.35.2 checks | Dockerfile frontend static checks (`SecretsUsedInArgOrEnv`, `UndefinedVar`, etc.) | [buildkit.yaml](buildkit.yaml) (22 checks) |
+| Kit checks | Pinning, non-root deployed stages, `.dockerignore`, and Compose security via `compose-go` v2.18.0 | [checks.yaml](checks.yaml) (11 checks) |
+
+The kit's own checks in [checks.yaml](checks.yaml):
+
+| Check | Fails on |
+| --- | --- |
+| `pinned-image` | a `FROM`, `COPY --from`, `RUN --mount=from=`, or `# syntax=` image without both a tag and a `@sha256:` digest, or using `latest` |
+| `final-user` | a deployed stage that ends with no `USER` or with a non-numeric / root (`0`) user |
+| `dockerignore` | a build with no `.dockerignore` or `<Dockerfile>.dockerignore` |
+| `dockerfile-build` | a Dockerfile BuildKit cannot parse or evaluate |
+| `compose-schema` | a Compose file Docker Compose rejects |
+| `compose-privileged` | `privileged: true`, a privileged hook, or `cap_add: [ALL]` |
+| `compose-unconfined` | `seccomp:unconfined`, `apparmor:unconfined`, `label:disable`, or `systempaths=unconfined` |
+| `compose-docker-socket` | a bind mount of `docker.sock` or `podman.sock` |
+| `compose-host-namespace` | `network_mode`, `pid`, `ipc`, `uts`, `cgroup`, or `userns_mode` set to `host` |
+| `compose-pinned-image` | a service image without a tag and digest (variable-interpolated images are left to the deployer) |
+| `compose-inline-dockerfile` | `dockerfile_inline`, which Dockerfile linters do not read |
+
+## Calls a project may notice
+
+- **OS vs language package pins.** Unpinned `apt-get`, `apk`, `yum`, `dnf`, and `zypper` installs pass (`DL3008`, `DL3018`, `DL3033`, `DL3037`, `DL3041` off) because OS archives drop older package versions. Unpinned `pip`, `npm`, `gem`, `pecl`, and `composer` installs fail (`DL3013`, `DL3016`, `DL3028`, `DL3068`, `DL3069` on) because those registries retain versions.
+- **Numeric non-root user on deployed stages.** Kubernetes refuses `runAsNonRoot` when `USER` is a name rather than a UID; build-only stages may run as root (`DL3002`, `DL3066` off).
+- **Tag + digest together.** The digest locks the build; the tag documents which release is pinned so Renovate or Dependabot can update it cleanly.
+
+## Image vulnerabilities
+
+Scan deployed base images with `osv-scanner` v2.7.1:
+
+```sh
+osv-scanner scan image --format=json --config=/dev/stdin --allow-no-lockfiles <image> </dev/null
+```
+
+- `--config=/dev/stdin` with `/dev/null` prevents repo-local `osv-scanner.toml` files from silently suppressing findings.
+- `--allow-no-lockfiles` allows minimal/scratch images without OS packages to pass.
+- Focus on vulnerabilities that already have a fixed package version in the image's own distribution (implemented in [audit.go](audit.go)).
 
 ## Picks
 
 | Job | Pick | Refused, and why |
 | --- | --- | --- |
-| Dockerfile lint | hadolint v2.16.1 | trivy v0.77.0: its inline `#trivy:ignore` cannot be turned off, and its release pipeline was compromised in March 2026 (GHSA-69fq-xp46-6x23). dockle v0.4.15: no release since 2025-01-06. Checkov: pip only, 11 Dockerfile checks. |
-| Build checks | BuildKit v0.35.2, inside `kit` | `docker build --check`: needs a daemon and pulls every base image. |
-| Compose validation | compose-go v2.18.0, inside `kit` | `docker compose config`: reads the environment and `.env`. dclint v3.1.0: no release since 2025-07-24, inline disables cannot be turned off. KICS v2.2.3: no release binaries. |
-| Image vulnerabilities | osv-scanner v2.7.1 (the repository's SCA pick), the `docker images` step of `kit audit` | trivy: its release pipeline was compromised in March 2026 (GHSA-69fq-xp46-6x23). grype: a second scanner for the same job. |
+| Dockerfile lint | `hadolint` v2.16.1 | `trivy` v0.77.0: inline `#trivy:ignore` cannot be disabled and its release pipeline was compromised in March 2026 (GHSA-69fq-xp46-6x23). `dockle` v0.4.15: stale since 2025-01-06. Checkov: pip-only, 11 Dockerfile checks. |
+| Build checks | BuildKit v0.35.2 (`docker buildx build --check` / Go library) | Ad-hoc regex checks miss BuildKit frontend evaluation. |
+| Compose validation | `compose-go` v2.18.0 / `docker compose config` | `dclint`: stale, inline disables cannot be turned off. KICS: no release binaries. |
+| Image vulnerabilities | `osv-scanner` v2.7.1 | `trivy` (GHSA-69fq-xp46-6x23); `grype` (duplicate scanner). |
 
 The facts behind each refusal are in [atlases/docker/tools.md](../../atlases/docker/tools.md).
 
 ## Upgrades
 
-`sh kits/docker/rules.sh` writes the rules hadolint, ShellCheck and BuildKit have at the pinned releases into [testdata/rules](testdata/rules). The tests fail when one has no decision, or a decision names one that is gone. [testdata/fixtures](testdata/fixtures) holds a Dockerfile or Compose file that breaks each rule that is on, and correct ones that must pass, those the off rules would flag among them.
+`sh kits/docker/rules.sh` writes the rules `hadolint`, ShellCheck, and BuildKit ship at the pinned releases into [testdata/rules](testdata/rules). `go test ./kits/docker/...` fails when a rule has no decision or a decision names a removed rule, and runs the pinned tools against every fixture in [testdata/fixtures](testdata/fixtures).

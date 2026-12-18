@@ -1,9 +1,0 @@
-# The one rule of stylelint-plugin-use-baseline 1.5.0. Its `available` option comes from the project's
-# `baseline` in agentic-kit.yaml; the plugin reads Baseline from the web-features data it ships.
-rules-of: use-baseline
-tool: stylelint
-rules:
-  plugin/use-baseline:
-    on: [base]
-    why: A feature outside the project's Baseline target renders nothing in a target browser unless it sits behind `@supports`, and the plugin also reports an `@supports` block that guards only features the target already has.
-    source: https://github.com/ryo-manba/stylelint-plugin-use-baseline/blob/v1.5.0/README.md

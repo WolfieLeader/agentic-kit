@@ -26,5 +26,14 @@
       "vitest": ["../../packages/coding-kit/node_modules/vitest/dist/index.d.ts"]
     }
   },
-  "include": ["./*.ts", "./tests/**/*.ts", "../testing/**/*.ts", "../setups/**/*.ts"]
+  "include": [
+    "./*.ts",
+    "./tests/**/*.ts",
+    "../testing/**/*.ts",
+    "../setups/**/*.ts",
+    "../verify/code-shape.ts",
+    "../verify/code-shape.test.ts",
+    "../verify/check-dist.ts",
+    "../verify/check-dist.test.ts"
+  ]
 }

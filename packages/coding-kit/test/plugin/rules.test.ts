@@ -23,9 +23,9 @@ const tsxTester = new RuleTester({
 });
 
 describe("codingKitPlugin metadata", () => {
-  it("exports plugin name 'coding-kit' and all 18 rules with docs and messages", () => {
+  it("exports plugin name 'coding-kit' and all 20 rules with docs and messages", () => {
     expect(codingKitPlugin.meta.name).toBe("coding-kit");
-    expect(Object.keys(codingKitPlugin.rules)).toHaveLength(18);
+    expect(Object.keys(codingKitPlugin.rules)).toHaveLength(20);
     expect(codingKitPlugin.rules).toBe(codingKitRules);
 
     for (const [name, rule] of Object.entries(codingKitPlugin.rules)) {
@@ -522,6 +522,7 @@ tsTester.run("effect-error-channel", getRule("effect-error-channel"), {
     "const recovered = eff.pipe(Effect.catchAll(() => Effect.succeed([])));",
     "const logged = eff.pipe(Effect.catchAll((err) => { logger.error({ err }, 'failed'); return Effect.void; }));",
     "const spreadOpts = Effect.try({ ...baseTryOptions });",
+    'const fatal = Effect.die(new Error("invariant violated"));',
   ],
   invalid: [
     {
@@ -547,6 +548,14 @@ tsTester.run("effect-error-channel", getRule("effect-error-channel"), {
     {
       code: "const silent = eff.pipe(Effect.catch(() => Effect.succeed(undefined)));",
       errors: [{ messageId: "swallowedError", data: { method: "catch" } }],
+    },
+    {
+      code: 'const badDie = Effect.die("unexpected state");',
+      errors: [{ messageId: "dieString" }],
+    },
+    {
+      code: "const badDieTpl = Effect.die(`bad id ${id}`);",
+      errors: [{ messageId: "dieString" }],
     },
   ],
 });
@@ -735,6 +744,63 @@ tsxTester.run("no-zoom-lock", getRule("no-zoom-lock"), {
     {
       code: 'const html = `<meta name="viewport" content="width=device-width, user-scalable=no">`;',
       errors: [{ messageId: "zoomLock", data: { directive: "user-scalable=no" } }],
+    },
+  ],
+});
+
+// 19. no-json-parse-cast
+tsTester.run("no-json-parse-cast", getRule("no-json-parse-cast"), {
+  valid: [
+    "const raw: unknown = JSON.parse(input);",
+    "const raw = JSON.parse(input) as unknown;",
+    "const parsed = schema.parse(JSON.parse(input));",
+    "const x = value as User;",
+  ],
+  invalid: [
+    {
+      code: "const data = JSON.parse(input) as User;",
+      errors: [{ messageId: "unsafeCast" }],
+    },
+    {
+      code: "const data = (JSON.parse(input)) as Record<string, string>;",
+      errors: [{ messageId: "unsafeCast" }],
+    },
+    {
+      code: "const data = JSON.parse(input) as unknown as User;",
+      errors: [{ messageId: "unsafeCast" }],
+    },
+    {
+      code: "const data = globalThis.JSON.parse(input) as Config;",
+      errors: [{ messageId: "unsafeCast" }],
+    },
+  ],
+});
+
+// 20. drizzle-no-outer-db-in-tx
+tsTester.run("drizzle-no-outer-db-in-tx", getRule("drizzle-no-outer-db-in-tx"), {
+  valid: [
+    "await db.transaction(async (tx) => { await tx.insert(items).values(row); });",
+    "await db.transaction(async (tx) => { await tx.query.items.findMany(); });",
+    "await db.transaction(async (db) => { await db.insert(items).values(row); });",
+    "await db.insert(items).values(row);",
+    "await ctx.db.transaction(async (tx) => { await tx.update(items).set({ active: true }).where(eq(items.id, id)); });",
+  ],
+  invalid: [
+    {
+      code: "await db.transaction(async (tx) => { await db.insert(items).values(row); });",
+      errors: [{ messageId: "outerDbInTx", data: { outer: "db", tx: "tx" } }],
+    },
+    {
+      code: "await db.transaction(async (tx) => { await db.query.items.findFirst(); });",
+      errors: [{ messageId: "outerDbInTx", data: { outer: "db", tx: "tx" } }],
+    },
+    {
+      code: "await ctx.db.transaction(async (tx) => { await ctx.db.delete(items).where(eq(items.id, id)); });",
+      errors: [{ messageId: "outerDbInTx", data: { outer: "ctx.db", tx: "tx" } }],
+    },
+    {
+      code: "await db.transaction(async (tx) => { await tx.transaction(async (tx2) => { await tx.insert(items).values(row); }); });",
+      errors: [{ messageId: "outerDbInTx", data: { outer: "tx", tx: "tx2" } }],
     },
   ],
 });

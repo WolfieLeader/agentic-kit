@@ -1,6 +1,6 @@
 # Craft organizations and engineering ecosystems atlas
 
-Facts about how selected high-velocity open-source organizations and practitioners structure repositories, language rewrites, verification harnesses, deterministic testing, release security, and coding-agent workflows: **Anomaly** (`anomalyco`, including **Blood**), **Kit Langton** (`kitlangton`), **e2e** (`e2e-inc`), and **Everything Open Source** (`EverythingOpenSource`).
+Facts about how selected high-velocity open-source organizations and practitioners structure repositories, language rewrites, verification harnesses, deterministic testing, release security, and coding-agent workflows: **Anomaly** (`anomalyco`, including **Blood**), **Kit Langton** (`kitlangton`), **e2e** (`e2e-inc`), **Everything Open Source** (`EverythingOpenSource`), **OpenAI Codex** (`openai/codex`), **xAI** (`xai-org`), and **Biome** (`biomejs/biome`).
 
 An atlas holds facts only. It makes no recommendation and records no decision.
 
@@ -13,12 +13,13 @@ An atlas holds facts only. It makes no recommendation and records no decision.
 
 | Count | What was counted |
 | ---: | --- |
-| 4 | GitHub organizations and accounts surveyed (`anomalyco`: 110 public repos; `kitlangton`: 375 public repos; `e2e-inc`: 35 public repos; `EverythingOpenSource`: 13 public repos). |
+| 7 | GitHub organizations and accounts surveyed (`anomalyco`: 110 public repos; `kitlangton`: 375 public repos; `e2e-inc`: 35 public repos; `EverythingOpenSource`: 13 public repos; `openai/codex`; `xai-org`: 12 public repos; `biomejs/biome`). |
 | 14 | Primary `anomalyco` repositories inspected in detail ([anomaly.md](anomaly.md) and [blood.md](blood.md)): `opencode`, `rune`, `hex`, `opentui`, `darkline`, `nightmail`, `tear`, `textjs`, `psychoscript`, `strobe`, `blood`, `thorn`, `casket`, and `bpack`. |
 | 8 | Blood-language artifacts documented ([blood.md](blood.md)): 5 CLI drop-ins (`bgrep`, `bfd`, `bdu`, `bjq`, `bawk`) plus 3 systems tools (`thorn`, `casket`, `bpack`). |
 | 9 | `kitlangton` repositories inspected in detail ([kitlangton.md](kitlangton.md)): `scrawl`, `2password`, `skills`, `effect-solutions`, `effect-institute`, `stack`, `motel`, `ghui`, and `psychopomp`. |
 | 5 | `e2e-inc` repositories inspected in detail ([e2e-and-oss.md](e2e-and-oss.md)): `e2e`, `e2e-software-factory`, `e2e-bench`, `scout`, and `unbox-ai`. |
-| 11 | Cross-cutting engineering mechanisms mapped across the surveyed repos ([cross-cutting-patterns.md](cross-cutting-patterns.md)). |
+| 5 | Additional reference repositories inspected ([codex-and-xai.md](codex-and-xai.md)): `openai/codex`, `xai-org/grok-build`, `xai-org/x-algorithm`, `xai-org/xai-sdk-ts`, and `biomejs/biome`. |
+| 12 | Cross-cutting engineering mechanisms mapped across the surveyed repos ([cross-cutting-patterns.md](cross-cutting-patterns.md)). |
 
 ## Files
 
@@ -28,6 +29,7 @@ An atlas holds facts only. It makes no recommendation and records no decision.
 | [blood.md](blood.md) | Blood (`blood-lang.org`, `anomalyco/blood`): language properties, published benchmarks for `bgrep`/`bfd`/`bdu`/`bjq`/`bawk`, and systems infrastructure written in Blood (`thorn`, `casket`, `bpack`) with published benchmarks. |
 | [kitlangton.md](kitlangton.md) | Kit Langton (`kitlangton`): Effect v4 skills and learning apps, agent-first CLIs (`scrawl`, `2password`, `stack`, `motel`, `ghui`, `psychopomp`), and documented safety/verification conventions. |
 | [e2e-and-oss.md](e2e-and-oss.md) | `e2e-inc` (`e2e`, `e2e-software-factory`, `e2e-bench`, `scout`, `unbox-ai`, `.dev/skills/writing-tests/SKILL.md`) and `EverythingOpenSource` (`our-community`, `open-source-events`, `open-source-sprints`). |
+| [codex-and-xai.md](codex-and-xai.md) | `openai/codex` (`clippy.toml`, `pnpm-workspace.yaml`), `xai-org` (`grok-build`, `x-algorithm`, `xai-sdk-ts`), and `biomejs/biome` (`@biomejs/biome@2.6.11` rule catalog). |
 | [cross-cutting-patterns.md](cross-cutting-patterns.md) | Matrix of recurring verification, linting, testing, release-security, and agent-ergonomics mechanisms observed across the surveyed organizations. |
 
 ## Method

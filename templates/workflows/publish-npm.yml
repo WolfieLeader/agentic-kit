@@ -1,7 +1,11 @@
 name: Publish npm
 
 # Copy to .github/workflows/publish-npm.yml.
-# Uses npm OIDC Trusted Publishing (--provenance) with zero long-lived NPM_TOKEN secrets.
+# Two-stage secretless OIDC publishing:
+# - `build` runs repository code and `npm pack` with zero secrets, environment, or OIDC token.
+# - `publish` runs in the protected `npm` environment with `id-token: write`, NEVER checks out
+#   repository code or runs package scripts, verifies the packed tarball manifest as data,
+#   and publishes directly via npm Trusted Publishing (--provenance).
 on:
   push:
     tags:
@@ -14,15 +18,17 @@ concurrency:
   group: publish-npm-${{ github.ref }}
   cancel-in-progress: false
 
+defaults:
+  run:
+    shell: bash
+
 jobs:
-  publish:
-    name: Publish package via OIDC
+  build:
+    name: Build and pack tarball
     runs-on: ubuntu-24.04
     timeout-minutes: 15
-    environment: npm
     permissions:
-      contents: read # Required to check out repository source code.
-      id-token: write # Required for npm OIDC Trusted Publishing and provenance attestation.
+      contents: read
     steps:
       - name: Check out repository
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -34,7 +40,60 @@ jobs:
           echo "$RUNNER_TEMP/tools/bin" >> "$GITHUB_PATH"
       - name: Install dependencies
         run: pnpm install --frozen-lockfile
-      - name: Verify before publishing
+      - name: Verify before packing
         run: pnpm verify --full
+      - name: Pack npm tarball
+        run: |
+          mkdir -p "$RUNNER_TEMP/pack"
+          npm pack --pack-destination "$RUNNER_TEMP/pack"
+          count=$(find "$RUNNER_TEMP/pack" -maxdepth 1 -name '*.tgz' | wc -l)
+          if [ "$count" -ne 1 ]; then
+            echo "::error::Expected exactly 1 tarball, found $count."
+            exit 1
+          fi
+      - name: Upload packed tarball
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: npm-tarball
+          path: ${{ runner.temp }}/pack/*.tgz
+          if-no-files-found: error
+          retention-days: 1
+
+  publish:
+    name: Publish tarball via OIDC
+    needs: build
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    environment: npm
+    permissions:
+      id-token: write # Required for npm OIDC Trusted Publishing and provenance attestation.
+    steps:
+      - name: Set up Node.js
+        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: "24"
+          package-manager-cache: false
+      - name: Download packed tarball
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: npm-tarball
+          path: ${{ runner.temp }}/package
+      - name: Inspect tarball manifest as data
+        run: |
+          tarball=$(find "$RUNNER_TEMP/package" -maxdepth 1 -name '*.tgz' -print -quit)
+          [ -n "$tarball" ] || { echo "::error::No tarball found in artifact."; exit 1; }
+          IFS=$'\t' read -r pkg_name pkg_version has_install_scripts < <(
+            tar -xzOf "$tarball" package/package.json |
+              jq -r '[.name, .version, ((.scripts // {}) | (has("preinstall") or has("install") or has("postinstall")))] | @tsv'
+          )
+          [ -n "$pkg_name" ] && [ -n "$pkg_version" ] || { echo "::error::Invalid package.json in tarball."; exit 1; }
+          if [ "$has_install_scripts" != "false" ]; then
+            echo "::error::Refusing to publish $pkg_name@$pkg_version with lifecycle install scripts."
+            exit 1
+          fi
+          echo "Publishing $pkg_name@$pkg_version from $(basename "$tarball")." >> "$GITHUB_STEP_SUMMARY"
       - name: Publish with OIDC provenance
-        run: npm publish --provenance --access public
+        run: |
+          tarball=$(find "$RUNNER_TEMP/package" -maxdepth 1 -name '*.tgz' -print -quit)
+          printf 'registry=https://registry.npmjs.org/\n' > "$RUNNER_TEMP/npmrc"
+          NPM_CONFIG_USERCONFIG="$RUNNER_TEMP/npmrc" npm publish "$tarball" --provenance --access public

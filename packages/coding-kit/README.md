@@ -20,7 +20,7 @@
 - **Zero runtime dependencies** — pure ESM presets and dependency-free AST rules (~77 kB packed)
 - **One root import** — import every config helper directly from `"coding-kit"`; only `"coding-kit/plugin"` and `"coding-kit/tsconfig/*"` exist as tool-resolved subpaths
 - **100% explicit rule coverage** — completeness-tested against 889 Oxlint rules, 158 `@effect/tsgo` diagnostics, 154 Stylelint rules, 101 `html-validate` rules, and 16 `eslint-plugin-regexp` rules
-- **18 custom Oxlint AST rules** — catches timezone-less dates, missing `fetch` timeouts, plain secret comparisons, dynamic regexes, unguarded Drizzle writes, raw SQL sinks, module state leaks, and more
+- **20 custom Oxlint AST rules** — catches timezone-less dates, missing `fetch` timeouts, plain secret comparisons, dynamic regexes, `JSON.parse() as T` casts, unguarded Drizzle writes, outer `db` inside Drizzle transactions, raw SQL sinks, module state leaks, and more
 - **Reason-enforced exceptions** — `override({ files, rules, reason })` throws at config load if `reason` is missing or shorter than 10 characters
 - **Composable monorepo layers** — mix runtimes (`node`, `workers`, `browser`), UI (`react`, `tanstackStart`), styles (`effect`, `plain`), and roles (`service`, `webApp`, `library`, `cli`) per package
 - **Peer version ranges** — never locks you to exact upstream patch releases; install only the optional tools you actually use
@@ -146,7 +146,7 @@ Example monorepo layout:
 
 ## Custom Oxlint Rules 🛡️
 
-18 dependency-free AST rules registered under the `coding-kit` plugin (`coding-kit/plugin`), targeting real bug, security, and coding-agent failure modes:
+20 dependency-free AST rules registered under the `coding-kit` plugin (`coding-kit/plugin`), targeting real bug, security, and coding-agent failure modes:
 
 | Rule | Scope | What it enforces |
 | --- | --- | --- |
@@ -156,16 +156,18 @@ Example monorepo layout:
 | `coding-kit/safe-redirect` | Always | Refuse unvalidated dynamic redirect targets |
 | `coding-kit/require-catch-binding` | Always | Refuse empty or silently swallowed `catch` blocks |
 | `coding-kit/no-junk-drawer-folders` | Always | Refuse imports from vague `/utils`, `/helpers`, `/common`, `/misc` folders |
+| `coding-kit/no-json-parse-cast` | Always | Refuse `JSON.parse(...) as T` casts without runtime schema validation or narrowing from `unknown` |
 | `coding-kit/require-fetch-deadline` | Prod only | Require an explicit `signal` (e.g. `AbortSignal.timeout`) on `fetch()` |
 | `coding-kit/no-module-state` | Prod only | Refuse mutable module-scope state (`let`, `Map`, `Set`, mutable arrays/objects) |
 | `coding-kit/structured-logs` | Prod only | Require structured fields + static message strings instead of `console.*` or interpolated log strings |
 | `coding-kit/no-unfailable-test` | Tests only | Refuse assertions on constants or restated imported constants |
 | `coding-kit/no-real-time-wait-in-tests` | Tests only | Refuse `setTimeout` / `waitForTimeout` in tests; use fake timers or `TestClock` |
 | `coding-kit/env-only-in-config` | Backend | Restrict `process.env` / `import.meta.env` / `Bun.env` / `Deno.env` reads to the config module |
+| `coding-kit/drizzle-no-outer-db-in-tx` | Backend | Refuse calling outer `db` inside `db.transaction((tx) => ...)` callbacks instead of `tx` |
 | `coding-kit/drizzle-write-needs-where` | Backend | Require `.where(...)` on Drizzle `update` and `delete` chains |
 | `coding-kit/no-raw-sql-sinks` | Backend | Refuse dynamic `sql.raw(...)` sinks |
 | `coding-kit/effect-pipe` | Effect | Enforce `.pipe(...)` / `Effect.gen` over nested Effect combinators |
-| `coding-kit/effect-error-channel` | Effect | Require explicit error mappers on `Effect.try*` and disallow silent `catchAll` swallowing |
+| `coding-kit/effect-error-channel` | Effect | Require explicit error mappers on `Effect.try*`, refuse silent `catchAll` swallowing, and refuse raw strings in `Effect.die()` |
 | `coding-kit/react-effect-discipline` | React | Require dependency arrays on `useEffect` and refuse synchronous derived-state syncing |
 | `coding-kit/no-zoom-lock` | React | Refuse viewport meta tags that disable pinch-to-zoom |
 

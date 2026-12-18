@@ -1,21 +1,32 @@
-// Copy-and-adapt Playwright 1.66 E2E configuration.
+// Copy-and-adapt Playwright 1.66 E2E configuration (Chromium + WebKit/Mobile Safari + Mobile Chrome).
 //
 // Design rules:
 // - Headless by default so automated runs never steal desktop focus.
 // - Never use `page.waitForTimeout(...)` (banned by `coding-kit/no-real-time-wait-in-tests`);
 //   rely on web-first assertions (`await expect(locator).toBeVisible()`).
-// - Reuse a running local dev server outside CI instead of spawning a second instance.
+// - Include WebKit (iOS Safari engine) alongside Chromium for mobile/web apps: Safari catches
+//   viewport, safe-area, touch-callout, RTL, and secure-context bugs Chromium hides.
+// - Reject stray `--` CLI separators: Playwright ignores arguments after `--` and would run
+//   the whole suite instead of a targeted file.
 //
 // In your repo, wrap with `defineConfig` and `devices` from "@playwright/test":
 //   import { defineConfig, devices } from "@playwright/test";
 
+if (process.argv.includes("--")) {
+  throw new Error(
+    "Playwright ignores arguments after `--` and would run the entire suite. Drop `--` (for example: pnpm exec playwright test e2e/auth.spec.ts).",
+  );
+}
+
 const isCi = Boolean(process.env["CI"]);
 const baseURL = process.env["E2E_BASE_URL"] ?? "http://127.0.0.1:3000";
+// Optional local HTTPS proxy origin for WebKit secure-context APIs (WebAuthn, Clipboard, SW):
+const secureBaseURL = process.env["E2E_HTTPS_BASE_URL"] ?? baseURL;
 
 export const playwrightConfig = {
   testDir: "./e2e",
   fullyParallel: true,
-  forbidOnly: isCi,
+  forbidOnly: true,
   retries: isCi ? 2 : 0,
   workers: isCi ? 2 : undefined,
   timeout: 30_000,
@@ -26,7 +37,7 @@ export const playwrightConfig = {
   use: {
     baseURL,
     headless: true,
-    trace: "on-first-retry",
+    trace: "retain-on-failure",
     screenshot: "only-on-failure",
     video: "retain-on-failure",
     actionTimeout: 10_000,
@@ -40,9 +51,23 @@ export const playwrightConfig = {
       },
     },
     {
-      name: "mobile-chromium",
+      name: "mobile-webkit",
+      // In your repo, spread `...devices["iPhone 15"]` (or newest iPhone preset) from `@playwright/test`.
       use: {
+        browserName: "webkit",
+        baseURL: secureBaseURL,
+        ignoreHTTPSErrors: secureBaseURL.startsWith("https://localhost"),
         viewport: { width: 390, height: 844 },
+        isMobile: true,
+        hasTouch: true,
+      },
+    },
+    {
+      name: "mobile-chromium",
+      // In your repo, spread `...devices["Pixel 7"]` from `@playwright/test`.
+      use: {
+        browserName: "chromium",
+        viewport: { width: 412, height: 915 },
         isMobile: true,
         hasTouch: true,
       },

@@ -34,6 +34,8 @@ Lean repository map for humans and coding agents.
 - **Opaque external IDs:** generate public IDs via `src/runtime/ids.ts` using `crypto.getRandomValues`, never `Math.random()`.
 - **Non-cacheable sensitive JSON:** serialize responses through `src/runtime/respond.ts`, setting `Cache-Control: no-store` on sensitive payloads and all errors.
 - **Bounded graceful shutdown:** register cleanup hooks with `src/runtime/lifecycle.ts` so `SIGINT`/`SIGTERM` drains in LIFO order within a fixed timeout.
+- **Explicit state & capability boundaries:** model lifecycle phases as discriminated unions (never loose boolean flags + nullable fields), pass explicit `Clock`/`Rng`/service capabilities at domain boundaries so tests run deterministically without sleeps, and prefer `using` / `await using` for scoped resource cleanup.
+- **Agent-safe CLIs:** every CLI exposes `--json` on stdout (progress on stderr) and uniform exit codes (`0` ok, `1` op failed, `2` usage); non-TTY stdout never spawns a persistent server; mutating commands dry-run by default (`--apply` to mutate); non-idempotent writes are never retried automatically; debug modes redact auth headers and omit secret bodies.
 - **Single heavy suite per host:** guard integration/E2E runs with `scripts/suite-lock.ts` to prevent port, database, or simulator collisions.
 
 ## Paved Paths
@@ -53,9 +55,10 @@ Lean repository map for humans and coding agents.
 
 1. Run `pnpm verify` after each edit and fix root causes rather than silencing rules.
 2. For user-visible flows or endpoints, run `node scripts/verify-cli.ts` and inspect generated proof artifacts in `.verify-artifacts/`.
-3. For bugs, reproduce first with a failing test (or property test) before writing the fix.
-4. For state-machine or concurrency changes, update the TLA+ model and run `node scripts/verify-tla.ts`.
-5. Run `pnpm verify --full` before opening or updating a pull request.
+3. For bugs, reproduce first with a failing test (or planted-bug model test) before writing the fix; every new test must clear the 4-question gate in `skills/writing-tests/SKILL.md` (smallest check at the nearest owner, zero mock-plumbing slop).
+4. For state-machine or concurrency changes, update the TLA+ model or deterministic MBT suite and run `node scripts/verify-tla.ts`.
+5. When a reviewer corrects the same mistake twice, encode it in types/structure, lint/tests, or a skill (in that order).
+6. Run `pnpm verify --full` before opening or updating a pull request.
 
 ## Never
 
@@ -63,5 +66,5 @@ Lean repository map for humans and coding agents.
 - Never commit or push directly to `main` or `master`.
 - Never include AI/tool attribution trailers in commits, PRs, or code comments.
 - Never store or log secrets, tokens, passwords, cookies, or long-lived `NPM_TOKEN` credentials.
-- Never weaken workflow permissions, drop action SHA pins, or disable `persist-credentials: false`.
+- Never weaken workflow permissions, drop action SHA pins, disable `persist-credentials: false`, run repo code inside a job holding publish/OIDC credentials, or use workflow-level `paths:` filters on required status checks (use job-level path filters instead).
 - Never open desktop browser windows during automated verification; run headless via CLI.

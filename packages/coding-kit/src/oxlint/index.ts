@@ -71,6 +71,7 @@ const KIT_BASE_ALWAYS_RULES: readonly string[] = [
   "coding-kit/safe-redirect",
   "coding-kit/require-catch-binding",
   "coding-kit/no-junk-drawer-folders",
+  "coding-kit/no-json-parse-cast",
 ];
 
 const KIT_BASE_PROD_ONLY_RULES: readonly string[] = [
@@ -86,6 +87,7 @@ const KIT_BASE_TEST_ONLY_RULES: readonly string[] = [
 
 const KIT_BACKEND_RULES: readonly string[] = [
   "coding-kit/env-only-in-config",
+  "coding-kit/drizzle-no-outer-db-in-tx",
   "coding-kit/drizzle-write-needs-where",
   "coding-kit/no-raw-sql-sinks",
 ];

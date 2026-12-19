@@ -58,6 +58,18 @@ describe("oxlint CLI integration with coding-kit JS plugin", () => {
         rules[`coding-kit/${ruleName}`] = ["error", { tables: ["auditEvents"] }];
       } else if (ruleName === "deep-module-boundaries") {
         rules[`coding-kit/${ruleName}`] = ["error", { roots: ["modules"] }];
+      } else if (ruleName === "import-boundaries") {
+        rules[`coding-kit/${ruleName}`] = [
+          "error",
+          {
+            policies: [
+              {
+                files: ["**/*.tsx"],
+                patterns: [{ regex: "^pg$", message: "Import pg only inside core/." }],
+              },
+            ],
+          },
+        ];
       } else {
         rules[`coding-kit/${ruleName}`] = "error";
       }
@@ -84,7 +96,7 @@ describe("oxlint CLI integration with coding-kit JS plugin", () => {
     }
   });
 
-  it("loads coding-kit plugin in real oxlint and flags all 77 rules with exact IDs", () => {
+  it("loads coding-kit plugin in real oxlint and flags all 78 rules with exact IDs", () => {
     const badFile = join(tempDir, "violations.tsx");
     const e2eBadFile = join(tempDir, "e2e", "journey.spec.ts");
     const routeBadFile = join(tempDir, "src", "routes", "orders.ts");
@@ -100,6 +112,7 @@ describe("oxlint CLI integration with coding-kit JS plugin", () => {
       badFile,
       [
         'import { chmodSync } from "node:fs";',
+        'import { Pool } from "pg";',
         'import { exec } from "node:child_process";',
         'import { gunzipSync } from "node:zlib";',
         'import { createHash } from "node:crypto";',
@@ -114,7 +127,7 @@ describe("oxlint CLI integration with coding-kit JS plugin", () => {
         'import { helper } from "./utils/format.ts";',
         'import { secretInternal } from "./modules/billing/internal/calc.ts";',
         "// oxlint-disable-next-line no-console",
-        'export const badDate = "2026-01-01T10:00";',
+        'export const badDate = new Date("2026-01-01T10:00");',
         'export const hiddenChar = "a\u200Bb";',
         "export let leakedCounter = 0;",
         "export const envVal = process.env.SECRET_KEY;",
@@ -173,7 +186,7 @@ describe("oxlint CLI integration with coding-kit JS plugin", () => {
         "  logger.info({ accessToken: url });",
         "  try { helper(); } catch {}",
         "  useEffect(() => { setFullName(url); }, [url]);",
-        "  void (pgTable, relations, ServiceMap, handle, OpenAPIHono, secretInternal, p\u0430ss, infiniteLoop, BadQueryComp, lookupChain);",
+        "  void (Pool, pgTable, relations, ServiceMap, handle, OpenAPIHono, secretInternal, p\u0430ss, infiniteLoop, BadQueryComp, lookupChain);",
         '  return <div id="fixed-panel" className="transition-all bg-red-500 w-[347px]" style={{ color: "red" }}>{users.length && <img src={url} alt="x" />}<button disabled={isPending} /><meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1" /></div>;',
         "}",
         "",
@@ -194,7 +207,7 @@ describe("oxlint CLI integration with coding-kit JS plugin", () => {
     expect(missing, "every coding-kit rule must fire in real oxlint").toEqual([]);
   });
 
-  it("reports zero false positives on clean code using safe patterns for all 77 rules", () => {
+  it("reports zero false positives on clean code using safe patterns for all 78 rules", () => {
     const cleanFile = join(tempDir, "clean.tsx");
     writeFileSync(
       cleanFile,

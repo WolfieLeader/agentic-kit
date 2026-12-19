@@ -1,6 +1,6 @@
 import type { DummyRuleMap, ExternalPluginEntry, OxlintConfig, OxlintOverride } from "oxlint";
 
-import type { overrideReason } from "./reason.ts";
+import type { AttachedBoundaryPolicy, boundaryPolicySymbol, overrideReason } from "./reason.ts";
 
 export type BuiltinOxlintPlugin =
   | "eslint"
@@ -167,6 +167,7 @@ export interface OverrideInput {
 
 export interface ReasonedOverride extends OxlintOverride {
   readonly [overrideReason]: string;
+  readonly [boundaryPolicySymbol]?: AttachedBoundaryPolicy;
 }
 
 export interface CodingKitScope {

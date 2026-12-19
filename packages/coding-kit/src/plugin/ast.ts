@@ -28,6 +28,7 @@ export interface AstNode {
   readonly operator?: string;
   readonly kind?: string;
   readonly computed?: boolean;
+  readonly optional?: boolean;
   readonly shorthand?: boolean;
   readonly async?: boolean;
   readonly generator?: boolean;

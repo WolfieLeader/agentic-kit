@@ -34,7 +34,7 @@ Strongest layer first. Native tooling. Zero monolithic wrappers.</p>
 `coding-kit` enforces every invariant on the **strongest layer that holds it**:
 
 1. **Types & architecture** — strict TypeScript 7 (`tsrs`), Go 1.27 packages, deep modules, single config/error boundaries
-2. **Linters & custom AST rules** — every upstream rule explicitly decided with a reason and completeness-tested, plus 77 custom Oxlint rules and 20 custom Go analyzers
+2. **Linters & custom AST rules** — 822 upstream Oxlint rules explicitly decided across 13 plugins (67 Vue/Next.js deferred) and completeness-tested, plus 78 custom Oxlint rules and 20 custom Go analyzers
 3. **Automated tests & formal checks** — unit, fixture, consumer E2E, property-based (`fast-check`), and TLA+ models (`tla-ts`)
 4. **Prose last** — lean `AGENTS.md`, focused size-checked skills, and read-only fresh-context reviewers only for judgment calls tools cannot check
 
@@ -50,7 +50,7 @@ Every ecosystem uses its **native tools directly** — no monolithic wrapper CLI
 One modular ESM package with **3 clean exports** (`"coding-kit"`, `"coding-kit/plugin"`, `"coding-kit/tsconfig/*"`) and peer version ranges.
 
 - **100% explicit rule coverage** — dynamically tested against 822 decided Oxlint rules (889 total with deferred framework plugins), 158 `@effect/tsgo` diagnostics (wired via `coding-kit/tsconfig/effect.json` + `effect-tsgo tsrs`), 154 Stylelint rules, 101 `html-validate` rules, and 16 `eslint-plugin-regexp` rules
-- **77 custom Oxlint AST rules** — zero runtime dependencies, self-contained and vendorable if you prefer owning rules locally
+- **78 custom Oxlint AST rules** — zero runtime dependencies, self-contained and vendorable if you prefer owning rules locally
 - **Reason-enforced overrides** — `defineCodingKitConfig()` enforces `override({ files, rules, reason })` and serializes exceptions to `settings["coding-kit"].exceptions` for `checkEffectiveConfig` (`oxlint --print-config`)
 - **Composable monorepo layers & scopes** — `base`, `node`, `workers`, `browser`, `react`, `tanstackStart`, `effect`, `service`, `webApp`, `library`, `cli`, `regexp` plus typed `scopes` and `paths`
 - **All companion configs included** — `oxfmtConfig`, `stylelintConfig` (Baseline, Tailwind 4, logical RTL, motion), `htmlValidateConfig`, `knipConfig`, and composable `tsconfig` bases (including `effect.json`)
@@ -84,7 +84,7 @@ Visible, copy-and-adapt rule matrices, fixture proofs, configs, and scripts back
 | --- | --- |
 | [**`guard/`**](./guard/README.md) | Standalone `agent-guard` Go module (1 dep: `mvdan.cc/sh/v3`) — AST shell-hook seatbelt for Claude Code & Codex |
 | [**`templates/`**](./templates/README.md) | Copyable lean `AGENTS.md`, diff-aware `verify.ts`, `.githooks/`, feature-map verification CLI, TLA+ & property-test starters, tested TS runtime helpers, and SHA-pinned OIDC CI workflows |
-| [**`skills/`**](./skills/README.md) | 9 `agentskills.io`-compliant skills (`adopt-coding-kit`, `add-check`, `codebase-design`, `grilling`, `first-principles`, `formal-verify`, `writing-tests`, `effect-v4`, `upgrade-deps`), validated by [`scripts/check-skills.ts`](./scripts/check-skills.ts) |
+| [**`skills/`**](./skills/README.md) | 16 `agentskills.io`-compliant skills (architecture, verification, formal models, PostgreSQL 18/19, Hono v5, TanStack Start, Effect v4, Go, frontend UI, feedback loop — see [`skills/README.md`](./skills/README.md)), validated by [`scripts/check-skills.ts`](./scripts/check-skills.ts) |
 | [**`agents/`**](./agents/README.md) | 5 read-only fresh-context reviewer agents (`security-auditor`, `data-integrity-reviewer`, `invariant-reviewer`, `plan-reviewer`, `code-reviewer`) |
 | [**`tools/`**](./tools/README.md) | Pinned, SHA-256 verified CLI installers for macOS (`macos.sh` / `Brewfile`) and Ubuntu (`ubuntu.sh` / `tools.tsv`) |
 | [**`atlases/`**](./atlases/README.md) | 14 dated, facts-only research catalogs (zero decisions) that every kit cites |

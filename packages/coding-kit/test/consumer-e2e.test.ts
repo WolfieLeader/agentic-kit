@@ -43,19 +43,25 @@ describe("end-to-end consumer monorepo proof", () => {
   beforeAll(() => {
     root = mkdtempSync(join(tmpdir(), "coding-kit-consumer-e2e-"));
 
-    // Pack the real npm tarball and extract into consumer node_modules/coding-kit so tests
-    // exercise the published package layout and default `"coding-kit/plugin"` resolution.
+    // Pack with `npm pack` (matching the release workflow's exact packer) and extract into
+    // consumer node_modules/coding-kit so tests exercise the exact published archive layout.
     const packDir = join(root, ".pack");
     mkdirSync(packDir, { recursive: true });
-    const tgzName = execFileSync("pnpm", ["pack", "--pack-destination", packDir], {
+    const tgzName = execFileSync("npm", ["pack", "--silent", "--pack-destination", packDir], {
       cwd: pkgRoot,
       encoding: "utf8",
+      env: {
+        ...process.env,
+        HOME: root,
+        NPM_CONFIG_CACHE: join(root, ".npm-cache"),
+        npm_config_userconfig: join(root, ".npmrc"),
+      },
     })
       .trim()
       .split("\n")
       .pop();
     if (!tgzName) {
-      throw new Error("pnpm pack did not output a tarball path");
+      throw new Error("npm pack did not output a tarball path");
     }
     const tgzPath = tgzName.startsWith("/") ? tgzName : join(packDir, tgzName);
     const installedKit = join(root, "node_modules", "coding-kit");
@@ -114,7 +120,7 @@ describe("end-to-end consumer monorepo proof", () => {
     writeFileSync(
       join(apiDir, "flagged.ts"),
       [
-        'export const BAD_DATE = "2026-12-18T12:00";',
+        'export const BAD_DATE = new Date("2026-12-18T12:00");',
         "export async function badFetch(url: string): Promise<Response> {",
         "  return fetch(url);",
         "}",
@@ -352,6 +358,126 @@ describe("end-to-end consumer monorepo proof", () => {
     expect(envHits).toHaveLength(1);
 
     const printed = runBin("oxlint", ["-c", "oxlint.config.ts", "--print-config"], workerDir);
+    expect(printed.status, printed.output).toBe(0);
+    const checked = checkEffectiveConfig(JSON.parse(printed.output));
+    expect(checked.ok, checked.violations.join("\n")).toBe(true);
+  });
+
+  it("preserves every scope and overlapping boundary restriction (domainPurity + coreOnlyImports + boundaries) in real oxlint", () => {
+    const monoDir = join(root, "mono-overlap");
+    mkdirSync(join(monoDir, "apps", "web", "src", "core"), { recursive: true });
+    mkdirSync(join(monoDir, "apps", "server", "src", "domain"), { recursive: true });
+    mkdirSync(join(monoDir, "apps", "server", "src", "features", "billing"), { recursive: true });
+
+    writeFileSync(
+      join(monoDir, "oxlint.config.ts"),
+      [
+        'import { boundaries, coreOnlyImports, defineCodingKitConfig, domainPurity } from "coding-kit";',
+        "",
+        "export default defineCodingKitConfig({",
+        "  scopes: [",
+        '    { files: ["apps/web/**"], layers: ["browser", "react", "webApp"] },',
+        '    { files: ["apps/server/**"], layers: ["workers", "effect", "service"] },',
+        "  ],",
+        "  overrides: [",
+        '    domainPurity({ files: ["apps/server/src/domain/**/*.ts"], extraBannedImports: ["^drizzle-orm"] }),',
+        '    coreOnlyImports({ files: ["apps/*/src/**/*.{ts,tsx}"], excludeFiles: ["apps/*/src/core/**"] }),',
+        "    ...boundaries([",
+        "      {",
+        '        files: ["apps/server/src/features/billing/**/*.ts"],',
+        '        disallow: ["^\\\\.\\\\./auth/internal/"],',
+        '        message: "Billing must not import auth internals directly.",',
+        "      },",
+        "    ]),",
+        "  ],",
+        "});",
+        "",
+      ].join("\n"),
+    );
+
+    // 1. Web non-core file: MUST keep web scope's `zod` -> `zod/mini` ban AND enforce coreOnlyImports (`pg`).
+    writeFileSync(
+      join(monoDir, "apps", "web", "src", "page.tsx"),
+      ['import { z } from "zod";', 'import { Pool } from "pg";', "export const out = [z, Pool];", ""].join("\n"),
+    );
+    // 2. Web core file: exempt from coreOnlyImports (`pg`), STILL enforces web scope's `zod` ban.
+    writeFileSync(join(monoDir, "apps", "web", "src", "core", "db.ts"), ['export { Pool } from "pg";', ""].join("\n"));
+    // 3. Domain file: matches BOTH domainPurity (`drizzle-orm`, `node:fs`) AND coreOnlyImports (`pg`).
+    writeFileSync(
+      join(monoDir, "apps", "server", "src", "domain", "price.ts"),
+      [
+        'import { readFileSync } from "node:fs";',
+        'import { eq } from "drizzle-orm";',
+        'import { Pool } from "pg";',
+        "export const out = [readFileSync, eq, Pool];",
+        "",
+      ].join("\n"),
+    );
+    // 4. Billing feature file: matches BOTH boundaries (`../auth/internal/x`) AND coreOnlyImports (`pg`).
+    writeFileSync(
+      join(monoDir, "apps", "server", "src", "features", "billing", "query.ts"),
+      [
+        'import { secret } from "../auth/internal/secret.ts";',
+        'import { Pool } from "pg";',
+        "export const out = [secret, Pool];",
+        "",
+      ].join("\n"),
+    );
+
+    const webRes = runBin("oxlint", ["-c", "oxlint.config.ts", "--format=json", "apps/web/src/page.tsx"], monoDir);
+    expect(webRes.status).not.toBe(0);
+    const webDiags = (JSON.parse(webRes.output) as { diagnostics: { code: string; message: string; help?: string }[] })
+      .diagnostics;
+    expect(
+      webDiags.some(
+        (d) =>
+          d.code === "eslint(no-restricted-imports)" &&
+          d.message.includes("'zod'") &&
+          (d.message.includes("zod/mini") || (d.help ?? "").includes("zod/mini")),
+      ),
+      JSON.stringify(webDiags, null, 2),
+    ).toBe(true);
+    expect(webDiags.some((d) => d.code === "coding-kit(import-boundaries)" && d.message.includes("`pg`"))).toBe(true);
+
+    const coreRes = runBin("oxlint", ["-c", "oxlint.config.ts", "--format=json", "apps/web/src/core/db.ts"], monoDir);
+    expect(coreRes.status, coreRes.output).toBe(0);
+
+    const domainRes = runBin(
+      "oxlint",
+      ["-c", "oxlint.config.ts", "--format=json", "apps/server/src/domain/price.ts"],
+      monoDir,
+    );
+    expect(domainRes.status).not.toBe(0);
+    const domainDiags = (JSON.parse(domainRes.output) as { diagnostics: { code: string; message: string }[] })
+      .diagnostics;
+    expect(domainDiags.some((d) => d.code === "coding-kit(import-boundaries)" && d.message.includes("`node:fs`"))).toBe(
+      true,
+    );
+    expect(
+      domainDiags.some((d) => d.code === "coding-kit(import-boundaries)" && d.message.includes("`drizzle-orm`")),
+    ).toBe(true);
+    expect(domainDiags.some((d) => d.code === "coding-kit(import-boundaries)" && d.message.includes("`pg`"))).toBe(
+      true,
+    );
+
+    const billingRes = runBin(
+      "oxlint",
+      ["-c", "oxlint.config.ts", "--format=json", "apps/server/src/features/billing/query.ts"],
+      monoDir,
+    );
+    expect(billingRes.status).not.toBe(0);
+    const billingDiags = (JSON.parse(billingRes.output) as { diagnostics: { code: string; message: string }[] })
+      .diagnostics;
+    expect(
+      billingDiags.some(
+        (d) => d.code === "coding-kit(import-boundaries)" && d.message.includes("`../auth/internal/secret.ts`"),
+      ),
+    ).toBe(true);
+    expect(billingDiags.some((d) => d.code === "coding-kit(import-boundaries)" && d.message.includes("`pg`"))).toBe(
+      true,
+    );
+
+    const printed = runBin("oxlint", ["-c", "oxlint.config.ts", "--print-config"], monoDir);
     expect(printed.status, printed.output).toBe(0);
     const checked = checkEffectiveConfig(JSON.parse(printed.output));
     expect(checked.ok, checked.violations.join("\n")).toBe(true);

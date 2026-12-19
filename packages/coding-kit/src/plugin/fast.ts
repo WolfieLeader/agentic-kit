@@ -2,8 +2,6 @@ import type { AstNode, RuleContext, RuleModule, RuleVisitor, RuleVisitorWithHook
 
 export type RulePrecheck = (text: string, filename: string) => boolean;
 
-const ISO_DATE_PREFIX_RE = /\d{4}-\d{2}-\d{2}/;
-
 function hasNonAscii(text: string): boolean {
   for (let i = 0; i < text.length; i += 1) {
     if (text.charCodeAt(i) > 0x7f) return true;
@@ -33,7 +31,7 @@ function hasAnyOrUnicodeEscape(text: string, needles: readonly string[]): boolea
 export const RULE_PRECHECKS: Readonly<Record<string, RulePrecheck>> = {
   "no-invisible-characters": (text) => hasNonAscii(text) || text.includes("\\u"),
   "no-confusable-identifiers": (text) => hasNonAscii(text) || text.includes("\\u"),
-  "no-local-date-string": (text) => text.includes("\\u") || text.includes("Date") || ISO_DATE_PREFIX_RE.test(text),
+  "no-local-date-string": (text) => hasAnyOrUnicodeEscape(text, ["Date"]),
   "require-fetch-deadline": (text) => hasAnyOrUnicodeEscape(text, ["fetch"]),
   "fetch-body-consumed": (text) => hasAnyOrUnicodeEscape(text, ["fetch"]),
   "no-dynamic-regexp": (text) => hasAnyOrUnicodeEscape(text, ["RegExp"]),
@@ -43,7 +41,7 @@ export const RULE_PRECHECKS: Readonly<Record<string, RulePrecheck>> = {
   "drizzle-sql-traps": (text) => hasAnyOrUnicodeEscape(text, ["and", "or"]),
   "drizzle-no-legacy-v0-api": (text) => hasAnyOrUnicodeEscape(text, ["relations", "enableRLS"]),
   "require-select-columns": (text) => hasAnyOrUnicodeEscape(text, ["select", "findMany", "findFirst", "returning"]),
-  "effect-pipe": (text) => hasAnyOrUnicodeEscape(text, ["pipe", "Effect", "effect"]),
+  "effect-pipe": (text) => hasAnyOrUnicodeEscape(text, ["pipe", "Effect", "effect", "Option", "Exit"]),
   "effect-error-channel": (text) => hasAnyOrUnicodeEscape(text, ["effect", "Effect"]),
   "effect-no-legacy-v3": (text) => hasAnyOrUnicodeEscape(text, ["effect", "Effect"]),
   "try-holds-only-io": (text) => hasAnyOrUnicodeEscape(text, ["effect", "Effect"]),
@@ -123,7 +121,8 @@ export const RULE_PRECHECKS: Readonly<Record<string, RulePrecheck>> = {
     hasAnyOrUnicodeEscape(text, ["createFileRoute", "createRootRoute", "createLazyFileRoute", "createLazyRoute"]),
   "tanstack-start-server-fn-validator": (text) => hasAnyOrUnicodeEscape(text, ["createServerFn"]),
   "hono-security-and-rpc": (text) => hasAnyOrUnicodeEscape(text, ["hono", "cors", "onError"]),
-  "prefer-zod-validate": (text) => hasAnyOrUnicodeEscape(text, ["zod", "safeParse"]),
+  "prefer-zod-validate": (text) => hasAnyOrUnicodeEscape(text, ["zod"]),
+  "import-boundaries": (text) => hasAnyOrUnicodeEscape(text, ["import", "export", "require"]),
   "zod-schema-name": (text) => hasAnyOrUnicodeEscape(text, ["zod"]),
   "no-boolean-sort-comparator": (text) => hasAnyOrUnicodeEscape(text, ["sort", "toSorted"]),
   "require-readable-spacing": (_text, filename) => !filename.endsWith(".d.ts"),

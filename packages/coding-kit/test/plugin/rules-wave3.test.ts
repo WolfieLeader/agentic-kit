@@ -1,9 +1,9 @@
 import { RuleTester } from "oxlint/plugins-dev";
 import { describe, expect, it } from "vitest";
 
-import { coreOnlyImports } from "../../src/oxlint/boundaries.ts";
-import { defineCodingKitConfig } from "../../src/oxlint/index.ts";
+import { boundaries, coreOnlyImports, defineCodingKitConfig, domainPurity, override } from "../../src/oxlint/index.ts";
 import { codingKitRules } from "../../src/plugin/index.ts";
+import { testLinearPattern } from "../../src/plugin/rules/import-boundaries.ts";
 
 RuleTester.describe = describe;
 RuleTester.it = it;
@@ -62,6 +62,12 @@ tsTester.run("require-readable-spacing", getRule("require-readable-spacing"), {
         "function outer() {\n  const x = 1;\n\n  function inner() {\n    return x;\n  }\n\n  return inner();\n}\n",
       errors: [{ messageId: "aroundBlock" }, { messageId: "aroundBlock" }],
     },
+    {
+      // Preserves CRLF line endings instead of inserting bare LF.
+      code: 'import a from "a";\r\nconst x = 1;\r\n',
+      output: 'import a from "a";\r\n\r\nconst x = 1;\r\n',
+      errors: [{ messageId: "afterImports" }],
+    },
   ],
 });
 
@@ -69,17 +75,32 @@ tsTester.run("require-readable-spacing", getRule("require-readable-spacing"), {
 tsTester.run("prefer-zod-validate", getRule("prefer-zod-validate"), {
   valid: [
     'import { z } from "zod"; const ok = zUser.validate(input);',
+    'import * as z from "zod/mini"; const ok = z.validate(zUser, input);',
     'import { z } from "zod"; const zMap = z.record(z.string(), z.number()); const zMail = z.email();',
-    "const parsed = zUser.safeParse(input); if (parsed.success) { console.log(parsed.data); }",
+    'import { z } from "zod"; const parsed = zUser.safeParse(input); if (parsed.success) { console.log(parsed.data); }',
+    // Arbitrary non-Zod object implementing safeParse must not receive Zod-specific advice:
+    "const parser = { safeParse: (v: unknown) => ({ success: Boolean(v) }) }; if (parser.safeParse(input).success) { run(); }",
   ],
   invalid: [
     {
-      code: "if (zUser.safeParse(input).success) { run(); }",
+      code: 'import { z } from "zod"; if (zUser.safeParse(input).success) { run(); }',
       errors: [{ messageId: "useValidate" }],
     },
     {
-      code: "async function check(x: unknown) { return (await zUser.safeParseAsync(x)).success; }",
+      code: 'import { z } from "zod"; async function check(x: unknown) { return (await zUser.safeParseAsync(x)).success; }',
       errors: [{ messageId: "useValidate" }],
+    },
+    {
+      code: 'import * as z from "zod/mini"; if (zUser.safeParse(input).success) { run(); }',
+      errors: [{ messageId: "useValidateMini" }],
+    },
+    {
+      code: 'import * as z from "zod/mini"; if (z.safeParse(zUser, input).success) { run(); }',
+      errors: [{ messageId: "useValidateMini" }],
+    },
+    {
+      code: 'import * as z from "zod/mini"; async function check(x: unknown) { return (await z.safeParseAsync(zUser, x)).success; }',
+      errors: [{ messageId: "useValidateMini" }],
     },
     {
       code: 'import { z } from "zod"; const zMap = z.record(z.number());',
@@ -170,6 +191,15 @@ tsTester.run("no-mocked-api-in-journeys", getRule("no-mocked-api-in-journeys"), 
       filename: "/repo/src/components/button.test.tsx",
       code: 'await page.route("**/api/users", (r) => r.fulfill({ json: [] }));',
     },
+    {
+      // Passive passthrough observer calling unmodified route.continue() does not mock the API.
+      filename: "/repo/e2e/onboarding.e2e.test.ts",
+      code: 'await page.route("**/api/orders", async (route) => { seen.push(route.request().url()); await route.continue(); });',
+    },
+    {
+      filename: "/repo/e2e/onboarding.e2e.test.ts",
+      code: 'await page.route("**/api/orders", async (route) => { await route.fallback(); });',
+    },
   ],
   invalid: [
     {
@@ -180,6 +210,18 @@ tsTester.run("no-mocked-api-in-journeys", getRule("no-mocked-api-in-journeys"), 
     {
       filename: "/repo/tests/login.e2e.ts",
       code: 'await context.route("/_serverFn/login", (r) => r.fulfill({ status: 200 }));',
+      errors: [{ messageId: "mockedApi" }],
+    },
+    {
+      // Mutating headers/payload in route.continue({...}) still intercepts the request contract.
+      filename: "/repo/e2e/checkout.spec.ts",
+      code: 'await page.route("**/api/orders", (r) => r.continue({ headers: { "x-fake": "1" } }));',
+      errors: [{ messageId: "mockedApi" }],
+    },
+    {
+      // Passing route to an unknown helper cannot be proven passive.
+      filename: "/repo/e2e/checkout.spec.ts",
+      code: 'await page.route("**/api/orders", (r) => handleRoute(r));',
       errors: [{ messageId: "mockedApi" }],
     },
   ],
@@ -462,27 +504,51 @@ tsTester.run("no-module-state (QueryClient SSR leak)", getRule("no-module-state"
   ],
 });
 
-describe("coreOnlyImports helper", () => {
-  it("builds a reasoned override restricting raw drivers outside core and preserves root kit bans when merged", () => {
+describe("coreOnlyImports and additive import boundaries", () => {
+  it("lifts coreOnlyImports, domainPurity, and boundaries into additive coding-kit/import-boundaries without clobbering scopes", () => {
     const ov = coreOnlyImports({
-      files: ["src/**/*.ts"],
-      excludeFiles: ["src/core/**"],
+      files: ["apps/*/src/**/*.{ts,tsx}"],
+      excludeFiles: ["apps/*/src/core/**"],
       extraRestrictedImports: ["^@aws-sdk/"],
     });
-    expect(ov.files).toEqual(["src/**/*.ts"]);
-    expect(ov.excludeFiles).toEqual(["src/core/**"]);
+    expect(ov.files).toEqual(["apps/*/src/**/*.{ts,tsx}"]);
+    expect(ov.excludeFiles).toEqual(["apps/*/src/core/**"]);
 
     const cfg = defineCodingKitConfig({
-      layers: ["node", "effect", "service"],
-      overrides: [ov],
+      scopes: [
+        { files: ["apps/web/**"], layers: ["browser", "react", "webApp"] },
+        { files: ["apps/server/**"], layers: ["workers", "effect", "service"] },
+      ],
+      overrides: [
+        domainPurity({ files: ["apps/server/src/domain/**/*.ts"], extraBannedImports: ["^drizzle-orm"] }),
+        ov,
+        ...boundaries([
+          {
+            files: ["apps/server/src/features/billing/**/*.ts"],
+            disallow: ["^\\.\\./auth/internal/"],
+            message: "Billing must not reach into auth internals.",
+          },
+        ]),
+      ],
     });
-    const mergedOv = cfg.overrides?.find((entry) => JSON.stringify(entry.files) === JSON.stringify(["src/**/*.ts"]));
-    const json = JSON.stringify(mergedOv?.rules?.["eslint/no-restricted-imports"]);
+
+    // Scopes keep their full eslint/no-restricted-imports bans untouched (zero clobbering overrides!).
+    const importOverrides = (cfg.overrides ?? []).filter(
+      (entry) => "eslint/no-restricted-imports" in (entry.rules ?? {}),
+    );
+    expect(importOverrides).toHaveLength(2);
+    const webOv = importOverrides.find((entry) => entry.files.includes("apps/web/**"));
+    expect(JSON.stringify(webOv?.rules?.["eslint/no-restricted-imports"])).toContain('"name":"zod"');
+
+    // All three boundary helpers compose additively in coding-kit/import-boundaries.
+    const boundaryRule = cfg.rules?.["coding-kit/import-boundaries"];
+    const json = JSON.stringify(boundaryRule);
     expect(json).toContain("^pg$");
     expect(json).toContain("^drizzle-orm/libsql");
     expect(json).toContain("^@aws-sdk/");
-    expect(json).toContain("axios");
-    expect(json).toContain("moment");
+    expect(json).toContain("^drizzle-orm");
+    expect(json).toContain("^node:");
+    expect(json).toContain("auth/internal/");
     expect(json).not.toContain("effect/unstable/http");
 
     const strictOv = coreOnlyImports({
@@ -492,8 +558,38 @@ describe("coreOnlyImports helper", () => {
     expect(JSON.stringify(strictOv.rules?.["eslint/no-restricted-imports"])).toContain("effect/unstable/http");
   });
 
-  it("bans Promise.allKeyed in base and z.compile in workers layer", () => {
+  it("rejects raw top-level eslint/no-restricted-imports overrides that would clobber scopes", () => {
+    expect(() =>
+      defineCodingKitConfig({
+        scopes: [{ files: ["apps/web/**"], layers: ["browser", "react", "webApp"] }],
+        overrides: [
+          override({
+            files: ["apps/*/src/**/*.ts"],
+            rules: { "eslint/no-restricted-imports": ["error", { patterns: [{ regex: "^pg$" }] }] },
+            reason: "Raw override attempting to replace scoped import bans.",
+          }),
+        ],
+      }),
+    ).toThrow(/replace restriction options/i);
+  });
+
+  it("matches linear-time NFA patterns accurately without catastrophic backtracking", () => {
+    expect(testLinearPattern("^pg$", "pg")).toBe(true);
+    expect(testLinearPattern("^pg$", "pg-boss")).toBe(false);
+    expect(testLinearPattern("^effect/unstable/http(?:/|$)", "effect/unstable/http")).toBe(true);
+    expect(testLinearPattern("^effect/unstable/http(?:/|$)", "effect/unstable/http/HttpClient")).toBe(true);
+    expect(testLinearPattern("^effect/unstable/http(?:/|$)", "effect/unstable/httpclient")).toBe(false);
+    expect(testLinearPattern("^\\.\\./auth/internal/", "../auth/internal/secret.ts")).toBe(true);
+    expect(testLinearPattern("^\\.\\./auth/internal/", "./auth/internal/secret.ts")).toBe(false);
+    // Classic ReDoS pattern finishes instantaneously in linear time:
+    const start = performance.now();
+    expect(testLinearPattern("^(a+)+$", `${"a".repeat(40)}!`)).toBe(false);
+    expect(performance.now() - start).toBeLessThan(50);
+  });
+
+  it("keeps require-readable-spacing opt-in (out of default base) and bans Promise.allKeyed / Workers z.compile", () => {
     const baseCfg = defineCodingKitConfig({ layers: ["node"] });
+    expect(baseCfg.rules?.["coding-kit/require-readable-spacing"]).toBeUndefined();
     const restrictedProps = JSON.stringify(baseCfg.rules?.["eslint/no-restricted-properties"]);
     expect(restrictedProps).toContain("allKeyed");
     expect(restrictedProps).toContain("allSettledKeyed");

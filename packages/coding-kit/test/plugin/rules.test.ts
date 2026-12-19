@@ -23,9 +23,9 @@ const tsxTester = new RuleTester({
 });
 
 describe("codingKitPlugin metadata", () => {
-  it("exports plugin name 'coding-kit' and all 77 rules with docs and messages", () => {
+  it("exports plugin name 'coding-kit' and all 78 rules with docs and messages", () => {
     expect(codingKitPlugin.meta.name).toBe("coding-kit");
-    expect(Object.keys(codingKitPlugin.rules)).toHaveLength(77);
+    expect(Object.keys(codingKitPlugin.rules)).toHaveLength(78);
     expect(codingKitPlugin.rules).toBe(codingKitRules);
 
     for (const [name, rule] of Object.entries(codingKitPlugin.rules)) {
@@ -59,18 +59,21 @@ tsTester.run("no-local-date-string", getRule("no-local-date-string"), {
     "const d = new Date();",
     "const d = new Date(input);",
     'const msg = "hello world";',
+    // Wall-clock strings not passed directly to Date (e.g. helper appends explicit offset) are allowed:
+    'const toUtc = (s: string) => new Date(`${s}+02:00`); const ok = toUtc("2026-06-15T10:30:00");',
+    'const wallClock = "2026-06-15T10:30:00";',
   ],
   invalid: [
     {
-      code: 'const d = "2026-01-01T10:00";',
+      code: 'const d = new Date("2026-01-01T10:00");',
       errors: [{ messageId: "local", data: { text: "2026-01-01T10:00" } }],
     },
     {
-      code: 'const d = "2026-01-01 10:00:00";',
+      code: 'const ts = Date.parse("2026-01-01 10:00:00");',
       errors: [{ messageId: "local", data: { text: "2026-01-01 10:00:00" } }],
     },
     {
-      code: "const d = `2026-01-01T10:00:00.500`;",
+      code: "const raw = `2026-01-01T10:00:00.500`; const d = new Date(raw);",
       errors: [{ messageId: "local", data: { text: "2026-01-01T10:00:00.500" } }],
     },
     {
@@ -535,6 +538,27 @@ tsTester.run("effect-pipe", getRule("effect-pipe"), {
       code: "const noop = eff.pipe();",
       output: "const noop = eff;",
       errors: [{ messageId: "trivialMethodPipe" }],
+    },
+    {
+      code: 'import { Effect } from "effect"; const res = Effect.runPromise(Effect.scoped(program));',
+      output: 'import { Effect } from "effect"; const res = program.pipe(Effect.scoped, Effect.runPromise);',
+      errors: [{ messageId: "nestedUnaryPipe" }],
+    },
+    {
+      code: 'import { Option } from "effect"; const val = Option.getOrNull(Option.flatten(opt));',
+      output: 'import { Option } from "effect"; const val = opt.pipe(Option.flatten, Option.getOrNull);',
+      errors: [{ messageId: "nestedUnaryPipe" }],
+    },
+    {
+      code: 'import { Exit } from "effect"; const ok = Exit.isSuccess(Exit.asVoid(ex));',
+      output: 'import { Exit } from "effect"; const ok = ex.pipe(Exit.asVoid, Exit.isSuccess);',
+      errors: [{ messageId: "nestedUnaryPipe" }],
+    },
+    {
+      code: 'import { Effect } from "effect"; const res = Effect.runPromise(Effect.orDie(program.pipe(Effect.asVoid)));',
+      output:
+        'import { Effect } from "effect"; const res = program.pipe(Effect.asVoid, Effect.orDie, Effect.runPromise);',
+      errors: [{ messageId: "nestedUnaryPipe" }],
     },
   ],
 });

@@ -2,7 +2,9 @@ import {
   getIdentifierName,
   getMemberPropertyName,
   getStringValue,
+  isAstNode,
   unwrapExpression,
+  walkAst,
   type AstNode,
   type RuleModule,
 } from "../ast.ts";
@@ -36,6 +38,62 @@ function extractRoutePatternText(arg: AstNode | undefined): string | undefined {
     return (node.quasis ?? []).map((q) => q.value.cooked ?? q.value.raw).join("*");
   }
   return undefined;
+}
+
+const PASSTHROUGH_ROUTE_METHODS = new Set(["continue", "fallback"]);
+const OBSERVATION_ROUTE_METHODS = new Set(["request"]);
+
+/**
+ * Returns true when the second argument to `page.route(pattern, handler)` is an inline function
+ * that only observes the request and forwards it unmodified via `route.continue()` or
+ * `route.fallback()` (with zero arguments and no `fulfill`/`abort`/escaping reference).
+ */
+function isPurePassthroughHandler(handlerArg: AstNode | undefined): boolean {
+  const handler = unwrapExpression(handlerArg);
+  if (handler === undefined) return false;
+  if (handler.type !== "ArrowFunctionExpression" && handler.type !== "FunctionExpression") {
+    return false;
+  }
+  const firstParam = handler.params?.[0];
+  const routeParamName = getIdentifierName(unwrapExpression(firstParam));
+  if (routeParamName === undefined) return false;
+
+  if (!isAstNode(handler.body)) return false;
+
+  const state = { sawPassthroughCall: false, unsafe: false };
+
+  walkAst(handler.body, (child) => {
+    if (state.unsafe) return false;
+    if (child.type === "CallExpression") {
+      const callee = unwrapExpression(child.callee);
+      if (callee?.type === "MemberExpression") {
+        const objName = getIdentifierName(unwrapExpression(callee.object));
+        if (objName === routeParamName) {
+          const method = getMemberPropertyName(callee);
+          const args = child.arguments ?? [];
+          if (method !== undefined && PASSTHROUGH_ROUTE_METHODS.has(method) && args.length === 0) {
+            state.sawPassthroughCall = true;
+            return undefined;
+          }
+          if (method !== undefined && OBSERVATION_ROUTE_METHODS.has(method)) {
+            return undefined;
+          }
+          state.unsafe = true;
+          return false;
+        }
+      }
+      // Passing `route` to another helper function could call `fulfill`/`abort` indirectly.
+      for (const arg of child.arguments ?? []) {
+        if (getIdentifierName(unwrapExpression(arg)) === routeParamName) {
+          state.unsafe = true;
+          return false;
+        }
+      }
+    }
+    return undefined;
+  });
+
+  return state.sawPassthroughCall && !state.unsafe;
 }
 
 export const noMockedApiInJourneys: RuleModule = {
@@ -83,6 +141,7 @@ export const noMockedApiInJourneys: RuleModule = {
             ? customPrefixes.some((p) => patternText.includes(p))
             : !isExternalThirdPartyUrl(patternText) && DEFAULT_API_RE.test(patternText);
         if (!matchesApi) return;
+        if (isPurePassthroughHandler(node.arguments?.[1])) return;
 
         context.report({
           node,

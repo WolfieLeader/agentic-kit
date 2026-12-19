@@ -95,7 +95,11 @@ function unwrapPipeChain(
   return { root: current, hasRecovery };
 }
 
-function isEffectVoidOrUndefined(node: AstNode | null | undefined, effectNames: ReadonlySet<string>): boolean {
+function isEffectVoidOrUndefined(
+  node: AstNode | null | undefined,
+  effectNames: ReadonlySet<string>,
+  allowExplicitUndefined = false,
+): boolean {
   const target = unwrapExpression(node);
   if (target === undefined) return false;
   if (target.type === "MemberExpression" && getMemberPropertyName(target) === "void") {
@@ -104,21 +108,29 @@ function isEffectVoidOrUndefined(node: AstNode | null | undefined, effectNames: 
   }
   if (getEffectMethod(target, effectNames) === "succeed") {
     const arg = target.arguments?.[0];
-    return arg === undefined || isUndefinedNode(arg);
+    if (arg === undefined) return true;
+    if (allowExplicitUndefined && getIdentifierName(unwrapExpression(arg)) === "undefined") {
+      return false;
+    }
+    return isUndefinedNode(arg);
   }
   return false;
 }
 
-function isSilentSwallowHandler(node: AstNode | undefined, effectNames: ReadonlySet<string>): boolean {
+function isSilentSwallowHandler(
+  node: AstNode | undefined,
+  effectNames: ReadonlySet<string>,
+  allowExplicitUndefined = false,
+): boolean {
   const fn = unwrapExpression(node);
   if (fn === undefined || (fn.type !== "ArrowFunctionExpression" && fn.type !== "FunctionExpression")) return false;
   const body = fn.body;
   if (!isAstNode(body)) return false;
-  if (body.type !== "BlockStatement") return isEffectVoidOrUndefined(body, effectNames);
+  if (body.type !== "BlockStatement") return isEffectVoidOrUndefined(body, effectNames, allowExplicitUndefined);
   const statements = getBlockStatements(body);
   if (statements.length === 0) return true;
   if (statements.length === 1 && statements[0]?.type === "ReturnStatement") {
-    return isEffectVoidOrUndefined(statements[0].argument, effectNames);
+    return isEffectVoidOrUndefined(statements[0].argument, effectNames, allowExplicitUndefined);
   }
   return false;
 }
@@ -445,6 +457,38 @@ function inspectTryCall(
   }
 }
 
+function inspectCatchCall(
+  node: AstNode,
+  method: string,
+  args: readonly AstNode[],
+  effectNames: ReadonlySet<string>,
+  report: (target: AstNode, messageId: string, data: Record<string, string>) => void,
+): boolean {
+  if (method === "catchTags") {
+    const handlersObj = unwrapExpression(args[args.length - 1]);
+    if (handlersObj?.type === "ObjectExpression") {
+      for (const prop of handlersObj.properties ?? []) {
+        if (
+          prop.type === "Property" &&
+          isAstNode(prop.value) &&
+          isSilentSwallowHandler(prop.value, effectNames, true)
+        ) {
+          report(prop, "swallowedError", { method: "catchTags" });
+        }
+      }
+    }
+    return true;
+  }
+  if (CATCH_METHODS.has(method) && args.length > 0) {
+    const handler = args[args.length - 1];
+    if (isSilentSwallowHandler(handler, effectNames, method === "catchTag")) {
+      report(node, "swallowedError", { method });
+    }
+    return true;
+  }
+  return false;
+}
+
 export const effectErrorChannel: RuleModule = {
   meta: {
     type: "problem",
@@ -676,11 +720,11 @@ export const effectErrorChannel: RuleModule = {
           return;
         }
 
-        if (CATCH_METHODS.has(method) && args.length > 0) {
-          const handler = args[args.length - 1];
-          if (isSilentSwallowHandler(handler, effectNames)) {
-            context.report({ node, messageId: "swallowedError", data: { method } });
-          }
+        if (
+          inspectCatchCall(node, method, args, effectNames, (target, messageId, data) => {
+            context.report({ node: target, messageId, data });
+          })
+        ) {
           return;
         }
 

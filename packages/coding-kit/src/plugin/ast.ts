@@ -1,3 +1,6 @@
+import { existsSync, realpathSync } from "node:fs";
+import { dirname, isAbsolute, join, relative, resolve } from "node:path";
+
 export interface AstPosition {
   readonly line: number;
   readonly column: number;
@@ -176,27 +179,94 @@ export function isTransparentWrapper(node: AstNode): boolean {
   return TRANSPARENT_WRAPPERS.has(node.type);
 }
 
-/**
- * Match `context.filename` relative to `context.cwd` against configured directory or file prefixes.
- * Rejects ancestor directory matches outside the project root and supports single-file allowlists.
- */
-export function isAllowedRelativePath(context: RuleContext, allowPaths: readonly string[]): boolean {
-  const rawFilename = context.filename ?? "";
-  if (rawFilename.length === 0) return false;
-  let rel = rawFilename.replaceAll("\\", "/");
-  const rawCwd = context.cwd?.replaceAll("\\", "/").replace(/\/+$/, "");
-  if (rawCwd !== undefined && rawCwd.length > 0 && rel.startsWith(`${rawCwd}/`)) {
-    rel = rel.slice(rawCwd.length + 1);
+function tryRealpath(target: string): string {
+  return existsSync(target) ? realpathSync(target) : target;
+}
+
+function findWorkspaceRoot(startDir: string): string | undefined {
+  let current = tryRealpath(resolve(startDir));
+  let firstGitRoot: string | undefined;
+  for (let depth = 0; depth < 16; depth += 1) {
+    if (existsSync(join(current, "pnpm-workspace.yaml"))) {
+      return current;
+    }
+    if (firstGitRoot === undefined && existsSync(join(current, ".git"))) {
+      firstGitRoot = current;
+    }
+    const parent = dirname(current);
+    if (parent === current) break;
+    current = parent;
   }
-  rel = rel.replace(/^\.\//, "").replace(/^\/+/, "");
+  return firstGitRoot;
+}
+
+function matchesAllowPrefix(relPath: string, allowPaths: readonly string[]): boolean {
+  const normalized = relPath.replaceAll("\\", "/").replace(/^\.\//, "");
+  if (
+    normalized.length === 0 ||
+    normalized.startsWith("/") ||
+    normalized === ".." ||
+    normalized.startsWith("../") ||
+    /^[A-Za-z]:\//.test(normalized)
+  ) {
+    return false;
+  }
   return allowPaths.some((prefix) => {
     const clean = prefix
       .replaceAll("\\", "/")
       .replace(/^\.\//, "")
       .replace(/^\/+|\/+$/g, "");
     if (clean.length === 0) return false;
-    return rel === clean || rel.startsWith(`${clean}/`);
+    return normalized === clean || normalized.startsWith(`${clean}/`);
   });
+}
+
+function relativeInsideBase(baseDir: string, absFile: string): string | undefined {
+  const resolvedBase = tryRealpath(resolve(baseDir));
+  const resolvedFile = tryRealpath(resolve(absFile));
+  const rel = relative(resolvedBase, resolvedFile);
+  if (rel.length === 0 || rel === ".." || rel.startsWith("../") || rel.startsWith("..\\") || isAbsolute(rel)) {
+    return undefined;
+  }
+  return rel.replaceAll("\\", "/");
+}
+
+/**
+ * Match `context.filename` relative to `context.cwd` (and nearest workspace root when inside a
+ * monorepo package) against configured directory or file prefixes. Normalizes `..` segments,
+ * rejects paths outside `cwd`/workspace root, and supports single-file allowlists.
+ */
+export function isAllowedRelativePath(context: RuleContext, allowPaths: readonly string[]): boolean {
+  const rawFilename = context.filename ?? "";
+  if (rawFilename.length === 0) return false;
+  const rawCwd = context.cwd;
+
+  if (rawCwd !== undefined && rawCwd.length > 0) {
+    const absFile = isAbsolute(rawFilename) ? resolve(rawFilename) : resolve(rawCwd, rawFilename);
+    const relFromCwd = relativeInsideBase(rawCwd, absFile);
+    if (relFromCwd !== undefined && matchesAllowPrefix(relFromCwd, allowPaths)) {
+      return true;
+    }
+    const workspaceRoot = findWorkspaceRoot(rawCwd);
+    if (workspaceRoot !== undefined) {
+      const relFromWorkspace = relativeInsideBase(workspaceRoot, absFile);
+      if (relFromWorkspace !== undefined && matchesAllowPrefix(relFromWorkspace, allowPaths)) {
+        return true;
+      }
+    }
+    return false;
+  }
+
+  if (isAbsolute(rawFilename)) {
+    const absFile = resolve(rawFilename);
+    const workspaceRoot = findWorkspaceRoot(dirname(absFile));
+    if (workspaceRoot === undefined) return false;
+    const relFromWorkspace = relativeInsideBase(workspaceRoot, absFile);
+    return relFromWorkspace !== undefined && matchesAllowPrefix(relFromWorkspace, allowPaths);
+  }
+
+  const normalizedRel = relative(".", resolve(".", rawFilename)).replaceAll("\\", "/");
+  return matchesAllowPrefix(normalizedRel, allowPaths);
 }
 
 /** Unwrap TypeScript type assertions, non-null assertions, and optional chain wrappers. */

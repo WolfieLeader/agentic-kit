@@ -128,7 +128,14 @@ export const RULE_PRECHECKS: Readonly<Record<string, RulePrecheck>> = {
   "require-readable-spacing": (_text, filename) => !filename.endsWith(".d.ts"),
   "slow-test-reason": (text) => hasAnyOrUnicodeEscape(text, ["slow", "setTimeout"]),
   "no-real-time-wait-in-tests": (text) =>
-    hasAnyOrUnicodeEscape(text, ["setTimeout", "setInterval", "waitForTimeout", "networkidle", "timers/promises"]),
+    hasAnyOrUnicodeEscape(text, [
+      "setTimeout",
+      "setInterval",
+      "waitForTimeout",
+      "networkidle",
+      "timers/promises",
+      "scheduler",
+    ]),
 };
 
 const DISCOVERY_STUB_CONTEXT: RuleContext = {

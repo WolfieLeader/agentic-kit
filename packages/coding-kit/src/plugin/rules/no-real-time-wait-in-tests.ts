@@ -6,6 +6,7 @@ import {
   isAstNode,
   isGlobalOrBareIdentifier,
   isShadowedIdentifier,
+  resolveConstExpr,
   unwrapExpression,
   type AstNode,
   type RuleModule,
@@ -33,13 +34,45 @@ export const noRealTimeWaitInTests: RuleModule = {
   create(context) {
     const importedTimerFns = new Map<string, string>();
     const importedTimerNamespaces = new Set<string>();
+    const schedulerWaitAliases = new Set<string>();
     let usesFakeTimers = false;
+
+    const isUnshadowedScheduler = (node: AstNode | null | undefined): boolean => {
+      const target = resolveConstExpr(node, context);
+      if (target === undefined || !isGlobalOrBareIdentifier(target, "scheduler")) return false;
+      if (target.type === "Identifier" && isShadowedIdentifier(context, target, "scheduler")) {
+        return false;
+      }
+      return true;
+    };
 
     return {
       Program(node) {
         const text = context.sourceCode.getText(node);
         if (/\b(?:vi|jest)\.useFakeTimers\s*\(/.test(text)) {
           usesFakeTimers = true;
+        }
+      },
+      VariableDeclarator(node) {
+        const init = unwrapExpression(node.init);
+        if (init === undefined) return;
+        if (node.id?.type === "ObjectPattern" && isUnshadowedScheduler(init)) {
+          for (const prop of node.id.properties ?? []) {
+            if (prop.type !== "Property") continue;
+            if (getPropertyName(prop.key, Boolean(prop.computed)) === "wait" && isAstNode(prop.value)) {
+              const alias = getIdentifierName(prop.value);
+              if (alias !== undefined) schedulerWaitAliases.add(alias);
+            }
+          }
+          return;
+        }
+        if (
+          init.type === "MemberExpression" &&
+          getMemberPropertyName(init) === "wait" &&
+          isUnshadowedScheduler(init.object)
+        ) {
+          const alias = getIdentifierName(node.id);
+          if (alias !== undefined) schedulerWaitAliases.add(alias);
         }
       },
       ImportDeclaration(node) {
@@ -70,6 +103,14 @@ export const noRealTimeWaitInTests: RuleModule = {
         if (callee === undefined) return;
 
         const bareName = getIdentifierName(callee);
+        if (bareName !== undefined && schedulerWaitAliases.has(bareName)) {
+          context.report({
+            node,
+            messageId: "realTimeWait",
+            data: { name: "scheduler.wait" },
+          });
+          return;
+        }
         if (!usesFakeTimers && bareName !== undefined) {
           const importedName = importedTimerFns.get(bareName);
           if (importedName !== undefined) {
@@ -105,6 +146,14 @@ export const noRealTimeWaitInTests: RuleModule = {
               node,
               messageId: "realTimeWait",
               data: { name: method },
+            });
+            return;
+          }
+          if (method === "wait" && isUnshadowedScheduler(callee.object)) {
+            context.report({
+              node,
+              messageId: "realTimeWait",
+              data: { name: "scheduler.wait" },
             });
             return;
           }

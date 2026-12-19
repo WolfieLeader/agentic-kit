@@ -213,7 +213,13 @@ function isExplicitTestGlobSet(files: readonly string[], allowedTestSets: readon
   return files.every((glob) => isSafeTestFileGlob(glob));
 }
 
-function checkSecurityRuleOptions(location: string, ruleName: string, value: unknown, violations: string[]): void {
+function checkSecurityRuleOptions(
+  location: string,
+  ruleName: string,
+  value: unknown,
+  violations: string[],
+  isRoot = false,
+): void {
   if (!Array.isArray(value) || value.length < 2) return;
   const opt = asRecord(value[1]);
   if (opt === undefined) return;
@@ -232,10 +238,17 @@ function checkSecurityRuleOptions(location: string, ruleName: string, value: unk
     if (Array.isArray(locked) && locked.length === 0) {
       violations.push(`${location} weakens '${ruleName}' by setting \`lockedRules: []\`.`);
     }
-  } else if (ruleName === "coding-kit/no-type-predicates") {
+  } else if (ruleName === "coding-kit/no-type-predicates" || ruleName === "coding-kit/no-dynamic-member-write") {
     const allowPaths = asStringArray(opt["allowPaths"]);
     if (allowPaths.some((p) => isCatchAllSourceGlob(p))) {
       violations.push(`${location} weakens '${ruleName}' with catch-all \`allowPaths\`: ${allowPaths.join(", ")}.`);
+    }
+  } else if (ruleName === "coding-kit/no-plain-secret-compare") {
+    const allowLiterals = asStringArray(opt["allowLiterals"]);
+    if (allowLiterals.length > 0 && isRoot) {
+      violations.push(
+        `${location} weakens '${ruleName}' globally with \`allowLiterals\`; scope any custom status literal allowlist to an \`override({ files, rules, reason })\`.`,
+      );
     }
   }
 }
@@ -353,7 +366,26 @@ function checkEffectiveOverrides(
     const hasCatchAllGlob = files.some((glob) => isCatchAllSourceGlob(glob));
 
     for (const [ruleName, value] of Object.entries(rules)) {
-      checkSecurityRuleOptions(`overrides[${String(idx)}] (${files.join(", ")})`, ruleName, value, violations);
+      checkSecurityRuleOptions(`overrides[${String(idx)}] (${files.join(", ")})`, ruleName, value, violations, false);
+      if (
+        ruleName === "coding-kit/no-plain-secret-compare" &&
+        Array.isArray(value) &&
+        asStringArray(asRecord(value[1])?.["allowLiterals"]).length > 0
+      ) {
+        if (hasCatchAllGlob) {
+          violations.push(
+            `overrides[${String(idx)}] (${files.join(", ")}) weakens '${ruleName}' with \`allowLiterals\` over a catch-all source glob.`,
+          );
+        }
+        const hasReason = exceptions.some(
+          (ex) => sameStringList(ex.files, files) && ex.rules.includes("coding-kit/no-plain-secret-compare"),
+        );
+        if (!hasReason) {
+          violations.push(
+            `overrides[${String(idx)}] (${files.join(", ")}) sets \`allowLiterals\` on '${ruleName}' without a declared override({ files, rules, reason }) exception.`,
+          );
+        }
+      }
       if (!isRuleDisabledOrWarned(value)) continue;
       if (isTestOverride && BUILTIN_TEST_LIFTED_RULES.has(ruleName)) continue;
 
@@ -452,7 +484,7 @@ export function checkEffectiveConfig(
       }
     }
     for (const [ruleName, value] of Object.entries(rootRules)) {
-      checkSecurityRuleOptions("Root config", ruleName, value, violations);
+      checkSecurityRuleOptions("Root config", ruleName, value, violations, true);
       if (!isRuleDisabledOrWarned(value)) continue;
       if (LOCKED_SET.has(ruleName)) {
         violations.push(`Root config disables or downgrades locked security rule '${ruleName}'.`);

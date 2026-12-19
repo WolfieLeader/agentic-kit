@@ -3,6 +3,7 @@ import {
   getMemberPropertyName,
   getPropertyName,
   isAstNode,
+  isTransparentWrapper,
   unwrapExpression,
   type AstNode,
   type RuleModule,
@@ -247,6 +248,51 @@ function unwrapFluentReceiverName(rawObj: AstNode | null | undefined): string | 
   return undefined;
 }
 
+function isCacheApiReceiver(rawObj: AstNode | null | undefined): boolean {
+  let obj = unwrapExpression(rawObj);
+  if (obj?.type === "AwaitExpression") {
+    obj = unwrapExpression(obj.argument);
+  }
+  if (obj === undefined) return false;
+  const id = getIdentifierName(obj);
+  if (id !== undefined) {
+    return id === "cache" || id.endsWith("Cache");
+  }
+  if (obj.type === "MemberExpression") {
+    const prop = getMemberPropertyName(obj);
+    if (prop === "default" && getIdentifierName(unwrapExpression(obj.object)) === "caches") {
+      return true;
+    }
+    return prop !== undefined && (prop === "cache" || prop.endsWith("Cache"));
+  }
+  if (obj.type === "CallExpression") {
+    const callee = unwrapExpression(obj.callee);
+    return (
+      callee?.type === "MemberExpression" &&
+      getIdentifierName(unwrapExpression(callee.object)) === "caches" &&
+      getMemberPropertyName(callee) === "open"
+    );
+  }
+  return false;
+}
+
+function isCacheApiPutNewResponse(node: AstNode): boolean {
+  if (node.type !== "NewExpression" || getIdentifierName(unwrapExpression(node.callee)) !== "Response") {
+    return false;
+  }
+  let arg = node;
+  let parent = node.parent;
+  while (parent !== null && parent !== undefined && isTransparentWrapper(parent)) {
+    arg = parent;
+    parent = parent.parent;
+  }
+  if (parent?.type !== "CallExpression" || parent.arguments?.[1] !== arg) return false;
+  const callee = unwrapExpression(parent.callee);
+  return (
+    callee?.type === "MemberExpression" && getMemberPropertyName(callee) === "put" && isCacheApiReceiver(callee.object)
+  );
+}
+
 function classifySink(node: AstNode, contextNames: ReadonlySet<string>): "log" | "response" | undefined {
   if (node.type === "NewExpression" && getIdentifierName(unwrapExpression(node.callee)) === "Response") {
     return "response";
@@ -287,6 +333,7 @@ interface InspectConfig {
   readonly catchParams: ReadonlySet<string>;
   readonly forbidErrorInResponses: boolean;
   readonly forbidErrorMessageInLogs: boolean;
+  readonly allowCacheTokenBody: boolean;
   readonly report: (node: AstNode, messageId: string, data?: Record<string, string>) => void;
 }
 
@@ -437,6 +484,7 @@ function inspectOutputExpr(rawNode: AstNode | null | undefined, cfg: InspectConf
       cfg.report(node, "errorResponse");
       return;
     }
+    if (cfg.allowCacheTokenBody) return;
     const name = getIdentifierName(node);
     if (name !== undefined && isSensitiveName(name, cfg.sensitiveWords)) {
       cfg.report(node, "sensitiveValue", { name });
@@ -510,6 +558,7 @@ export const noSensitiveOutput: RuleModule = {
         catchParams,
         forbidErrorInResponses,
         forbidErrorMessageInLogs,
+        allowCacheTokenBody: isCacheApiPutNewResponse(node),
         report: (target, messageId, data) => {
           if (data !== undefined) {
             context.report({ node: target, messageId, data });

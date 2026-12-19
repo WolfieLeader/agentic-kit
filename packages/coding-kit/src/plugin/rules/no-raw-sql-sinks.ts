@@ -17,14 +17,108 @@ const RAW_SQL_RECEIVERS = new Set(["sql", "Prisma", "knex", "kysely"]);
 const QUERY_SINK_METHODS = new Set(["query", "execute", "exec", "prepare", "unsafe"]);
 const PG_DRIVER_METHODS = new Set(["query", "queryTyped", "stream", "copyFrom", "copyTo"]);
 
-const SQL_CLAUSE_PATTERNS: readonly RegExp[] = [
-  /\bSELECT\b[\s\S]+\bFROM\b/,
-  /\bselect\s+(?:\*|[\w."`]+(?:\s*,\s*[\w."`]+)*)\s+from\b/i,
-  /\bINSERT\s+INTO\b/i,
-  /\bUPDATE\s+[\w."`]+\s+SET\b/i,
-  /\bDELETE\s+FROM\b/i,
-  /\b(?:CREATE|DROP|ALTER|TRUNCATE)\s+(?:TABLE|INDEX|VIEW|SCHEMA|DATABASE)\b/i,
+const SQL_STATEMENT_START_PATTERNS: readonly RegExp[] = [
+  /^SELECT\b[\s\S]+\bFROM\b/,
+  /^select\s+(?:\*|[\w."`]+(?:\s*,\s*[\w."`]+)*)\s+from\b/i,
+  /^(?:INSERT|REPLACE|MERGE)\s+INTO\b/i,
+  /^UPDATE\s+[\w."`]+\s+SET\b/i,
+  /^DELETE\s+FROM\b/i,
+  /^(?:CREATE|DROP|ALTER|TRUNCATE)\s+(?:TABLE|INDEX|VIEW|SCHEMA|DATABASE)\b/i,
+  /^WITH\b[\s\S]+\b(?:SELECT|INSERT\s+INTO|UPDATE|DELETE\s+FROM)\b/i,
 ];
+
+const TEST_TITLE_CALLERS = new Set(["test", "it", "describe"]);
+const TEST_TITLE_MODIFIERS = new Set([
+  "skip",
+  "only",
+  "todo",
+  "concurrent",
+  "sequential",
+  "each",
+  "for",
+  "runIf",
+  "skipIf",
+  "fails",
+  "effect",
+  "scoped",
+  "live",
+  "scopedLive",
+]);
+
+function stripLeadingSqlPrefix(raw: string): string {
+  let rest = raw.trimStart();
+  for (let i = 0; i < 12; i += 1) {
+    if (rest.startsWith("--")) {
+      const nl = rest.indexOf("\n");
+      if (nl === -1) return "";
+      rest = rest.slice(nl + 1).trimStart();
+      continue;
+    }
+    if (rest.startsWith("/*")) {
+      const end = rest.indexOf("*/", 2);
+      if (end === -1) return "";
+      rest = rest.slice(end + 2).trimStart();
+      continue;
+    }
+    if (rest.startsWith("(")) {
+      rest = rest.slice(1).trimStart();
+      continue;
+    }
+    const explainMatch = /^EXPLAIN(?:\s+(?:ANALYZE|\([^)]*\)))*\s+/i.exec(rest);
+    if (explainMatch !== null) {
+      rest = rest.slice(explainMatch[0].length).trimStart();
+      continue;
+    }
+    const txPrefix = /^(?:BEGIN(?:\s+TRANSACTION)?|SET\s+(?:LOCAL\s+)?[\w.]+\s*=\s*[^;]+|RESET\s+[\w.]+)\s*;\s*/i.exec(
+      rest,
+    );
+    if (txPrefix !== null) {
+      rest = rest.slice(txPrefix[0].length).trimStart();
+      continue;
+    }
+    break;
+  }
+  return rest;
+}
+
+function isNonSqlMessageContext(node: AstNode): boolean {
+  const parent = node.parent;
+  if (parent === null || parent === undefined) return false;
+  if (parent.type === "NewExpression") {
+    const ctor = getIdentifierName(unwrapExpression(parent.callee));
+    if (ctor !== undefined && ctor.endsWith("Error")) return true;
+  }
+  if (parent.type === "CallExpression") {
+    const callee = unwrapExpression(parent.callee);
+    if (callee?.type === "Identifier") {
+      const name = getIdentifierName(callee);
+      if (parent.arguments?.[0] === node && name !== undefined && TEST_TITLE_CALLERS.has(name)) {
+        return true;
+      }
+      if (parent.arguments?.[1] === node && name === "expect") {
+        return true;
+      }
+      return false;
+    }
+    if (callee?.type === "MemberExpression") {
+      const rootName = getIdentifierName(unwrapExpression(callee.object));
+      const propName = getMemberPropertyName(callee);
+      if (
+        parent.arguments?.[0] === node &&
+        rootName !== undefined &&
+        TEST_TITLE_CALLERS.has(rootName) &&
+        propName !== undefined &&
+        TEST_TITLE_MODIFIERS.has(propName)
+      ) {
+        return true;
+      }
+      if (parent.arguments?.[1] === node && rootName === "expect" && propName === "soft") {
+        return true;
+      }
+    }
+  }
+  return false;
+}
 
 const LOOSE_SQL_VERB_IN_SINK = /\b(?:SELECT|INSERT|UPDATE|DELETE|WITH|CREATE|DROP|ALTER|TRUNCATE)\b/i;
 
@@ -117,7 +211,8 @@ function looksLikeSqlText(text: string, insideSink: boolean): boolean {
   if (insideSink && LOOSE_SQL_VERB_IN_SINK.test(text)) {
     return true;
   }
-  return SQL_CLAUSE_PATTERNS.some((pattern) => pattern.test(text));
+  const trimmed = stripLeadingSqlPrefix(text);
+  return SQL_STATEMENT_START_PATTERNS.some((pattern) => pattern.test(trimmed));
 }
 
 function looksLikeSqlTemplate(node: AstNode, insideSink: boolean, context: RuleContext): boolean {
@@ -274,10 +369,10 @@ export const noRawSqlSinks: RuleModule = {
           return;
         }
 
-        const checkInterpolatedArg = (reportNode: AstNode, skipTemplateLiteral: boolean): void => {
+        const checkInterpolatedArg = (reportNode: AstNode, skipDirectTemplateLiteral: boolean): void => {
+          if (skipDirectTemplateLiteral && firstArg.type === "TemplateLiteral") return;
           const resolvedArg = resolveConstExpr(firstArg, context);
           if (resolvedArg === undefined || isSqlTaggedExpression(resolvedArg, sqlTags)) return;
-          if (skipTemplateLiteral && resolvedArg.type === "TemplateLiteral") return;
           const { text, hasDynamic } = collectDynamicStringText(resolvedArg, context);
           if (hasDynamic && looksLikeSqlText(text, true)) {
             context.report({ node: reportNode, messageId: "interpolatedSql" });
@@ -352,6 +447,10 @@ export const noRawSqlSinks: RuleModule = {
 
         const insideSink =
           parent?.type === "CallExpression" && parent.arguments?.[0] === node && isQuerySinkCall(parent);
+
+        if (!insideSink && isNonSqlMessageContext(node)) {
+          return;
+        }
 
         if (looksLikeSqlTemplate(node, insideSink, context)) {
           context.report({ node, messageId: "interpolatedSql" });

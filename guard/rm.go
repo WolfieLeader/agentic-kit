@@ -678,6 +678,10 @@ func (c *checker) protected(p string) string {
 			return "Claude Code settings that run the guard"
 		case strings.HasSuffix(lx, "/.codex/config.toml"), strings.HasSuffix(lx, "/.codex/hooks.json"):
 			return "Codex settings that run the guard"
+		case strings.HasSuffix(lx, "/.agents/hooks.json"):
+			return "workspace hook settings that run the guard"
+		case strings.Contains(lx+"/", "/.opencode/plugins/"), strings.Contains(lx+"/", "/.pi/extensions/"):
+			return "a protected harness plugin/extension path"
 		case strings.Contains(lx+"/", "/.claude/"):
 			return "a protected .claude configuration path"
 		case strings.Contains(lx+"/", "/.codex/"):

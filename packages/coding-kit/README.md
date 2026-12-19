@@ -342,8 +342,10 @@ See [STACK.md](./STACK.md) for the complete recommended TypeScript stack (Effect
 <div align="center">
 <br/>
 
-Crafted carefully by [WolfieLeader](https://github.com/WolfieLeader)
+**⚒️ Crafted carefully by [WolfieLeader](https://github.com/WolfieLeader)**
 
-This project is licensed under the [MIT License](https://opensource.org/licenses/MIT).
+*This project is licensed under the [MIT License](https://opensource.org/licenses/MIT).*
+
+***Thank you!***
 
 </div>

@@ -77,8 +77,8 @@ Lean repository map for humans and coding agents (`CLAUDE.md` delegates here via
 
 ## Multi-Agent & Safety Posture
 
-- Every instruction, verify script, linter rule, and git hook in this repo is agent-agnostic and works identically across all coding agents and humans.
-- Rely on universal boundaries first: OS/container sandboxes, GitHub branch rulesets, `.githooks/`, least-privilege tokens, and `gitleaks`. Optional host-shell hook guards are an extra seatbelt, never the sole defense.
+- Every instruction, verify script, linter rule, and git hook in this repo is harness-agnostic and works identically across **Claude Code, Codex, Antigravity, OpenCode, Pi, OMP**, and humans (`AGENTS.md` + `CLAUDE.md` `@AGENTS.md` pointer + `.agents/skills/` for workspace skills).
+- Rely on universal boundaries first: OS/container sandboxes, GitHub branch rulesets, `.githooks/`, least-privilege tokens, and `gitleaks`. Optional host-shell hook guards (`agent-guard` in `.claude/settings.json`, `.codex/hooks.json`, `.agents/hooks.json`, `.opencode/plugins/`, or `.pi/extensions/`) are an extra seatbelt, never the sole defense.
 
 ## Never
 

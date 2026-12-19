@@ -1,4 +1,14 @@
-import { getIdentifierName, getMemberPropertyName, unwrapExpression, type AstNode, type RuleModule } from "../ast.ts";
+import {
+  createModuleImportTracker,
+  getIdentifierName,
+  getMemberPropertyName,
+  unwrapExpression,
+  type AstNode,
+  type RuleContext,
+  type RuleModule,
+} from "../ast.ts";
+
+const EFFECT_MODULES = new Set(["effect", "effect/Effect", "effect/Option", "effect/Exit"]);
 
 const EFFECT_COMBINATORS = new Set([
   "map",
@@ -41,6 +51,68 @@ const EFFECT_COMBINATORS = new Set([
   "flip",
 ]);
 
+const SINGLE_ARG_PIPEABLE: Readonly<Record<string, ReadonlySet<string>>> = {
+  Effect: new Set([
+    "head",
+    "flatten",
+    "result",
+    "option",
+    "exit",
+    "asSome",
+    "asVoid",
+    "flip",
+    "catchNoSuchElement",
+    "orDie",
+    "eventually",
+    "sandbox",
+    "timed",
+    "isFailure",
+    "isSuccess",
+    "scoped",
+    "acquireRelease",
+    "acquireDisposable",
+    "acquireUseRelease",
+    "onExitPrimitive",
+    "cached",
+    "interruptible",
+    "uninterruptible",
+    "awaitAllChildren",
+    "runFork",
+    "runCallback",
+    "runPromise",
+    "runPromiseExit",
+    "runSync",
+    "runSyncExit",
+  ]),
+  Option: new Set(["isNone", "isSome", "getOrNull", "getOrUndefined", "getOrThrow", "asVoid", "flatten", "toArray"]),
+  Exit: new Set([
+    "isSuccess",
+    "isFailure",
+    "hasFails",
+    "hasDies",
+    "hasInterrupts",
+    "filterSuccess",
+    "filterValue",
+    "filterFailure",
+    "filterCause",
+    "findError",
+    "findDefect",
+    "asVoid",
+    "getSuccess",
+    "getCause",
+    "findErrorOption",
+  ]),
+};
+
+const BARE_SUBJECT_TYPES = new Set(["Identifier", "CallExpression", "MemberExpression", "ThisExpression"]);
+
+interface PipeStep {
+  readonly call: AstNode;
+  readonly callee: AstNode;
+  readonly module: string;
+  readonly name: string;
+}
+
 function getEffectCombinatorName(node: AstNode | null | undefined): string | undefined {
   const target = unwrapExpression(node);
   if (target?.type !== "CallExpression") return undefined;
@@ -52,17 +124,120 @@ function getEffectCombinatorName(node: AstNode | null | undefined): string | und
   return method;
 }
 
+function resolvePipeModule(localName: string, moduleBindings: ReadonlyMap<string, string>): string | undefined {
+  const bound = moduleBindings.get(localName);
+  if (bound !== undefined) return bound;
+  if (localName === "Effect" || localName === "Option" || localName === "Exit") {
+    return localName;
+  }
+  return undefined;
+}
+
+function getSingleArgPipeStep(
+  node: AstNode | null | undefined,
+  moduleBindings: ReadonlyMap<string, string>,
+): PipeStep | undefined {
+  const target = unwrapExpression(node);
+  if (target?.type !== "CallExpression" || target.optional === true) return undefined;
+  const args = target.arguments ?? [];
+  if (args.length !== 1 || args[0]?.type === "SpreadElement") return undefined;
+  const callee = unwrapExpression(target.callee);
+  if (callee?.type !== "MemberExpression") return undefined;
+  const objName = getIdentifierName(unwrapExpression(callee.object));
+  if (objName === undefined) return undefined;
+  const mod = resolvePipeModule(objName, moduleBindings);
+  if (mod === undefined) return undefined;
+  const method = getMemberPropertyName(callee);
+  if (method === undefined) return undefined;
+  return { call: target, callee, module: mod, name: method };
+}
+
+function getExistingMethodPipe(node: AstNode): AstNode | undefined {
+  if (node.type !== "CallExpression" || node.optional === true) return undefined;
+  const callee = node.callee;
+  if (callee?.type !== "MemberExpression" || callee.optional === true) return undefined;
+  if (getMemberPropertyName(callee) !== "pipe") return undefined;
+  const args = node.arguments ?? [];
+  if (args.length === 0 || args.some((a) => a.type === "SpreadElement")) return undefined;
+  return node;
+}
+
+function buildPipedReplacement(context: RuleContext, steps: readonly string[], subject: AstNode): string {
+  const existing = getExistingMethodPipe(subject);
+  if (existing !== undefined && existing.callee !== null && existing.callee !== undefined) {
+    const head = context.sourceCode.getText(existing.callee);
+    const earlier = (existing.arguments ?? []).map((a) => context.sourceCode.getText(a));
+    return `${head}(${[...earlier, ...steps].join(", ")})`;
+  }
+  const text = context.sourceCode.getText(subject);
+  const value = BARE_SUBJECT_TYPES.has(subject.type) ? text : `(${text})`;
+  return `${value}.pipe(${steps.join(", ")})`;
+}
+
+function hasCommentsOutsideSubject(context: RuleContext, outer: AstNode, subject: AstNode): boolean {
+  const comments = context.sourceCode.getAllComments?.() ?? [];
+  for (const c of comments) {
+    if (c.range[0] >= outer.range[0] && c.range[1] <= outer.range[1]) {
+      if (c.range[0] < subject.range[0] || c.range[1] > subject.range[1]) {
+        return true;
+      }
+    }
+  }
+  return false;
+}
+
+function reportNestedUnaryPipe(
+  context: RuleContext,
+  node: AstNode,
+  moduleBindings: ReadonlyMap<string, string>,
+): boolean {
+  const unaryOuter = getSingleArgPipeStep(node, moduleBindings);
+  if (unaryOuter === undefined) return false;
+
+  const parentIsUnary =
+    node.parent?.type === "CallExpression" &&
+    node.parent.arguments?.[0] === node &&
+    getSingleArgPipeStep(node.parent, moduleBindings) !== undefined;
+  if (parentIsUnary) return false;
+
+  const chain: PipeStep[] = [unaryOuter];
+  let next = getSingleArgPipeStep(unaryOuter.call.arguments?.[0], moduleBindings);
+  while (next !== undefined) {
+    chain.push(next);
+    next = getSingleArgPipeStep(next.call.arguments?.[0], moduleBindings);
+  }
+  const innermost = chain[chain.length - 1];
+  const subject = innermost?.call.arguments?.[0];
+  const innermostTakesOwn =
+    innermost !== undefined && SINGLE_ARG_PIPEABLE[innermost.module]?.has(innermost.name) === true;
+  if (chain.length < 2 || !innermostTakesOwn || subject === undefined) return false;
+
+  const steps = chain.toReversed().map((s) => context.sourceCode.getText(s.callee));
+  const replacement = buildPipedReplacement(context, steps, subject);
+  const isShort = replacement.length <= 100 && !replacement.includes("\n");
+  const hasComments = hasCommentsOutsideSubject(context, node, subject);
+  context.report({
+    node,
+    messageId: "nestedUnaryPipe",
+    data: { piped: isShort ? replacement : `….pipe(${steps.join(", ")})` },
+    ...(hasComments ? {} : { fix: (fixer) => fixer.replaceText(node, replacement) }),
+  });
+  return true;
+}
+
 export const effectPipe: RuleModule = {
   meta: {
     type: "suggestion",
     fixable: "code",
     docs: {
       description:
-        "Prefer .pipe(...) or Effect.gen(...) over nested Effect combinator calls, and disallow trivial pipe() calls.",
+        "Prefer `.pipe(...)` or `Effect.gen(...)` over nested Effect/Option/Exit calls, and disallow trivial `pipe()` calls.",
     },
     messages: {
       nestedCombinator:
         "Avoid nesting Effect combinator calls (Effect.{{outer}}(Effect.{{inner}}(...))); chain them with .pipe(...) or rewrite using Effect.gen(...).",
+      nestedUnaryPipe:
+        "Write `{{piped}}`: nested one-argument Effect/Option/Exit calls read backwards; `.pipe(...)` reads in execution order.",
       trivialPipe:
         "pipe() with fewer than two arguments is a no-op; remove the pipe() wrapper or pass transformation functions.",
       trivialMethodPipe: ".pipe() with no arguments is a no-op; remove .pipe() or pass transformation functions.",
@@ -70,7 +245,36 @@ export const effectPipe: RuleModule = {
     schema: [],
   },
   create(context) {
+    const tracker = createModuleImportTracker(EFFECT_MODULES);
+    const moduleBindings = new Map<string, string>();
+
+    const syncBindings = (): void => {
+      for (const [local, imported] of tracker.named) {
+        if (imported === "Effect" || imported === "Option" || imported === "Exit") {
+          moduleBindings.set(local, imported);
+        }
+      }
+    };
+
     return {
+      ImportDeclaration(node) {
+        tracker.onImportDeclaration(node);
+        syncBindings();
+        const src = typeof node.source?.value === "string" ? node.source.value : "";
+        if (src === "effect/Effect" || src === "effect/Option" || src === "effect/Exit") {
+          const modName = src.slice("effect/".length);
+          for (const spec of node.specifiers ?? []) {
+            if (spec.type === "ImportNamespaceSpecifier" || spec.type === "ImportDefaultSpecifier") {
+              const local = getIdentifierName(spec.local);
+              if (local !== undefined) moduleBindings.set(local, modName);
+            }
+          }
+        }
+      },
+      VariableDeclarator(node) {
+        tracker.onVariableDeclarator(node);
+        syncBindings();
+      },
       CallExpression(node) {
         const callee = unwrapExpression(node.callee);
         const args = node.arguments ?? [];
@@ -108,6 +312,9 @@ export const effectPipe: RuleModule = {
           return;
         }
 
+        if (reportNestedUnaryPipe(context, node, moduleBindings)) return;
+
+        // Multi-argument nested Effect combinators (`Effect.map(Effect.flatMap(eff, f), g)`):
         const outerMethod = getEffectCombinatorName(node);
         if (outerMethod === undefined) return;
 

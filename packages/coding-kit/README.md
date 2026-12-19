@@ -17,10 +17,10 @@
 
 ## Highlights ✨
 
-- **Zero runtime dependencies** — pure ESM presets and dependency-free AST rules (~77 kB packed)
+- **Zero runtime dependencies** — pure ESM presets and dependency-free AST rules
 - **One root import** — import every config helper directly from `"coding-kit"`; only `"coding-kit/plugin"` and `"coding-kit/tsconfig/*"` exist as tool-resolved subpaths
 - **100% explicit rule coverage** — completeness-tested against 822 decided Oxlint rules (889 total with deferred framework plugins), 158 `@effect/tsgo` diagnostics, 154 Stylelint rules, 101 `html-validate` rules, and 16 `eslint-plugin-regexp` rules
-- **77 custom Oxlint AST rules** — catches timezone-less dates, missing `fetch` timeouts & manual redirects, unconsumed `fetch` bodies, plain secret comparisons (including `Buffer.compare`/`.equals`), dynamic regexes, `JSON.parse() as T` casts, unguarded throwing builtins, type predicates outside boundaries, Drizzle missing-WHERE/outer-`db`/empty-spread/`SELECT *`/legacy-v0/append-only/clock/schema-export traps, raw SQL sinks, weak crypto, insecure cookies, sensitive output leaks (including raw URLs in logs), homoglyph identifiers, unconditional self-recursion, boolean sort comparators, identical branches, Zod 4.6 `.validate()` & schema naming, Hono v5 security/adapters, Effect v4 stale-v3 APIs, TanStack Start/Router/Query footguns, React leaked-zero renders, `<img>` CLS dimensions, E2E mocked-API traps, non-bloated autofixable readable spacing, module state leaks, Trojan Source Unicode, locked security disables, shell exec, disabled TLS, unbounded zlib/stream decompression, deep-module boundaries, Tailwind design-system rules, and more
+- **78 custom Oxlint AST rules** — catches timezone-less dates, missing `fetch` timeouts & manual redirects, unconsumed `fetch` bodies, plain secret comparisons (including `Buffer.compare`/`.equals`), dynamic regexes, `JSON.parse() as T` casts, unguarded throwing builtins, type predicates outside boundaries, Drizzle missing-WHERE/outer-`db`/empty-spread/`SELECT *`/legacy-v0/append-only/clock/schema-export traps, raw SQL sinks, weak crypto, insecure cookies, sensitive output leaks (including raw URLs in logs), homoglyph identifiers, unconditional self-recursion, boolean sort comparators, identical branches, Zod 4.6 `.validate()` (classic + `zod/mini`) & schema naming, Hono v5 security/adapters, Effect v4 stale-v3 APIs, TanStack Start/Router/Query footguns, React leaked-zero renders, `<img>` CLS dimensions, E2E mocked-API traps, additive import boundaries (`domainPurity`/`coreOnlyImports`/`boundaries`), opt-in CRLF-safe readable spacing, module state leaks, Trojan Source Unicode, locked security disables, shell exec, disabled TLS, unbounded zlib/stream decompression, deep-module boundaries, Tailwind design-system rules, and more
 - **Reason-enforced exceptions** — `defineCodingKitConfig()` enforces `override({ files, rules, reason })`, records exceptions in `settings["coding-kit"].exceptions`, and ships `checkEffectiveConfig()` to verify `oxlint --print-config`
 - **Composable monorepo layers & scopes** — mix runtimes (`node`, `workers`, `browser`), UI (`react`, `tanstackStart`), Effect 4 (`effect`), and roles (`service`, `webApp`, `library`, `cli`) per package or via `scopes` + `paths` in one root config
 - **Peer version ranges** — tracks the newest stable toolchain releases while letting you install only the optional tools you actually use
@@ -160,7 +160,7 @@ Example monorepo layout (either per-package configs or one root config with `sco
 
 ## Custom Oxlint Rules 🛡️
 
-77 dependency-free AST rules registered under the `coding-kit` plugin (`coding-kit/plugin`), targeting real bug, security, cross-language (Rust/Clippy, Biome, Go, gosec), and coding-agent failure modes (64 default/scoped + 13 opt-in listed in `OPT_IN_KIT_RULES`):
+78 dependency-free AST rules registered under the `coding-kit` plugin (`coding-kit/plugin`), targeting real bug, security, cross-language (Rust/Clippy, Biome, Go, gosec), and coding-agent failure modes (63 default/scoped + 15 opt-in/helper-driven listed in `OPT_IN_KIT_RULES`):
 
 | Rule | Scope | What it enforces |
 | --- | --- | --- |
@@ -220,7 +220,8 @@ Example monorepo layout (either per-package configs or one root config with `sco
 | `coding-kit/tanstack-start-server-fn-validator` | TanStack Start (prod) | Require `.validator(...)` on `createServerFn` reading `data` and flag removed pre-1.0 `.inputValidator(...)` |
 | `coding-kit/design-system-footguns` | Web App (prod) | Refuse `transition-all`, `h-screen`/`min-h-screen`, `overflow-x-hidden` (opt-in RTL & z-index) |
 | `coding-kit/require-image-dimensions` | Web App (prod) | Require `width`/`height` or `aspect-*`/`size-*` on `<img>` and forbid `loading="lazy"` + `fetchPriority="high"` |
-| `coding-kit/require-readable-spacing` | Always (autofix) | Require blank lines after imports and around major declarations while keeping consecutive single-line constants/types grouped |
+| `coding-kit/require-readable-spacing` | Opt-in (autofix) | Require blank lines after imports and around major declarations while keeping consecutive single-line constants/types grouped (CRLF-safe) |
+| `coding-kit/import-boundaries` | Auto (via helpers) | Enforce additive import restrictions from `domainPurity()`, `coreOnlyImports()`, and `boundaries()` without clobbering `eslint/no-restricted-imports` |
 | `coding-kit/no-boolean-sort-comparator` | Always | Refuse `.sort()`/`.toSorted()` comparators returning boolean comparisons (`a > b`) |
 | `coding-kit/no-identical-branches` | Always | Refuse `if`/`else` and ternary expressions with identical branches |
 | `coding-kit/prefer-zod-validate` | Prod only | Prefer Zod 4.6 `.validate()`/`.validateAsync()` over `.safeParse().success` and flag deprecated Zod v3 helpers |

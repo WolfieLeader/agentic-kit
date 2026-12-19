@@ -1,5 +1,6 @@
 import type { DummyRuleMap, ExternalPluginEntry, OxlintConfig, OxlintOverride, RuleCategories } from "oxlint";
 
+import type { ImportBoundaryPolicy } from "../plugin/rules/import-boundaries.ts";
 import { oxlintDecisions, pendingOxlintPlugins } from "./decisions.ts";
 import { DEFAULT_ALLOWED_EFFECT_UNSTABLE_APIS, effectDiagnostics, effectPluginConfig } from "./effect-diagnostics.ts";
 import {
@@ -11,6 +12,7 @@ import {
 import { layerSpecs } from "./layers.ts";
 import { picks } from "./picks.ts";
 import {
+  getBoundaryPolicy,
   getOverrideReason,
   hasValidOverrideReason,
   MIN_OVERRIDE_REASON_LENGTH,
@@ -137,7 +139,6 @@ const KIT_BASE_ALWAYS_RULES: readonly string[] = [
   "coding-kit/no-weak-crypto",
   "coding-kit/no-boolean-sort-comparator",
   "coding-kit/no-identical-branches",
-  "coding-kit/require-readable-spacing",
 ];
 
 const KIT_BASE_PROD_ONLY_RULES: readonly string[] = [
@@ -222,6 +223,8 @@ export const OPT_IN_KIT_RULES: readonly string[] = [
   "coding-kit/zod-schema-name",
   "coding-kit/prefer-lookup-object",
   "coding-kit/require-route-security-test",
+  "coding-kit/require-readable-spacing",
+  "coding-kit/import-boundaries",
 ];
 
 const REGEXP_RULES: readonly string[] = [
@@ -754,6 +757,24 @@ function buildConfigForLayers(
 
   // Apply monorepo `scopes` before test overrides so test-file lifts also cover scoped prod-only rules.
   const scopeOverrides: OxlintOverride[] = [];
+  const boundaryPolicies: ImportBoundaryPolicy[] = [];
+  const scopeRestrictedRules = new Set<string>();
+  const extraRestrictedRules = new Set<string>();
+
+  const stripImportRule = (ov: OxlintOverride): OxlintOverride | undefined => {
+    const ovRules = ov.rules;
+    if (ovRules === undefined) return undefined;
+    const rest: DummyRuleMap = {};
+    let hasRest = false;
+    for (const [k, v] of Object.entries(ovRules)) {
+      if (k === RULE_IMPORTS) continue;
+      rest[k] = v;
+      hasRest = true;
+    }
+    if (!hasRest) return undefined;
+    return { ...ov, rules: rest };
+  };
+
   for (const scope of options.scopes ?? []) {
     if (scope.files.length === 0) {
       throw new Error("coding-kit: every scope in `scopes` requires at least one file glob pattern in `files`.");
@@ -801,12 +822,15 @@ function buildConfigForLayers(
     );
     if (RULE_IMPORTS in scopeRules) {
       scopeRules[RULE_IMPORTS] = buildImportBanRuleValue(mergedScopeBans);
+      scopeRestrictedRules.add(RULE_IMPORTS);
     }
     if (RULE_GLOBALS in scopeRules) {
       scopeRules[RULE_GLOBALS] = buildGlobalBanRuleValue(mergedScopeBans);
+      scopeRestrictedRules.add(RULE_GLOBALS);
     }
     if (RULE_PROPERTIES in scopeRules) {
       scopeRules[RULE_PROPERTIES] = buildPropertyBanRuleValue(mergedScopeBans);
+      scopeRestrictedRules.add(RULE_PROPERTIES);
     }
 
     const scopeEntry: OxlintOverride = {
@@ -826,15 +850,44 @@ function buildConfigForLayers(
       }
     }
 
+    const scopeExtraRestricted = new Set<string>();
     for (const ov of scope.overrides ?? []) {
       const reason = getOverrideReason(ov);
       if (reason === undefined) {
         throw new Error(
-          "coding-kit: every entry in scope `overrides` must come from override({ files, rules, reason }), domainPurity(), or boundaries() so the exception says why.",
+          "coding-kit: every entry in scope `overrides` must come from override({ files, rules, reason }), domainPurity(), coreOnlyImports(), or boundaries() so the exception says why.",
         );
       }
-      scopeOverrides.push(ov);
-      recordException(ov, reason);
+      const policy = getBoundaryPolicy(ov);
+      if (policy !== undefined) {
+        boundaryPolicies.push({
+          ...policy,
+          scopeFiles: [...scope.files],
+          ...(scope.excludeFiles !== undefined && scope.excludeFiles.length > 0
+            ? { scopeExcludeFiles: [...scope.excludeFiles] }
+            : {}),
+        });
+        const remainder = stripImportRule(ov);
+        if (remainder !== undefined) {
+          const mergedRemainder = mergeExtraOverrideBans(remainder, { ...rules, ...scopeRules });
+          scopeOverrides.push(mergedRemainder);
+          recordException(mergedRemainder, reason);
+        }
+        continue;
+      }
+      for (const key of [RULE_IMPORTS, RULE_GLOBALS, RULE_PROPERTIES]) {
+        if (key in (ov.rules ?? {})) {
+          if (scopeExtraRestricted.has(key)) {
+            throw new Error(
+              `coding-kit: multiple scope overrides set '${key}', which causes Oxlint to replace earlier restriction options on overlapping files. Use boundaries(), coreOnlyImports(), or domainPurity() for additive import boundaries, or combine into one override.`,
+            );
+          }
+          scopeExtraRestricted.add(key);
+        }
+      }
+      const mergedScopeOv = mergeExtraOverrideBans(ov, { ...rules, ...scopeRules });
+      scopeOverrides.push(mergedScopeOv);
+      recordException(mergedScopeOv, reason);
     }
   }
 
@@ -912,10 +965,50 @@ function buildConfigForLayers(
         `coding-kit: a custom layer's override changes ${changed[0]}, which the kit sets. Make it with override({ files, rules, reason }) so the change says why.`,
       );
     }
+    const policy = getBoundaryPolicy(extra);
+    if (policy !== undefined) {
+      boundaryPolicies.push(policy);
+      const remainder = stripImportRule(extra);
+      if (remainder !== undefined) {
+        for (const key of [RULE_GLOBALS, RULE_PROPERTIES]) {
+          if (key in (remainder.rules ?? {}) && scopeRestrictedRules.has(key)) {
+            throw new Error(
+              `coding-kit: top-level override sets '${key}' while \`scopes\` also configure '${key}'. Move domainPurity() into the matching scope's \`overrides\` so scope restrictions are not replaced.`,
+            );
+          }
+        }
+        const mergedRemainder = mergeExtraOverrideBans(remainder, rules);
+        if (reason !== undefined) {
+          recordException(mergedRemainder, reason);
+        }
+        overrides.push(mergedRemainder);
+      }
+      continue;
+    }
+    for (const key of [RULE_IMPORTS, RULE_GLOBALS, RULE_PROPERTIES]) {
+      if (key in (extra.rules ?? {})) {
+        if (scopeRestrictedRules.has(key)) {
+          throw new Error(
+            `coding-kit: top-level override sets '${key}' while \`scopes\` also configure '${key}'. Because Oxlint overrides replace restriction options rather than merging them, this would drop scope restrictions. Use boundaries(), coreOnlyImports(), or domainPurity() for additive import boundaries, or move the override into the matching scope's \`overrides\`.`,
+          );
+        }
+        if (extraRestrictedRules.has(key)) {
+          throw new Error(
+            `coding-kit: multiple overrides set '${key}', which causes Oxlint to replace earlier restriction options on overlapping files. Use boundaries(), coreOnlyImports(), or domainPurity() for additive import boundaries, or combine them into one override.`,
+          );
+        }
+        extraRestrictedRules.add(key);
+      }
+    }
     if (reason !== undefined) {
       recordException(extra, reason);
     }
     overrides.push(mergeExtraOverrideBans(extra, rules));
+  }
+
+  if (boundaryPolicies.length > 0) {
+    addJsPlugin(codingKitPlugin(options.pluginSpecifier));
+    rules["coding-kit/import-boundaries"] = ["error", { policies: boundaryPolicies }];
   }
 
   const config: OxlintConfig = {};

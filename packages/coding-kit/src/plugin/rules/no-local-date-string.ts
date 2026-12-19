@@ -1,7 +1,7 @@
 import {
   getIdentifierName,
   getMemberPropertyName,
-  getStringValue,
+  resolveStaticString,
   unwrapExpression,
   type AstNode,
   type RuleModule,
@@ -16,7 +16,8 @@ export const noLocalDateString: RuleModule = {
   meta: {
     type: "problem",
     docs: {
-      description: "Disallow date-time literals without a timezone offset and non-ISO strings passed to Date.",
+      description:
+        "Disallow timezone-less date-time strings and non-ISO strings passed to `new Date()` or `Date.parse()`.",
     },
     messages: {
       local:
@@ -27,27 +28,23 @@ export const noLocalDateString: RuleModule = {
     schema: [],
   },
   create(context) {
-    const checkLiteral = (node: AstNode): void => {
-      const text = getStringValue(node);
-      if (text !== undefined && LOCAL_DATE_TIME.test(text)) {
-        context.report({ node, messageId: "local", data: { text } });
-      }
-    };
-
     const checkDateInput = (node: AstNode): void => {
       const args = node.arguments ?? [];
       if (args.length !== 1) return;
       const arg = args[0];
       if (arg === undefined) return;
-      const text = getStringValue(arg);
-      if (text !== undefined && !FIXED_DATE.test(text) && !LOCAL_DATE_TIME.test(text)) {
+      const text = resolveStaticString(arg, context);
+      if (text === undefined) return;
+      if (LOCAL_DATE_TIME.test(text)) {
+        context.report({ node: arg, messageId: "local", data: { text } });
+        return;
+      }
+      if (!FIXED_DATE.test(text)) {
         context.report({ node: arg, messageId: "parsed", data: { text } });
       }
     };
 
     return {
-      Literal: checkLiteral,
-      TemplateLiteral: checkLiteral,
       NewExpression(node) {
         if (getIdentifierName(unwrapExpression(node.callee)) === "Date") {
           checkDateInput(node);

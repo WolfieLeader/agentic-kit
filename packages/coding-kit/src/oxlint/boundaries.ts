@@ -1,6 +1,6 @@
 import type { DummyRuleMap } from "oxlint";
 
-import { MIN_OVERRIDE_REASON_LENGTH, overrideReason } from "./reason.ts";
+import { boundaryPolicySymbol, MIN_OVERRIDE_REASON_LENGTH, overrideReason } from "./reason.ts";
 import type { ReasonedOverride } from "./types.ts";
 
 export interface DomainPurityOptions {
@@ -29,7 +29,7 @@ export interface BoundaryRule {
  * logic receives Clock/Rng/Store capabilities explicitly and tests run deterministically.
  */
 export function domainPurity(options: DomainPurityOptions): ReasonedOverride {
-  const patterns: Record<string, unknown>[] = [
+  const patterns: { readonly regex: string; readonly message: string }[] = [
     {
       regex: "^node:",
       message: "Pure domain modules must not import Node.js built-ins. Inject the required capability instead.",
@@ -92,6 +92,10 @@ export function domainPurity(options: DomainPurityOptions): ReasonedOverride {
     files: [...options.files],
     rules,
     [overrideReason]: "Enforces pure domain capability isolation without ambient I/O or globals.",
+    [boundaryPolicySymbol]: {
+      files: [...options.files],
+      patterns,
+    },
   };
 }
 
@@ -117,6 +121,10 @@ export function boundaries(rules: readonly BoundaryRule[]): ReasonedOverride[] {
         "eslint/no-restricted-imports": ["error", { patterns }],
       },
       [overrideReason]: message,
+      [boundaryPolicySymbol]: {
+        files: [...rule.files],
+        patterns,
+      },
     };
   });
 }
@@ -173,6 +181,13 @@ export function coreOnlyImports(options: CoreOnlyImportsOptions): ReasonedOverri
       "eslint/no-restricted-imports": ["error", { patterns }],
     },
     [overrideReason]: "Restricts raw infrastructure drivers and SDKs to the core/ boundary.",
+    [boundaryPolicySymbol]: {
+      files: [...options.files],
+      ...(options.excludeFiles !== undefined && options.excludeFiles.length > 0
+        ? { excludeFiles: [...options.excludeFiles] }
+        : {}),
+      patterns,
+    },
   };
 
   return entry;

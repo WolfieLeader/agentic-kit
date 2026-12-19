@@ -1,6 +1,52 @@
-// Marks an override returned by `override()`, `domainPurity()`, or `boundaries()`.
+// Marks an override returned by `override()`, `domainPurity()`, `coreOnlyImports()`, or `boundaries()`.
 // A private Symbol cannot be forged via `Symbol.for(...)`, and Oxlint ignores symbol keys during serialization.
 export const overrideReason = Symbol("coding-kit/override-reason");
+
+// Carries structured import-boundary metadata so `defineCodingKitConfig()` can compose
+// overlapping `domainPurity()`, `coreOnlyImports()`, and `boundaries()` additively via
+// `coding-kit/import-boundaries` instead of clobbering Oxlint's `eslint/no-restricted-imports`.
+export const boundaryPolicySymbol = Symbol("coding-kit/boundary-policy");
+
+export interface AttachedBoundaryPolicy {
+  readonly files: readonly string[];
+  readonly excludeFiles?: readonly string[];
+  readonly patterns: readonly { readonly regex: string; readonly message: string }[];
+}
+
+function extractStrings(items: readonly unknown[]): string[] {
+  const out: string[] = [];
+  for (const item of items) {
+    if (typeof item === "string") out.push(item);
+  }
+  return out;
+}
+
+export function getBoundaryPolicy(entry: object): AttachedBoundaryPolicy | undefined {
+  if (!(boundaryPolicySymbol in entry)) return undefined;
+  const raw: unknown = Reflect.get(entry, boundaryPolicySymbol);
+  if (typeof raw !== "object" || raw === null) return undefined;
+  const filesVal: unknown = Reflect.get(raw, "files");
+  const patternsVal: unknown = Reflect.get(raw, "patterns");
+  const excludeVal: unknown = Reflect.get(raw, "excludeFiles");
+  if (!Array.isArray(filesVal) || !Array.isArray(patternsVal)) return undefined;
+  const files = extractStrings(filesVal);
+  const patterns: { readonly regex: string; readonly message: string }[] = [];
+  for (const item of patternsVal) {
+    if (typeof item === "object" && item !== null) {
+      const regex: unknown = Reflect.get(item, "regex");
+      const message: unknown = Reflect.get(item, "message");
+      if (typeof regex === "string" && typeof message === "string") {
+        patterns.push({ regex, message });
+      }
+    }
+  }
+  const excludeFiles = Array.isArray(excludeVal) ? extractStrings(excludeVal) : undefined;
+  return {
+    files,
+    ...(excludeFiles !== undefined && excludeFiles.length > 0 ? { excludeFiles } : {}),
+    patterns,
+  };
+}
 
 export const MIN_OVERRIDE_REASON_LENGTH = 10;
 

@@ -16,6 +16,7 @@ import { effectPipe } from "./rules/effect-pipe.ts";
 import { envOnlyInConfig } from "./rules/env-only-in-config.ts";
 import { fetchBodyConsumed } from "./rules/fetch-body-consumed.ts";
 import { honoSecurityAndRpc } from "./rules/hono-security-and-rpc.ts";
+import { importBoundaries } from "./rules/import-boundaries.ts";
 import { noAppendOnlyWrites } from "./rules/no-append-only-writes.ts";
 import { noArbitraryValues } from "./rules/no-arbitrary-values.ts";
 import { noBooleanSortComparator } from "./rules/no-boolean-sort-comparator.ts";
@@ -172,6 +173,7 @@ const rawCodingKitRules: Readonly<Record<string, RuleModule>> = {
   "require-image-dimensions": requireImageDimensions,
   "prefer-lookup-object": preferLookupObject,
   "require-route-security-test": requireRouteSecurityTest,
+  "import-boundaries": importBoundaries,
 };
 
 export const codingKitRules: Readonly<Record<string, RuleModule>> = Object.fromEntries(

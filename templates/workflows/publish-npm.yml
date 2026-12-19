@@ -63,6 +63,14 @@ jobs:
             exit 1
           fi
           tarball=$(find "$RUNNER_TEMP/pack" -maxdepth 1 -name '*.tgz' -print -quit)
+          mkdir -p "$RUNNER_TEMP/smoke"
+          tar -xzf "$tarball" --strip-components=1 -C "$RUNNER_TEMP/smoke"
+          node -e '
+            const fs = require("node:fs");
+            const pkg = JSON.parse(fs.readFileSync(process.env.RUNNER_TEMP + "/smoke/package.json", "utf8"));
+            if (!pkg.name || !pkg.version) throw new Error("Packed archive missing name/version");
+            console.log("ok: packed archive smoke verified:", pkg.name + "@" + pkg.version);
+          '
           if pnpm exec publint --version >/dev/null 2>&1; then
             pnpm exec publint --strict
           fi

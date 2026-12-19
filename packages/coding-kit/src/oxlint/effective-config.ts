@@ -298,19 +298,56 @@ function checkEffectiveIgnorePatterns(root: Record<string, unknown>, violations:
   }
 }
 
+function extractRestrictedImportPathNames(ruleValue: unknown): Set<string> {
+  const names = new Set<string>();
+  if (!Array.isArray(ruleValue) || ruleValue.length < 2) return names;
+  const opt = asRecord(ruleValue[1]);
+  const paths = opt?.["paths"];
+  if (!Array.isArray(paths)) return names;
+  for (const item of paths) {
+    if (typeof item === "string") {
+      names.add(item);
+    } else {
+      const rec = asRecord(item);
+      if (typeof rec?.["name"] === "string") {
+        names.add(rec["name"]);
+      }
+    }
+  }
+  return names;
+}
+
 function checkEffectiveOverrides(
   overrides: readonly unknown[],
   exceptions: readonly CodingKitExceptionRecord[],
   required: ReadonlySet<string>,
   allowedTestSets: readonly (readonly string[])[],
+  rootRules: Record<string, unknown> | undefined,
   violations: string[],
 ): void {
+  const rootImportPaths = extractRestrictedImportPathNames(rootRules?.["eslint/no-restricted-imports"]);
   for (let idx = 0; idx < overrides.length; idx += 1) {
     const entry = asRecord(overrides[idx]);
     if (entry === undefined) continue;
     const files = asStringArray(entry["files"]);
     const rules = asRecord(entry["rules"]);
     if (rules === undefined) continue;
+
+    if (rootImportPaths.size > 0 && "eslint/no-restricted-imports" in rules) {
+      const ovImportRule = rules["eslint/no-restricted-imports"];
+      if (isRuleEnabledError(ovImportRule)) {
+        const ovPaths = extractRestrictedImportPathNames(ovImportRule);
+        const missingPaths = [...rootImportPaths].filter((p) => !ovPaths.has(p));
+        const hasMatchingException = exceptions.some(
+          (ex) => sameStringList(ex.files, files) && ex.rules.includes("eslint/no-restricted-imports"),
+        );
+        if (missingPaths.length > 0 && !hasMatchingException) {
+          violations.push(
+            `overrides[${String(idx)}] (${files.join(", ")}) replaces 'eslint/no-restricted-imports' without preserving ${String(missingPaths.length)} root restricted import path(s) (e.g. '${missingPaths[0] ?? ""}'). Use boundaries(), coreOnlyImports(), or domainPurity() for additive restrictions.`,
+          );
+        }
+      }
+    }
 
     const isTestOverride = isExplicitTestGlobSet(files, allowedTestSets);
     const hasCatchAllGlob = files.some((glob) => isCatchAllSourceGlob(glob));
@@ -430,7 +467,7 @@ export function checkEffectiveConfig(
   const overrides = root["overrides"];
   if (Array.isArray(overrides)) {
     const allowedTestSets: readonly (readonly string[])[] = options.testFiles !== undefined ? [options.testFiles] : [];
-    checkEffectiveOverrides(overrides, exceptions, required, allowedTestSets, violations);
+    checkEffectiveOverrides(overrides, exceptions, required, allowedTestSets, rootRules, violations);
   }
 
   return {

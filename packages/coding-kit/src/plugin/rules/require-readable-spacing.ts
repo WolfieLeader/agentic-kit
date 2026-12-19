@@ -119,14 +119,15 @@ function checkStatementList(
 
     const anchorOffset = leadingComment?.range[0] ?? next.range[0];
     const lineStart = findLineStartOffset(fullText, anchorOffset);
+    const eol = fullText.includes("\r\n") ? "\r\n" : "\n";
 
     context.report({
       node: next,
       messageId: needsBlankAfterImport ? "afterImports" : "aroundBlock",
       fix: (fixer) =>
         fixer.insertTextBeforeRange !== undefined
-          ? fixer.insertTextBeforeRange([lineStart, lineStart], "\n")
-          : fixer.replaceText(next, `\n${context.sourceCode.getText(next)}`),
+          ? fixer.insertTextBeforeRange([lineStart, lineStart], eol)
+          : fixer.replaceText(next, `${eol}${context.sourceCode.getText(next)}`),
     });
   }
 }

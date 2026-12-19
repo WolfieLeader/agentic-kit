@@ -1,0 +1,184 @@
+import { execFileSync } from "node:child_process";
+import { mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join, resolve } from "node:path";
+import { fileURLToPath } from "node:url";
+
+import { afterAll, beforeAll, describe, expect, it } from "vitest";
+
+import { RULE_PRECHECKS } from "../../src/plugin/fast.ts";
+import { codingKitRules } from "../../src/plugin/index.ts";
+
+const packageRoot = resolve(fileURLToPath(new URL("../..", import.meta.url)));
+const oxlintBin = join(packageRoot, "node_modules", ".bin", "oxlint");
+const oxfmtBin = join(packageRoot, "node_modules", ".bin", "oxfmt");
+const pluginEntry = join(packageRoot, "src", "plugin", "index.ts");
+
+interface OxlintDiag {
+  readonly code: string;
+  readonly message: string;
+}
+
+function runOxlintJson(configPath: string, files: readonly string[], cwd: string, fix = false): readonly OxlintDiag[] {
+  const args = ["--config", configPath, "--format", "json", ...(fix ? ["--fix"] : []), ...files];
+  try {
+    const out = execFileSync(oxlintBin, args, { cwd, encoding: "utf8" });
+    return (JSON.parse(out) as { readonly diagnostics: readonly OxlintDiag[] }).diagnostics;
+  } catch (err: unknown) {
+    if (typeof err === "object" && err !== null && "stdout" in err && typeof err.stdout === "string") {
+      return (JSON.parse(err.stdout) as { readonly diagnostics: readonly OxlintDiag[] }).diagnostics;
+    }
+    throw err;
+  }
+}
+
+describe("createOnce fast-path parity and spacing/oxfmt idempotency", () => {
+  let tempDir = "";
+
+  beforeAll(() => {
+    tempDir = realpathSync(mkdtempSync(join(tmpdir(), "coding-kit-parity-")));
+  });
+
+  afterAll(() => {
+    if (tempDir.length > 0) {
+      rmSync(tempDir, { recursive: true, force: true });
+    }
+  });
+
+  it("produces 100% identical diagnostics across plain create() and createOnce() (with before() reuse and option changes)", () => {
+    // Load the same plugin rules with `createOnce` stripped (plain create) vs full optimized `createOnce`.
+    const plainPluginPath = join(tempDir, "plain-plugin.mjs");
+    writeFileSync(
+      plainPluginPath,
+      [
+        `import plugin from ${JSON.stringify(pluginEntry)};`,
+        "const plainRules = Object.fromEntries(",
+        "  Object.entries(plugin.rules).map(([name, rule]) => [name, { meta: rule.meta, create: rule.create }]),",
+        ");",
+        "export default { meta: plugin.meta, rules: plainRules };",
+      ].join("\n"),
+      "utf8",
+    );
+
+    const rulesConfig: Record<string, unknown> = {};
+    for (const ruleName of Object.keys(codingKitRules)) {
+      if (ruleName === "no-append-only-writes") {
+        rulesConfig[`coding-kit/${ruleName}`] = ["error", { tables: ["auditEvents"] }];
+      } else if (ruleName === "deep-module-boundaries") {
+        rulesConfig[`coding-kit/${ruleName}`] = ["error", { roots: ["modules"] }];
+      } else if (ruleName === "import-boundaries") {
+        rulesConfig[`coding-kit/${ruleName}`] = [
+          "error",
+          { policies: [{ files: ["**/*.ts", "**/*.tsx"], patterns: [{ regex: "^pg$", message: "core only" }] }] },
+        ];
+      } else {
+        rulesConfig[`coding-kit/${ruleName}`] = "error";
+      }
+    }
+
+    const optCfg = join(tempDir, "opt.oxlintrc.json");
+    const plainCfg = join(tempDir, "plain.oxlintrc.json");
+    writeFileSync(optCfg, JSON.stringify({ plugins: [], jsPlugins: [pluginEntry], rules: rulesConfig }), "utf8");
+    writeFileSync(plainCfg, JSON.stringify({ plugins: [], jsPlugins: [plainPluginPath], rules: rulesConfig }), "utf8");
+
+    const samplesDir = join(tempDir, "samples");
+    mkdirSync(samplesDir, { recursive: true });
+    const sampleFiles = [
+      {
+        name: "plain.ts",
+        content: "export function add(a: number, b: number): number {\n  return a + b;\n}\n",
+      },
+      {
+        name: "zod-mini.ts",
+        content:
+          'import * as z from "zod/mini";\n\nconst zUser = z.object({ id: z.string() });\n\nexport const ok = (x: unknown) => zUser.safeParse(x).success;\n',
+      },
+      {
+        name: "effect-and-dates.ts",
+        content: [
+          'import { Effect, Option } from "effect";',
+          'import { Pool } from "pg";',
+          "",
+          'export const d1 = new Date("2026-06-15T10:30:00");',
+          'export const d2 = "2026-06-15T10:30:00";',
+          "export const run = (p: any, o: any) => [Effect.runPromise(Effect.scoped(p)), Option.getOrNull(Option.flatten(o)), Pool];",
+          "",
+        ].join("\n"),
+      },
+      {
+        name: "unicode-escape.ts",
+        content: 'const d = new \\u0044ate("2026-06-15T10:30:00");\nexport { d };\n',
+      },
+    ];
+
+    const paths = sampleFiles.map((s) => {
+      const p = join(samplesDir, s.name);
+      writeFileSync(p, s.content, "utf8");
+      return p;
+    });
+
+    const optDiags = runOxlintJson(optCfg, paths, tempDir)
+      .map((d) => `${d.code}:${d.message}`)
+      .toSorted();
+    const plainDiags = runOxlintJson(plainCfg, paths, tempDir)
+      .map((d) => `${d.code}:${d.message}`)
+      .toSorted();
+
+    expect(optDiags.length).toBeGreaterThan(0);
+    expect(optDiags).toEqual(plainDiags);
+
+    // Every precheck key must correspond to a real exported rule.
+    for (const key of Object.keys(RULE_PRECHECKS)) {
+      expect(key in codingKitRules, `RULE_PRECHECKS contains unknown rule '${key}'`).toBe(true);
+    }
+  });
+
+  it("keeps require-readable-spacing autofix idempotent with oxfmt --check and preserves CRLF", () => {
+    const cfgPath = join(tempDir, "spacing.oxlintrc.json");
+    writeFileSync(
+      cfgPath,
+      JSON.stringify({
+        plugins: [],
+        jsPlugins: [pluginEntry],
+        rules: { "coding-kit/require-readable-spacing": "error" },
+      }),
+      "utf8",
+    );
+
+    const lfFile = join(tempDir, "spacing-lf.ts");
+    writeFileSync(
+      lfFile,
+      [
+        'import { posix } from "node:path";',
+        "const a = 1;",
+        "const b = 2;",
+        "export function first(): number {",
+        "  return a + b;",
+        "}",
+        "export function second(p: string): string {",
+        "  return posix.normalize(p);",
+        "}",
+        "",
+      ].join("\n"),
+      "utf8",
+    );
+
+    // 1. Autofix with native oxlint
+    runOxlintJson(cfgPath, [lfFile], tempDir, true);
+    // 2. Second lint pass must report zero diagnostics
+    const afterFix = runOxlintJson(cfgPath, [lfFile], tempDir);
+    expect(afterFix).toEqual([]);
+    // 3. oxfmt --check must agree with the autofixed output (zero formatting conflict)
+    const fmtCfg = join(tempDir, ".oxfmtrc.json");
+    writeFileSync(fmtCfg, JSON.stringify({ printWidth: 120, semi: true, singleQuote: false }), "utf8");
+    execFileSync(oxfmtBin, ["--config", fmtCfg, "--check", lfFile], { cwd: tempDir, encoding: "utf8" });
+
+    // 4. CRLF file must keep pure CRLF after native oxlint --fix (zero mixed CRLF + LF)
+    const crlfFile = join(tempDir, "spacing-crlf.ts");
+    writeFileSync(crlfFile, 'import a from "a";\r\nexport const x = a;\r\n', "utf8");
+    runOxlintJson(cfgPath, [crlfFile], tempDir, true);
+    const crlfResult = readFileSync(crlfFile, "utf8");
+    expect(crlfResult).toBe('import a from "a";\r\n\r\nexport const x = a;\r\n');
+    expect(crlfResult.replaceAll("\r\n", "")).not.toContain("\n");
+  });
+});

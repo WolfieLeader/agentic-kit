@@ -7,16 +7,32 @@ import {
   type RuleModule,
 } from "../ast.ts";
 
-const ZOD_MODULES = new Set(["zod", "zod/v4", "zod/mini", "zod/v4-mini"]);
+const ZOD_CLASSIC_MODULES = new Set(["zod", "zod/v4"]);
+const ZOD_MINI_MODULES = new Set(["zod/mini", "zod/v4-mini"]);
 const LEGACY_STRING_FORMATS = new Set(["email", "uuid", "url", "cuid", "cuid2", "ulid", "ip", "ipv4", "ipv6", "cidr"]);
 
-function isSafeParseCall(node: AstNode): { readonly method: "safeParse" | "safeParseAsync" } | undefined {
+function isSafeParseCall(
+  node: AstNode,
+  miniRoots: ReadonlySet<string>,
+  miniSafeParseFns: ReadonlyMap<string, "safeParse" | "safeParseAsync">,
+): { readonly method: "safeParse" | "safeParseAsync"; readonly isMiniStandalone: boolean } | undefined {
   if (node.type !== "CallExpression") return undefined;
   const callee = unwrapExpression(node.callee);
-  if (callee?.type !== "MemberExpression") return undefined;
-  const prop = getMemberPropertyName(callee);
-  if (prop === "safeParse" || prop === "safeParseAsync") {
-    return { method: prop };
+  if (callee?.type === "MemberExpression") {
+    const prop = getMemberPropertyName(callee);
+    if (prop === "safeParse" || prop === "safeParseAsync") {
+      const rootName = getIdentifierName(unwrapExpression(callee.object));
+      const isMiniStandalone = rootName !== undefined && miniRoots.has(rootName);
+      return { method: prop, isMiniStandalone };
+    }
+    return undefined;
+  }
+  const directName = getIdentifierName(callee);
+  if (directName !== undefined) {
+    const imported = miniSafeParseFns.get(directName);
+    if (imported !== undefined) {
+      return { method: imported, isMiniStandalone: true };
+    }
   }
   return undefined;
 }
@@ -26,11 +42,13 @@ export const preferZodValidate: RuleModule = {
     type: "suggestion",
     docs: {
       description:
-        "Prefer Zod 4.6 `.validate()` / `.validateAsync()` for boolean-only checks, modern Zod 4 top-level string formats and 2-arg `z.record(key, val)`, and optionally disallow `z.compile()` on runtimes without `unsafe-eval` (e.g. Cloudflare Workers).",
+        "Prefer Zod 4.6 `.validate()` / `.validateAsync()` (or standalone `z.validate(schema, value)` / `z.validateAsync(schema, value)` for `zod/mini`) for boolean-only checks, modern Zod 4 top-level string formats and 2-arg `z.record(key, val)`, and optionally disallow `z.compile()` on runtimes without `unsafe-eval` (e.g. Cloudflare Workers).",
     },
     messages: {
       useValidate:
         "Use `schema.{{replacement}}(value)` (Zod 4.6+) instead of `schema.{{method}}(value).success` for boolean-only checks — it narrows types without allocating `ZodIssue[]`.",
+      useValidateMini:
+        "Use `z.{{replacement}}(schema, value)` (Zod 4.6+ Mini) instead of `{{method}}(...).success` for boolean-only checks — Zod Mini schemas do not expose instance `.{{replacement}}()` methods.",
       legacyRecord:
         "Use two-argument `z.record(keySchema, valueSchema)` in Zod 4 instead of deprecated single-argument `z.record(valueSchema)`.",
       legacyStringFormat: "Use top-level `z.{{format}}()` in Zod 4 instead of deprecated `z.string().{{format}}()`.",
@@ -51,33 +69,65 @@ export const preferZodValidate: RuleModule = {
   create(context) {
     const opts = (context.options?.[0] ?? {}) as { readonly disallowCompile?: boolean };
     const disallowCompile = opts.disallowCompile === true;
-    const zodTracker = createModuleImportTracker(ZOD_MODULES);
+    const classicTracker = createModuleImportTracker(ZOD_CLASSIC_MODULES);
+    const miniTracker = createModuleImportTracker(ZOD_MINI_MODULES);
     const zodRoots = new Set<string>();
+    const miniRoots = new Set<string>();
+    const miniSafeParseFns = new Map<string, "safeParse" | "safeParseAsync">();
+    let hasClassicZod = false;
+    let hasMiniZod = false;
+
+    const syncTrackers = (): void => {
+      if (classicTracker.namespaces.size > 0 || classicTracker.named.size > 0) {
+        hasClassicZod = true;
+      }
+      if (miniTracker.namespaces.size > 0 || miniTracker.named.size > 0) {
+        hasMiniZod = true;
+      }
+      for (const ns of classicTracker.namespaces) zodRoots.add(ns);
+      for (const [local, imported] of classicTracker.named) {
+        if (imported === "z" || imported === "default") zodRoots.add(local);
+      }
+      for (const ns of miniTracker.namespaces) {
+        zodRoots.add(ns);
+        miniRoots.add(ns);
+      }
+      for (const [local, imported] of miniTracker.named) {
+        if (imported === "z" || imported === "default") {
+          zodRoots.add(local);
+          miniRoots.add(local);
+        } else if (imported === "safeParse" || imported === "safeParseAsync") {
+          miniSafeParseFns.set(local, imported);
+        }
+      }
+    };
 
     return {
       ImportDeclaration(node) {
-        zodTracker.onImportDeclaration(node);
-        for (const ns of zodTracker.namespaces) zodRoots.add(ns);
-        for (const [local, imported] of zodTracker.named) {
-          if (imported === "z" || imported === "default") zodRoots.add(local);
-        }
+        classicTracker.onImportDeclaration(node);
+        miniTracker.onImportDeclaration(node);
+        syncTrackers();
       },
       VariableDeclarator(node) {
-        zodTracker.onVariableDeclarator(node);
+        classicTracker.onVariableDeclarator(node);
+        miniTracker.onVariableDeclarator(node);
+        syncTrackers();
       },
       MemberExpression(node) {
+        if (!hasClassicZod && !hasMiniZod) return;
         if (getMemberPropertyName(node) !== "success") return;
         let target = unwrapExpression(node.object);
         if (target?.type === "AwaitExpression") {
           target = unwrapExpression(target.argument);
         }
         if (target === undefined) return;
-        const call = isSafeParseCall(target);
+        const call = isSafeParseCall(target, miniRoots, miniSafeParseFns);
         if (call === undefined) return;
         const replacement = call.method === "safeParseAsync" ? "validateAsync" : "validate";
+        const useMini = call.isMiniStandalone || (hasMiniZod && !hasClassicZod);
         context.report({
           node,
-          messageId: "useValidate",
+          messageId: useMini ? "useValidateMini" : "useValidate",
           data: { method: call.method, replacement },
         });
       },

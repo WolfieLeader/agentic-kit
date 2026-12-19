@@ -82,9 +82,9 @@ Visible, copy-and-adapt rule matrices, fixture proofs, configs, and scripts back
 
 | Path | Purpose |
 | --- | --- |
-| [**`guard/`**](./guard/README.md) | Standalone `agent-guard` Go module (1 dep: `mvdan.cc/sh/v3`) — AST shell-hook seatbelt for Claude Code & Codex |
+| [**`guard/`**](./guard/README.md) | Standalone `agent-guard` Go module (1 dep: `mvdan.cc/sh/v3`) — AST shell-hook seatbelt for Claude Code, Codex, Antigravity, OpenCode, Pi & OMP |
 | [**`templates/`**](./templates/README.md) | Copyable lean `AGENTS.md`, diff-aware `verify.ts`, `.githooks/`, feature-map verification CLI, TLA+ & property-test starters, tested TS runtime helpers, and SHA-pinned OIDC CI workflows |
-| [**`skills/`**](./skills/README.md) | 16 `agentskills.io`-compliant skills (architecture, verification, formal models, PostgreSQL 18/19, Hono v5, TanStack Start, Effect v4, Go, frontend UI, feedback loop — see [`skills/README.md`](./skills/README.md)), validated by [`scripts/check-skills.ts`](./scripts/check-skills.ts) |
+| [**`skills/`**](./skills/README.md) | 16 `agentskills.io`-compliant skills (auto-discovered via `.agents/skills` across Claude Code, Codex, Antigravity, OpenCode, Pi & OMP — see [`skills/README.md`](./skills/README.md)), validated by [`scripts/check-skills.ts`](./scripts/check-skills.ts) |
 | [**`agents/`**](./agents/README.md) | 5 read-only fresh-context reviewer agents (`security-auditor`, `data-integrity-reviewer`, `invariant-reviewer`, `plan-reviewer`, `code-reviewer`) |
 | [**`tools/`**](./tools/README.md) | Pinned, SHA-256 verified CLI installers for macOS (`macos.sh` / `Brewfile`) and Ubuntu (`ubuntu.sh` / `tools.tsv`) |
 | [**`atlases/`**](./atlases/README.md) | 14 dated, facts-only research catalogs (zero decisions) that every kit cites |
@@ -153,8 +153,10 @@ See [ROADMAP.md](./ROADMAP.md) for the locked v1 scope and toolchain picks, [SKI
 <div align="center">
 <br/>
 
-Crafted carefully by [WolfieLeader](https://github.com/WolfieLeader)
+**⚒️ Crafted carefully by [WolfieLeader](https://github.com/WolfieLeader)**
 
-This project is licensed under the [MIT License](https://opensource.org/licenses/MIT).
+*This project is licensed under the [MIT License](https://opensource.org/licenses/MIT).*
+
+***Thank you!***
 
 </div>

@@ -33,7 +33,7 @@ Make `coding-kit` a zero-slop, paved-path enforcement framework and toolkit whos
 | `guard/` | Standalone `agent-guard` Go module (shell-hook seatbelt for Claude Code & Codex) |
 | `tools/` | Pinned, checksum-verified CLI installers (`tools.tsv`, `Brewfile`, `macos.sh`, `ubuntu.sh`) |
 | `templates/` | Copy-and-adapt scaffolding (`AGENTS.md`, `CLAUDE.md`, `verify.ts`, `.githooks/`, feature-map verification, TLA+/property tests, TS helpers, CI workflows) |
-| `skills/`, `agents/` | Curated `agentskills.io` skills and read-only fresh-context reviewer agents |
+| `skills/`, `.agents/skills`, `agents/` | Curated `agentskills.io` skills (`.agents/skills -> ../skills` for multi-harness discovery) and read-only fresh-context reviewer agents |
 | `scripts/verify.ts`, `scripts/check-skills.ts` | Diff-aware (`pnpm verify`) & full (`pnpm verify --full`) verification and skill security/frontmatter validation |
 | `.githooks/` | `commit-msg` (Conventional Commits, no AI trailers, no `main`) and `pre-push` (private-name scan, verify) |
 | `SKILLS.md` | Curated external skills catalog and vetting checklist |

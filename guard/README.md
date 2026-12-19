@@ -73,6 +73,69 @@ Hook scope and fail behavior:
 - Exit 2 blocks a matched tool call ([hooks docs](https://developers.openai.com/codex/hooks)); do **not** add an `onFailure` field to `.codex/hooks.json` or `.codex/config.toml` (it is not a supported schema field there). Because Codex treats non-exit-2 hook failures (missing binary or timeout) as non-blocking, rely on OS/container sandboxing, `.githooks/`, and branch protection alongside the hook.
 - Matching `^(Bash|apply_patch)$` lets `agent-guard` inspect both shell commands and Codex `apply_patch` file edits (checking every `Add`/`Update`/`Delete`/`Move to` file target against protected and secret paths). Non-shell file reads outside `Bash` are still governed by OS/container sandboxing.
 
+### `.agents/hooks.json` (Antigravity)
+
+`agent-guard` natively recognizes `toolCall` (`run_command`, `read_file`, `edit_file`, `write_file`) payloads and emits `{"decision":"allow"}` or `{"decision":"deny","reason":"..."}` on stdout:
+
+```json
+{
+  "agent-guard": {
+    "PreToolUse": [
+      {
+        "matcher": "run_command|read_file|edit_file|write_file",
+        "hooks": [
+          { "type": "command", "command": "agent-guard", "timeout": 10 }
+        ]
+      }
+    ]
+  }
+}
+```
+
+### OpenCode (`.opencode/plugins/agent-guard.ts`)
+
+Forward `bash` commands in `tool.execute.before` to `agent-guard --command` and throw on exit 2:
+
+```typescript
+import { execFileSync } from "node:child_process";
+
+export default {
+  async server() {
+    return {
+      "tool.execute.before": async (input: { tool: string }, output: { args?: { command?: string } }) => {
+        if (input.tool !== "bash" || typeof output.args?.command !== "string") return;
+        try {
+          execFileSync("agent-guard", ["--command", output.args.command], { stdio: "pipe", encoding: "utf8" });
+        } catch (err: unknown) {
+          const reason = typeof err === "object" && err !== null && "stderr" in err ? String(err.stderr).trim() : "blocked by agent-guard";
+          throw new Error(reason);
+        }
+      },
+    };
+  },
+};
+```
+
+### Pi / OMP (`.pi/extensions/agent-guard.ts`)
+
+Forward `bash` calls in `pi.on("tool_call", ...)` to `agent-guard --command` and return `{ block: true, reason }` on exit 2:
+
+```typescript
+import { execFileSync } from "node:child_process";
+
+export default function (pi: { on: (event: string, fn: (ev: { toolName: string; input?: { command?: string } }) => unknown) => void }) {
+  pi.on("tool_call", (event) => {
+    if (event.toolName !== "bash" || typeof event.input?.command !== "string") return;
+    try {
+      execFileSync("agent-guard", ["--command", event.input.command], { stdio: "pipe", encoding: "utf8" });
+    } catch (err: unknown) {
+      const reason = typeof err === "object" && err !== null && "stderr" in err ? String(err.stderr).trim() : "blocked by agent-guard";
+      return { block: true, reason };
+    }
+  });
+}
+```
+
 ### By hand
 
 ```sh
@@ -84,7 +147,7 @@ agent-guard --command 'git push --force origin feat/x'
 
 - Exit 0 allows. Exit 2 blocks, with one line on stderr: `agent-guard [<family>]: <reason>`. It never exits 1, which hooks treat as a non-blocking error.
 - Bad JSON, an empty payload, a `Bash` payload with no `tool_input.command`, an empty command, and an internal error also exit 2.
-- It reads the payload's `cwd` for relative paths and the current branch. `Read`, `NotebookRead`, and `Grep` are checked against secret paths/globs; `Edit`, `Write`, `MultiEdit`, and `NotebookEdit` are checked against both protected paths (`guard/**`, `.claude/**`, `.codex/**`, `.githooks/**`, `.git/**`) and secret files. `Glob` and tools with no command, such as `WebFetch`, pass.
+- It reads the payload's `cwd` for relative paths and the current branch. `Read`, `read_file`, `NotebookRead`, and `Grep` are checked against secret paths/globs; `Edit`, `edit_file`, `Write`, `write_file`, `MultiEdit`, and `NotebookEdit` are checked against both protected paths (`guard/**`, `.claude/**`, `.codex/**`, `.agents/hooks.json`, `.opencode/plugins/**`, `.pi/extensions/**`, `.githooks/**`, `.git/**`) and secret files. `Glob` and tools with no command, such as `WebFetch`, pass. For `toolCall` payloads (such as Antigravity's `.agents/hooks.json`), it prints `{"decision":"allow"}` or `{"decision":"deny","reason":"..."}` on stdout and exits 0.
 
 ## What it blocks
 
@@ -98,7 +161,7 @@ The default branch is `main`, `master`, or the branch a remote's `HEAD` points a
 | `rm` | `rm -r`, `rimraf`, `find … -delete`, and `find … -exec rm -r {}` with no narrowing test or with match-all predicates (`-name '*'`, `-name '?*'`, `-path './*'`, `-regex '.*'`, etc.), of `/`, `/*`, a top-level folder, `~`, `$HOME`, `~/*`, a folder directly in the home folder, the folder the command started in or a parent (`.`, `*`, `..`), a `.git` folder, or a `.claude` or `.codex` folder; a path it cannot read (`rm -rf "$DIR"`), since an empty variable can make it `/`; a name without a slash, or a path through `..`, after a `cd` the guard cannot read (`cd $Y && rm -rf Documents`), since an empty `$Y` makes it the home folder. | `rm -rf node_modules dist`; `cd dist && rm -rf *`; `for d in dist build; do rm -rf "$d"; done`; `rm -rf ~/.cache/go-build`; `rm -rf /tmp/build`; `rm -rf "$(mktemp -d)"`; `find . -name '*.log' -delete`; `find .claude -name '*.tmp' -delete`; `find . -name node_modules -type d -prune -exec rm -rf {} +`. |
 | `ops` | `terraform`, `tofu`, `terragrunt` `apply`, `destroy`, `import`, `taint`, `force-unlock`, `state rm`, `mv`, `push`, `workspace delete`, `run-all apply`, `destroy`, `apply-all`, `destroy-all`. `kubectl` `apply`, `create`, `delete`, `edit`, `patch`, `replace`, `scale`, `set`, `drain`, `cordon`, `exec`, `cp`, `run`, `debug`, `rollout restart`, `undo`. `helm` `install`, `upgrade`, `uninstall`, `rollback`, `delete`, `push`. `helmfile apply`, `sync`, `destroy`. `argocd app` `sync`, `delete`, `rollback`, `set`. `aws`, `gcloud`, `az` commands whose verb changes resources (`delete-*`, `create`, `deploy`, `update`, `rm`), `aws s3 rm`, `mv`, `rb`, `mb`, and `cp` or `sync` to `s3://`; `gsutil rm`, `rb`, `mv`. `cdk deploy`, `destroy`; `pulumi up`, `destroy`; `sam deploy`; `serverless deploy`; `fly deploy`, `apps destroy`, `secrets set`, `unset`; `firebase deploy`; `vercel --prod`, `promote`, `rm`, `env rm`; `netlify deploy --prod`; `railway up`; `wrangler deploy`, `publish`, `pages deploy`, `versions deploy`, `secret put`, `secret bulk`, `secret delete`, `delete`, `rollback`, `r2 bucket delete`, `kv namespace delete`, `kv:namespace delete`, `kv key delete`, `kv:key delete`, `d1 delete`, `d1 execute --remote`, `d1 migrations apply --remote`, `dev --remote`; `cf deploy`, `workers secrets update`, `d1 query`, `d1 raw` without `--local`; `alchemy apply`, `destroy`, `state`; `pscale` mutating `database`, `branch`, `deploy-request`, `password`, `service-token`, `backup` subcommands, `shell`, and `connect`; `heroku apps:destroy`, `pg:reset`. `npm`, `pnpm`, `yarn`, `bun`, `cargo`, `poetry` `publish`; `npm unpublish`, `deprecate`, `dist-tag add`, `rm`; `cargo` and `gem` `yank`; `changeset` and `lerna` `publish`; `mvn deploy`; `gradle publish` and `:app:publish`; `dotnet nuget push`; `twine upload`; `uv publish`; `gem push`; `docker push`, `image push`, `compose push`, `build --push`; `docker-compose push`; `goreleaser release` without `--snapshot`. `prisma migrate reset`, `db push --force-reset` or `--accept-data-loss`; `drizzle-kit push`; `supabase db reset --linked`, `db push`; `rails` and `rake` `db:drop`, `db:reset`, `db:schema:load`, `db:purge`, `db:migrate:reset`, `db:rollback`; `manage.py flush`, `migrate <app> zero`; `sequelize db:drop`; `typeorm schema:drop`; `flyway clean`; `liquibase dropAll`; `alembic downgrade`; `goose down`, `reset`; `migrate down`, `drop`; `dbmate drop`, `down`, `rollback`; `dropdb`; `DROP DATABASE`, `SCHEMA`, or `TABLE`, `ALTER DATABASE`, `SCHEMA`, or `TABLE`, `TRUNCATE`, and `DELETE` or `UPDATE` without `WHERE` in `psql`, `mysql`, or `mariadb` words, a here-document, or an `echo` piped in (with SQL `--` and `/* */` comments stripped and single-quoted string literals ignored); `db.dropDatabase()` and `.drop()` in `mongosh` or `mongo` `--eval`; `redis-cli flushall`, `flushdb`; `docker compose down -v`; `docker volume rm`, `prune`; `docker system prune`. `ssh` with a command. Package runners (`npx`, `bunx`, `pnpx`, `pnpm dlx`, `yarn dlx`, `npm exec`, `bun x`) strip `@<version>` suffixes before dispatch, and leading flag+value pairs (such as `kubectl --as admin`, `npm --tag next`) are skipped before subcommands. | `terraform plan`, `state list`; `kubectl get`, `logs`, `diff`, `apply --dry-run`; any of these tools with `--help`, `-help`, or `-h`, and an `aws` command that ends in `help`; `helm template`, `lint`; `helmfile diff`; `aws s3 ls`, `cp` from `s3://`; `aws sts get-caller-identity`; `aws athena start-query-execution`; `gsutil ls`; `cdk synth`, `diff`; `vercel`; `netlify deploy`; `wrangler dev`, `deploy --dry-run`, `d1 migrations apply --local`; `pscale database list`, `branch show`, `deploy-request list`, `diff`; `npm publish --dry-run`; `npm dist-tag ls`; `gradle publishToMavenLocal`; `docker build`; `prisma migrate dev`, `deploy`; `drizzle-kit generate`, `migrate`; `manage.py migrate`; `flyway migrate`; `goose up`; `psql -c 'SELECT 1'`; `psql -c "SELECT 'DELETE FROM x'"`; `psql -c 'DELETE FROM users WHERE id = 1'`; `docker compose down`; `ssh host`. |
 | `process` | `pkill`, `killall`, `kill-port`, `fuser -k`/`--kill`, `taskkill /IM`/`/FI`, `kill -1`/`0` (broadcast/process-group), `kill 1` (PID 1), and `kill` targeting PIDs from a process search (`pgrep`, `pidof`, `lsof`, `ps`, `ss`, `netstat`, `fuser`, `jps`), including through `sudo`/`env`/`timeout`, pipelines, `xargs`, and nested `sh -c`. | `kill <pid>`, `kill -TERM <pid>`, `kill -9 <pid>`, `kill -0 <pid>`, `kill -l`, `taskkill /PID <pid>`, read-only `pgrep`/`lsof`/`ps`/`fuser`. |
-| `self-protection` | Shell writes (redirects, `rm`, `mv`, `cp`, `ln`, `tee`, `sponge`, `sed -i`, `perl -i`, `yq -i`, `chmod`, `truncate`, `install`, `unlink`, `dd of=`, `curl -o`/`--output`/`-O`, `wget -O`/`-P`, `rsync`, `git rm`/`mv`) and file-edit tool writes (`Edit`, `Write`, `MultiEdit`, `NotebookEdit`) to the guard's binary, `guard/**`, `.claude/**`, `.codex/**`, `.githooks/**`, or `.git/**`; `git rm -r` of a `.claude` or `.codex` folder. | Reading them; editing non-protected source files (including nested paths like `src/guard/helper.go`); `git rm --cached`. |
+| `self-protection` | Shell writes (redirects, `rm`, `mv`, `cp`, `ln`, `tee`, `sponge`, `sed -i`, `perl -i`, `yq -i`, `chmod`, `truncate`, `install`, `unlink`, `dd of=`, `curl -o`/`--output`/`-O`, `wget -O`/`-P`, `rsync`, `git rm`/`mv`) and file-edit tool writes (`Edit`, `edit_file`, `Write`, `write_file`, `MultiEdit`, `NotebookEdit`) to the guard's binary, `guard/**`, `.claude/**`, `.codex/**`, `.agents/hooks.json`, `.opencode/plugins/**`, `.pi/extensions/**`, `.githooks/**`, or `.git/**`; `git rm -r` of a `.claude` or `.codex` folder. | Reading them; editing `.agents/skills/**` or non-protected source files (including nested paths like `src/guard/helper.go`); `git rm --cached`. |
 | `parse` | A command it cannot parse; `bash -c` or `eval` code nested more than 4 levels; more than 16 wrappers around one command. | Every command it can read. |
 
 ### Secret files

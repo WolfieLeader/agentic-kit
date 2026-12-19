@@ -294,3 +294,69 @@ func TestOversizedPayloadBlocks(t *testing.T) {
 		t.Errorf("run() = %d, stderr %q; want %d and a size error", code, stderr.String(), hook.Block)
 	}
 }
+
+func TestToolCallDecisionJSON(t *testing.T) {
+	t.Parallel()
+
+	repo := t.TempDir()
+	cases := []struct {
+		name     string
+		stdin    string
+		wantDec  string
+		wantPart string
+	}{
+		{
+			name:    "run_command allows safe command",
+			stdin:   `{"hookEventName":"PreToolUse","cwd":"` + repo + `","toolCall":{"name":"run_command","args":{"CommandLine":"git status"}}}`,
+			wantDec: `"decision":"allow"`,
+		},
+		{
+			name:     "run_command denies force push",
+			stdin:    `{"hookEventName":"PreToolUse","cwd":"` + repo + `","toolCall":{"name":"run_command","args":{"CommandLine":"git push --force origin feat/x"}}}`,
+			wantDec:  `"decision":"deny"`,
+			wantPart: "agent-guard [git]",
+		},
+		{
+			name:     "read_file denies .env secret",
+			stdin:    `{"hookEventName":"PreToolUse","cwd":"` + repo + `","toolCall":{"name":"read_file","args":{"Path":"` + repo + `/.env"}}}`,
+			wantDec:  `"decision":"deny"`,
+			wantPart: "agent-guard [secrets]",
+		},
+		{
+			name:     "edit_file denies .agents/hooks.json",
+			stdin:    `{"hookEventName":"PreToolUse","cwd":"` + repo + `","toolCall":{"name":"edit_file","args":{"Path":"` + repo + `/.agents/hooks.json"}}}`,
+			wantDec:  `"decision":"deny"`,
+			wantPart: "agent-guard [self-protection]",
+		},
+		{
+			name:     "write_file denies .opencode/plugins/",
+			stdin:    `{"hookEventName":"PreToolUse","cwd":"` + repo + `","toolCall":{"name":"write_file","args":{"Path":"` + repo + `/.opencode/plugins/guard.ts"}}}`,
+			wantDec:  `"decision":"deny"`,
+			wantPart: "agent-guard [self-protection]",
+		},
+		{
+			name:    "edit_file allows .agents/skills/ edits",
+			stdin:   `{"hookEventName":"PreToolUse","cwd":"` + repo + `","toolCall":{"name":"edit_file","args":{"Path":"` + repo + `/.agents/skills/demo/SKILL.md"}}}`,
+			wantDec: `"decision":"allow"`,
+		},
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+
+			var stdout, stderr bytes.Buffer
+			code := hook.RunWithOutput(t.Context(), nil, strings.NewReader(tc.stdin), &stdout, &stderr)
+			if code != hook.Allow {
+				t.Fatalf("code = %d, stderr = %q; want 0 (decision JSON on stdout)", code, stderr.String())
+			}
+			got := stdout.String()
+			if !strings.Contains(got, tc.wantDec) {
+				t.Errorf("stdout = %q, want %q", got, tc.wantDec)
+			}
+			if tc.wantPart != "" && !strings.Contains(got, tc.wantPart) {
+				t.Errorf("stdout = %q, want substring %q", got, tc.wantPart)
+			}
+		})
+	}
+}

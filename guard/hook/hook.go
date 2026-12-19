@@ -40,22 +40,25 @@ const (
 	MaxPayload = 8 << 20
 )
 
-// payload is the part of a Claude Code or Codex hook payload the guard
-// reads (code.claude.com/docs/en/hooks#pretooluse-input and
-// developers.openai.com/codex/hooks).
+// payload is the part of a PreToolUse hook payload the guard reads.
+// Supports both snake_case (tool_name / tool_input) and camelCase
+// (toolCall.name / toolCall.args) hook contracts.
 type payload struct {
 	ToolName  string         `json:"tool_name"`
 	Cwd       string         `json:"cwd"`
 	ToolInput jsontext.Value `json:"tool_input"`
+	ToolCall  *struct {
+		Name string         `json:"name"`
+		Args jsontext.Value `json:"args"`
+	} `json:"toolCall"`
 }
 
-// fileInput holds the path fields of file tools: file_path for Read/Edit/Write/MultiEdit,
-// notebook_path for NotebookRead/NotebookEdit, path and glob for Grep, optional per-edit
-// file_path entries for MultiEdit, and patch/input text for Codex apply_patch.
+// fileInput holds the path fields of file tools across supported harnesses.
 type fileInput struct {
 	FilePath     string `json:"file_path"`
 	NotebookPath string `json:"notebook_path"`
 	Path         string `json:"path"`
+	CapPath      string `json:"Path"`
 	Glob         string `json:"glob"`
 	Input        string `json:"input"`
 	Patch        string `json:"patch"`
@@ -67,17 +70,28 @@ type fileInput struct {
 
 // fileTools read or write files by path. Glob only lists names, so it passes.
 var (
-	fileTools = []string{"read", "notebookread", "grep", "edit", "write", "multiedit", "notebookedit", "apply_patch"}
+	fileTools = []string{
+		"read", "notebookread", "grep", "edit", "write", "multiedit", "notebookedit", "apply_patch",
+		"read_file", "edit_file", "write_file",
+	}
 	passTools = []string{"glob"}
 )
 
 // Run checks the hook payload on stdin, or the command of --command, and
 // returns the exit code: Allow, or Block with a one-line reason on stderr.
 func Run(ctx context.Context, args []string, stdin io.Reader, stderr io.Writer) int {
+	return RunWithOutput(ctx, args, stdin, io.Discard, stderr)
+}
+
+// RunWithOutput checks the hook payload on stdin (or --command). For
+// toolCall-shaped payloads (used by .agents/hooks.json), it writes a JSON
+// decision object to stdout and exits Allow; otherwise it follows the
+// exit-0/exit-2 stderr contract.
+func RunWithOutput(ctx context.Context, args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 	flags := flag.NewFlagSet("agent-guard", flag.ContinueOnError)
 	flags.SetOutput(io.Discard)
 	command := flags.String("command", "", "check this shell command instead of reading a hook payload on stdin")
-	skips := flags.Bool("grep-skips-ignored", false, "judge grep -r as Claude Code's shell runs it, skipping ignored files")
+	skips := flags.Bool("grep-skips-ignored", false, "judge grep -r as embedded ugrep runs it, skipping ignored files")
 
 	if err := flags.Parse(args); err != nil || flags.NArg() > 0 {
 		return report(stderr, guard.Verdict{Family: "usage", Reason: "agent-guard [--grep-skips-ignored] [--command CMD] < hook-payload.json"})
@@ -96,31 +110,42 @@ func Run(ctx context.Context, args []string, stdin io.Reader, stderr io.Writer) 
 		return report(stderr, guard.Verdict{Family: "input", Reason: err.Error()})
 	}
 
+	decisionJSON := false
+	if p.ToolName == "" && p.ToolCall != nil {
+		p.ToolName = p.ToolCall.Name
+		p.ToolInput = p.ToolCall.Args
+		decisionJSON = true
+	}
+
+	var verdict guard.Verdict
 	tool := strings.ToLower(p.ToolName)
 
 	switch {
 	case tool == "powershell":
-		return report(stderr, guard.Verdict{Family: "input", Reason: "cannot check PowerShell commands; the guard reads POSIX shell only"})
+		verdict = guard.Verdict{Family: "input", Reason: "cannot check PowerShell commands; the guard reads POSIX shell only"}
 	case slices.Contains(fileTools, tool):
-		return decideFile(ctx, stderr, p)
+		verdict = evaluateFile(ctx, p)
 	case slices.Contains(passTools, tool):
-		return Allow
+		verdict = guard.Verdict{Allowed: true}
+	default:
+		cmd, cmdErr := payloadCommand(p)
+		switch {
+		case errors.Is(cmdErr, errNoCommand) && tool != "" && tool != "bash" && tool != "run_command":
+			verdict = guard.Verdict{Allowed: true}
+		case cmdErr != nil:
+			verdict = guard.Verdict{Family: "input", Reason: cmdErr.Error()}
+		case strings.TrimSpace(cmd) == "":
+			verdict = guard.Verdict{Family: "input", Reason: "the command is empty"}
+		default:
+			opts.Cwd = p.Cwd
+			verdict = guard.Check(ctx, cmd, opts)
+		}
 	}
 
-	cmd, err := payloadCommand(p)
-
-	switch {
-	case errors.Is(err, errNoCommand) && tool != "" && tool != "bash":
-		// Another tool, such as an MCP tool under a broad matcher, that
-		// carries no command.
-		return Allow
-	case err != nil:
-		return report(stderr, guard.Verdict{Family: "input", Reason: err.Error()})
+	if decisionJSON {
+		return reportDecisionJSON(stdout, stderr, verdict)
 	}
-
-	opts.Cwd = p.Cwd
-
-	return decide(ctx, stderr, cmd, opts)
+	return report(stderr, verdict)
 }
 
 func decide(ctx context.Context, stderr io.Writer, command string, opts guard.Options) int {
@@ -170,7 +195,7 @@ func extractApplyPatchPaths(text string) []string {
 	return out
 }
 
-func decideFile(ctx context.Context, stderr io.Writer, p payload) int {
+func evaluateFile(ctx context.Context, p payload) guard.Verdict {
 	var in fileInput
 	if err := json.Unmarshal(p.ToolInput, &in); err != nil {
 		// Codex apply_patch may pass tool_input as a raw JSON string containing the patch.
@@ -178,7 +203,7 @@ func decideFile(ctx context.Context, stderr io.Writer, p payload) int {
 		if strings.EqualFold(p.ToolName, "apply_patch") && json.Unmarshal(p.ToolInput, &rawPatch) == nil {
 			in.Input = rawPatch
 		} else {
-			return report(stderr, guard.Verdict{Family: "input", Reason: "parse tool_input of " + p.ToolName + ": " + err.Error()})
+			return guard.Verdict{Family: "input", Reason: "parse tool_input of " + p.ToolName + ": " + err.Error()}
 		}
 	}
 
@@ -192,11 +217,11 @@ func decideFile(ctx context.Context, stderr io.Writer, p payload) int {
 			}
 		}
 		if len(targets) == 0 && in.FilePath == "" && in.Path == "" {
-			return report(stderr, guard.Verdict{Family: "input", Reason: "apply_patch payload has no recognizable file paths"})
+			return guard.Verdict{Family: "input", Reason: "apply_patch payload has no recognizable file paths"}
 		}
 		for _, target := range targets {
 			if v := guard.CheckFile(ctx, "Edit", target, "", opts); !v.Allowed {
-				return report(stderr, v)
+				return v
 			}
 		}
 	}
@@ -205,14 +230,22 @@ func decideFile(ctx context.Context, stderr io.Writer, p payload) int {
 	if path == "" {
 		path = in.Path
 	}
+	if path == "" {
+		path = in.CapPath
+	}
 
 	toolName := p.ToolName
-	if strings.EqualFold(toolName, "apply_patch") {
+	switch strings.ToLower(toolName) {
+	case "apply_patch", "edit_file":
 		toolName = "Edit"
+	case "write_file":
+		toolName = "Write"
+	case "read_file":
+		toolName = "Read"
 	}
 
 	if v := guard.CheckFile(ctx, toolName, path, in.Glob, opts); !v.Allowed {
-		return report(stderr, v)
+		return v
 	}
 
 	for _, e := range in.Edits {
@@ -220,10 +253,30 @@ func decideFile(ctx context.Context, stderr io.Writer, p payload) int {
 			continue
 		}
 		if v := guard.CheckFile(ctx, toolName, e.FilePath, "", opts); !v.Allowed {
-			return report(stderr, v)
+			return v
 		}
 	}
 
+	return guard.Verdict{Allowed: true}
+}
+
+func reportDecisionJSON(stdout, stderr io.Writer, v guard.Verdict) int {
+	type decisionOut struct {
+		Decision string `json:"decision"`
+		Reason   string `json:"reason,omitempty"`
+	}
+	out := decisionOut{Decision: "allow"}
+	if !v.Allowed {
+		out.Decision = "deny"
+		out.Reason = fmt.Sprintf("agent-guard [%s]: %s", v.Family, strings.Join(strings.Fields(v.Reason), " "))
+	}
+	data, err := json.Marshal(out)
+	if err != nil {
+		return report(stderr, guard.Verdict{Family: "input", Reason: "marshal hook decision: " + err.Error()})
+	}
+	if _, err := fmt.Fprintf(stdout, "%s\n", data); err != nil {
+		return Block
+	}
 	return Allow
 }
 
@@ -267,7 +320,8 @@ var errNoCommand = errors.New("hook payload has no tool_input.command")
 // Codex send a string; an argument list is joined with shell quoting.
 func payloadCommand(p payload) (string, error) {
 	var in struct {
-		Command jsontext.Value `json:"command"`
+		Command     jsontext.Value `json:"command"`
+		CommandLine jsontext.Value `json:"CommandLine"`
 	}
 
 	if len(p.ToolInput) == 0 {
@@ -278,17 +332,21 @@ func payloadCommand(p payload) (string, error) {
 		return "", fmt.Errorf("parse tool_input: %w", err)
 	}
 
-	if len(in.Command) == 0 || in.Command.Kind() == 'n' {
+	rawCmd := in.Command
+	if len(rawCmd) == 0 || rawCmd.Kind() == 'n' {
+		rawCmd = in.CommandLine
+	}
+	if len(rawCmd) == 0 || rawCmd.Kind() == 'n' {
 		return "", errNoCommand
 	}
 
 	var s string
-	if err := json.Unmarshal(in.Command, &s); err == nil {
+	if err := json.Unmarshal(rawCmd, &s); err == nil {
 		return s, nil
 	}
 
 	var argv []string
-	if err := json.Unmarshal(in.Command, &argv); err != nil {
+	if err := json.Unmarshal(rawCmd, &argv); err != nil {
 		return "", fmt.Errorf("tool_input.command is neither a string nor a list of strings: %w", err)
 	}
 

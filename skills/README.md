@@ -25,9 +25,13 @@ Every skill in this directory is validated by `node scripts/check-skills.ts` for
 | [`kit-feedback`](kit-feedback/SKILL.md) | Anonymized upstream feedback loop for consumer repos reporting false positives or rule/template gaps back to `coding-kit` | Encountering a `coding-kit` false positive or missed bug in a consumer repo |
 | [`upgrade-deps`](upgrade-deps/SKILL.md) | Safe dependency, toolchain, and CI pin upgrades honoring cooldowns and cross-file parity | Bumping npm/Go deps, linters, CLI tools, or GitHub Actions |
 
+## Multi-harness discovery
+
+This repository exposes `.agents/skills` (symlinked to `skills/`) so workspace-level discovery works identically across **Claude Code, Codex, Antigravity, OpenCode, Pi, and OMP** with zero duplicated files.
+
 ## Installing in a repository
 
-Pin skills to a full 40-character commit SHA and disable installer telemetry:
+Install skills into `.agents/skills/` (or symlink `.agents/skills -> ../skills`) so every harness finds them automatically. Pin skills to a full 40-character commit SHA and disable installer telemetry:
 
 ### Using `npx skills` (`vercel-labs/skills`)
 

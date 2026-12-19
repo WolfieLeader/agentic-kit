@@ -93,7 +93,18 @@ When a repository already has its own linter config and only wants specific cust
 
 4. **CI parity:** Wire `pnpm verify --full` (or `make full` for Go) in CI using the exact same tool versions as local development.
 
-## 4. Prove the setup works
+## 4. Close the feedback loop (optional)
+
+`coding-kit` ships zero telemetry and never posts externally on its own. To help improve shared rules and templates for every adopting repo:
+
+1. **Enable `kit-feedback`:** TypeScript repos get `skills/kit-feedback/SKILL.md` and `skills/adopt-coding-kit/SKILL.md` bundled inside the `coding-kit` npm package (`node_modules/coding-kit/skills/`, surfaced automatically by package managers with native skill discovery such as `pnpm` 12). For non-TypeScript repos, copy `skills/kit-feedback/SKILL.md` into `.agents/skills/kit-feedback/SKILL.md`.
+2. **Add one opt-in line to your repository's `AGENTS.md`:**
+
+   ```markdown
+   - When `coding-kit` reports a false positive or misses a universal bug/check, strip all private names, paths, and secrets and draft an anonymized issue or red-first PR for `WolfieLeader/coding-kit` (ask a maintainer before posting); consult `WolfieLeader/coding-kit/atlases/` when auditing checks or skills.
+   ```
+
+## 5. Prove the setup works
 
 Before calling adoption done:
 
@@ -101,7 +112,7 @@ Before calling adoption done:
 2. Introduce one intentional violation (for example, a bare `fetch(url)` without `signal` in TypeScript or an unchecked `http.Client{}` in Go), run the check, and verify it fails with an actionable diagnostic.
 3. Revert the intentional violation and confirm the check passes cleanly.
 
-## 5. Upgrading copied templates cleanly
+## 6. Upgrading copied templates cleanly
 
 Because templates (`scripts/verify.ts`, `.githooks/`, workflows, testing helpers) live in your repository so you can adapt them freely:
 

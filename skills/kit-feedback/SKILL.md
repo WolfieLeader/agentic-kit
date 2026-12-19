@@ -27,7 +27,7 @@ This closes the reinforcement-learning loop so every fix discovered in one repos
 1. **Minimize the reproduction (red first).**
    - Distill the false positive or missed bug into a **3–15 line self-contained TypeScript/Go snippet** with zero private imports.
    - Verify the exact `coding-kit` version (`node -p "require('./node_modules/coding-kit/package.json').version"`).
-2. **Choose the right upstream contribution:**
+2. **Choose the right upstream contribution (ask a maintainer before posting to GitHub unless already requested):**
    - **Small, obvious bug fix or false positive with clear AST proof:** open a focused PR on `WolfieLeader/coding-kit` (new branch, red-first `RuleTester` case, `pnpm --filter coding-kit check && pnpm --filter coding-kit test`, no AI/tool attribution).
    - **Rule proposal, larger design trade-off, or when working without push access:** file a structured issue on `WolfieLeader/coding-kit` using the `false-positive.yml` or `rule-gap.yml` template via `gh issue create -R WolfieLeader/coding-kit`.
 3. **Never silence locally and walk away.**

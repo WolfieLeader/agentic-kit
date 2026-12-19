@@ -2,6 +2,20 @@
 
 All notable changes to `coding-kit` are documented in this file.
 
+## 0.2.1
+
+### Added
+- **Bundled package skills (`skills/`):** The published `coding-kit` npm tarball now ships `skills/adopt-coding-kit/SKILL.md` and `skills/kit-feedback/SKILL.md` (generated at build time from repo-root `skills/` so there is one source of truth), enabling native package-manager skill discovery (e.g. `pnpm` 12).
+- **Opt-in onboarding feedback loop:** Added an opt-in feedback-loop step, pasteable `AGENTS.md` one-liner (with anonymization and maintainer sign-off before GitHub writes), and `atlases/` pointer to `skills/adopt-coding-kit/SKILL.md`, `README.md`, and `packages/coding-kit/README.md`.
+- **Cloudflare Workers `scheduler.wait()` detection (`no-real-time-wait-in-tests`):** Flags `scheduler.wait()` (including `globalThis`/`self`, const aliases, and destructuring) even when `vi.useFakeTimers()` is active, while respecting lexical shadowing.
+
+### Fixed
+- **`no-raw-sql-sinks`:** Anchored standalone SQL template detection to statement start (allowing leading SQL comments, `(`, `EXPLAIN`, and `BEGIN;`/`SET ...;` prefixes) and skipped direct `new *Error(...)`, allowlisted test titles, and `expect`/`expect.soft` messages, eliminating false positives on plain English error and assertion strings while preserving full SQLi sink checks (including `const`-held and wrapped templates).
+- **`no-sensitive-output`:** Exempted inline token bodies passed directly to Cache API `.put(key, new Response(token, ...))` (`cache`, `*Cache`, `caches.default`, `caches.open()`), while keeping `wholeEnv`, `envSecret`, `wholeRequest`, `errorResponse`, returned responses, and non-cache `.put` sinks (`R2`/`KV`/HTTP) strictly enforced.
+- **`no-plain-secret-compare`:** Exempted curated non-secret status/outcome literals (`matched`, `expired`, `missing`, `valid`, `invalid`, `revoked`, `not_found`, etc.) without exempting weak/default credentials (`default`, `guest`, `anonymous`, `none`, `admin`, `hunter2`); added optional `allowLiterals` guarded by `checkEffectiveConfig` (forbidden in root config or un-reasoned/catch-all overrides).
+- **`effect-error-channel`:** Allowed explicit `Effect.succeed(undefined)` recovery inside `Effect.catchTag` and `Effect.catchTags` while continuing to flag `Effect.void`, `Effect.succeed()`, `Effect.succeed(void 0)`, and broad `catchAll`/`catch` error swallowing.
+- **`no-dynamic-member-write` / `isAllowedRelativePath`:** Resolved `allowPaths` against both `context.cwd` and the nearest workspace root (`pnpm-workspace.yaml` / `.git`) via `path.relative` + `realpathSync`, rejecting `..` traversal and paths outside the workspace root; added catch-all `allowPaths` guard in `checkEffectiveConfig`.
+
 ## 0.2.0
 
 ### Breaking Changes

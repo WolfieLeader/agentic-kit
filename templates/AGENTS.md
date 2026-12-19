@@ -1,7 +1,20 @@
 # AGENTS.md
 
-Lean repository map for humans and coding agents.
-**The one rule:** enforce every invariant on the strongest layer that holds it — types and module boundaries first, then linters and custom rules, then automated tests and formal checks, and prose last.
+Lean repository map for humans and coding agents (`CLAUDE.md` delegates here via `@AGENTS.md` as the single source of truth).
+
+**The one rule:** enforce every invariant on the strongest layer that holds it — **types and module boundaries → linters and custom rules → automated, property, MBT, and formal tests → prose**.
+
+## Craft Bar
+
+- **Aim high, never hallucinate:** think from first principles and refuse "good enough" — ship complete features cleanly, optimize real hot paths aggressively, and turn every fixed bug into a regression or property test.
+- **Priorities:** correctness, optimization, simplicity (KISS, YAGNI), scale, maintenance, readability, longevity, paved-path enforcement, efficiency, and security. Keep `main` worth copying — agents mirror the patterns they see.
+- **Keep diffs small and simple:** zero slop, zero over-engineering, zero annoying friction — add no speculative features, abstractions, or defensive checks beyond what the task needs; validate at system boundaries and trust internal guarantees.
+- **Challenge premises, not just lines:** every review of a plan or diff also checks the premises it rests on.
+- **Never rely on memory for a library, API, tool, or CLI:** check the installed code (lockfile or `PATH`) or current official docs and cite `file:line` or URL; check both when behavior surprises you or they may conflict (installed code decides what runs).
+- **Reproduce first, verify once, stop churning:** reproduce bugs with a failing test (or planted-bug mutant) first so the same repro proves the fix. Verify your own changes work end to end once so reviewers never babysit, then move on. If cycling on failed variations of the same fix, stop churning and present what you tried, the evidence, and your leading hypotheses.
+- **Fresh-context review on risky logic:** have a fresh-context reviewer critique risky plans and diffs (auth, data, money, security, migrations, infra) when adding unverified logic on that path; skip for reverts, docs, or code already tested end to end. Fix, contest with evidence, or escalate each finding.
+- **Clean up what you start:** reuse running local services/simulators when present, stop any server, container, tunnel, or headless browser you start, and never kill a process you didn't start.
+- **Reinforcement loop:** when a fix repeats an earlier mistake (`git log`), extend an existing check before adding a new one; when a framework check misses a universal bug or causes a false positive, upstream an anonymized fix via `skills/kit-feedback/SKILL.md`.
 
 ## Map
 

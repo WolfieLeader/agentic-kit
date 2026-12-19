@@ -1,5 +1,5 @@
 import { execFileSync } from "node:child_process";
-import { mkdtempSync, mkdirSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { mkdtempSync, mkdirSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -481,5 +481,15 @@ describe("end-to-end consumer monorepo proof", () => {
     expect(printed.status, printed.output).toBe(0);
     const checked = checkEffectiveConfig(JSON.parse(printed.output));
     expect(checked.ok, checked.violations.join("\n")).toBe(true);
+  });
+
+  it("bundles adopt-coding-kit and kit-feedback skills in the packed tarball in sync with repo skills/", () => {
+    const repoRoot = resolve(pkgRoot, "../..");
+    const installedKit = join(root, "node_modules", "coding-kit");
+    for (const skill of ["adopt-coding-kit", "kit-feedback"] as const) {
+      const packagedSkill = readFileSync(join(installedKit, "skills", skill, "SKILL.md"), "utf8");
+      const sourceSkill = readFileSync(join(repoRoot, "skills", skill, "SKILL.md"), "utf8");
+      expect(packagedSkill).toBe(sourceSkill);
+    }
   });
 });

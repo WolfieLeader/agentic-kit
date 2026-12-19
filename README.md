@@ -150,6 +150,12 @@ See [ROADMAP.md](./ROADMAP.md) for the locked v1 scope and toolchain picks, [SKI
 - Submit a PR to improve a kit, rule, template, or atlas
 - Star the repo if you find it useful
 
+**Help improve `coding-kit` from adopting repos (optional, zero telemetry):** `coding-kit` bundles [`skills/kit-feedback/SKILL.md`](./skills/kit-feedback/SKILL.md) and [`skills/adopt-coding-kit/SKILL.md`](./skills/adopt-coding-kit/SKILL.md) in its npm package (`skills/`). Add this line to your `AGENTS.md` so agents flag false positives or missed checks for maintainer review:
+
+```markdown
+- When `coding-kit` reports a false positive or misses a universal bug/check, strip all private names, paths, and secrets and draft an anonymized issue or red-first PR for `WolfieLeader/coding-kit` (ask a maintainer before posting); consult `WolfieLeader/coding-kit/atlases/` when auditing checks or skills.
+```
+
 <div align="center">
 <br/>
 

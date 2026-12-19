@@ -186,7 +186,51 @@ function extractComparableNames(node: AstNode | null | undefined, out: string[],
   }
 }
 
-function isBenignComparisonOperand(node: AstNode | null | undefined): boolean {
+const NON_SECRET_STATUS_LITERALS = new Set([
+  "error",
+  "failed",
+  "success",
+  "matched",
+  "mismatched",
+  "valid",
+  "invalid",
+  "expired",
+  "missing",
+  "absent",
+  "present",
+  "pending",
+  "active",
+  "inactive",
+  "revoked",
+  "used",
+  "unused",
+  "consumed",
+  "redeemed",
+  "verified",
+  "unverified",
+  "accepted",
+  "rejected",
+  "denied",
+  "allowed",
+  "blocked",
+  "unknown",
+  "disabled",
+  "enabled",
+  "skipped",
+  "ready",
+  "not_found",
+  "not-found",
+  "rate_limited",
+  "rate-limited",
+  "unauthorized",
+  "forbidden",
+]);
+
+interface NoPlainSecretCompareOptions {
+  readonly allowLiterals?: readonly string[];
+}
+
+function isBenignComparisonOperand(node: AstNode | null | undefined, allowLiterals: ReadonlySet<string>): boolean {
   const target = unwrapExpression(node);
   if (target === undefined) return true;
   if (isNullishOrEmpty(target)) return true;
@@ -195,6 +239,12 @@ function isBenignComparisonOperand(node: AstNode | null | undefined): boolean {
   }
   if (target.type === "UnaryExpression" && target.operator === "typeof") {
     return true;
+  }
+  const str = getStringValue(target);
+  if (str !== undefined) {
+    if (NON_SECRET_STATUS_LITERALS.has(str.toLowerCase()) || allowLiterals.has(str)) {
+      return true;
+    }
   }
   return false;
 }
@@ -209,13 +259,32 @@ export const noPlainSecretCompare: RuleModule = {
       plainCompare:
         "Do not compare secret value '{{name}}' with '{{operator}}', which leaks timing information; compare equal-length buffers with crypto.timingSafeEqual.",
     },
-    schema: [],
+    schema: [
+      {
+        type: "object",
+        properties: {
+          allowLiterals: {
+            type: "array",
+            items: { type: "string" },
+          },
+        },
+        additionalProperties: false,
+      },
+    ],
   },
   create(context) {
+    const options = (context.options?.[0] ?? {}) as NoPlainSecretCompareOptions;
+    const allowLiterals = new Set<string>(options.allowLiterals ?? []);
+
     return {
       BinaryExpression(node) {
         if (node.operator === undefined || !EQUALITY_OPERATORS.has(node.operator)) return;
-        if (isBenignComparisonOperand(node.left) || isBenignComparisonOperand(node.right)) return;
+        if (
+          isBenignComparisonOperand(node.left, allowLiterals) ||
+          isBenignComparisonOperand(node.right, allowLiterals)
+        ) {
+          return;
+        }
 
         const leftNames: string[] = [];
         const rightNames: string[] = [];
@@ -265,7 +334,9 @@ export const noPlainSecretCompare: RuleModule = {
           return;
         }
 
-        if (isBenignComparisonOperand(leftNode) || isBenignComparisonOperand(rightNode)) return;
+        if (isBenignComparisonOperand(leftNode, allowLiterals) || isBenignComparisonOperand(rightNode, allowLiterals)) {
+          return;
+        }
         const leftNames: string[] = [];
         const rightNames: string[] = [];
         extractComparableNames(leftNode, leftNames);
